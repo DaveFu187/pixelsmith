@@ -445,6 +445,246 @@ for (var li = 0; li < dotLight.tiles.length; li++) {
 }
 check("clean up never keeps a clear or dark restricted tile in the field", noRestrictedLight);
 
+/* ---- 10. Noisy green field and brown band: no restricted tile in the field. ---- */
+var propFar = function (x, yy) {
+  return yy === 0 ? [35, 75, 25, 255] : [0, 0, 0, 0];
+};
+var sheet10 = makeTileSheet(ts, [GREEN7, GREEN7B, BROWN7, DARKGREEN7, propFar]);
+var p10 = PhotoMap.buildTileProfiles(sheet10.data, sheet10.width, sheet10.height, ts);
+check("far prop tile and dark tile are restricted in the noisy sheet",
+  p10[3].restricted && p10[4].restricted && !p10[0].restricted && !p10[2].restricted);
+var roles10 = ["grass-fill", "grass-fill", "dirt-fill", "grass-fill", "grass-fill"];
+var idx10 = MapTiles.buildRoleIndex(roles10, makeDetails(roles10));
+
+function noisyBandPhoto(w, h) {
+  var st = 2463534242;
+  function nextNoise() {
+    st = (Math.imul(st, 1664525) + 1013904223) >>> 0;
+    return ((st >>> 8) % 51) - 25;
+  }
+  return makePhoto(w, h, function (x, yy) {
+    var lineX = yy * w / h;
+    if (Math.abs(x - lineX) < 20) return BROWN7;
+    function clampByte(v) { return v < 0 ? 0 : v > 255 ? 255 : v; }
+    return [
+      clampByte(GREEN7[0] + nextNoise()),
+      clampByte(GREEN7[1] + nextNoise()),
+      clampByte(GREEN7[2] + nextNoise())
+    ];
+  });
+}
+function runNoisyBand(cleanUp) {
+  return PhotoMap.generatePhotoMap({
+    photo: noisyBandPhoto(160, 120),
+    profiles: p10,
+    tileSize: ts,
+    roles: roles10,
+    roleIndex: idx10,
+    cellsW: 30,
+    seed: "1",
+    ground: "grass",
+    path: "dirt",
+    layers: "both",
+    blend: "off",
+    cleanUp: cleanUp,
+    jitter: 20
+  });
+}
+["light", "strong"].forEach(function (mode) {
+  var nRes = runNoisyBand(mode);
+  var nW = nRes.width, nH = nRes.height;
+  var bandOkN = true, fieldOkN = true, noRestrictedN = true, rowsN = 0, varN = 0;
+  var coreN = 0, fieldN = 0;
+  for (var ny = 0; ny < nH; ny++) {
+    var rowPathN = false;
+    for (var nx = 0; nx < nW; nx++) {
+      var ni2 = ny * nW + nx;
+      var nt2 = nRes.tiles[ni2];
+      var nxc = (nx + 0.5) * 160 / nW;
+      var nyc = (ny + 0.5) * 120 / nH;
+      var nd = Math.abs(nxc - nyc * 160 / 120);
+      if (p10[nt2].restricted) noRestrictedN = false;
+      if (nd < 12) {
+        coreN++;
+        if (nRes.grid[ni2] !== 1) bandOkN = false;
+      } else if (nd > 27) {
+        fieldN++;
+        if (nRes.grid[ni2] !== 0) fieldOkN = false;
+        if (nt2 !== 0 && nt2 !== 1) fieldOkN = false;
+        if (nt2 === 1) varN++;
+      }
+      if (nRes.grid[ni2] === 1) rowPathN = true;
+    }
+    if (rowPathN) rowsN++;
+  }
+  check("noisy band with Clean up " + mode + " keeps the path band intact", bandOkN && coreN > 0 && rowsN === nH);
+  check("noisy band with Clean up " + mode + " leaves no dark, clear or restricted tile in the field", fieldOkN && fieldN > 0);
+  check("noisy band with Clean up " + mode + " has no restricted tile anywhere", noRestrictedN);
+  check("noisy band with Clean up " + mode + " adds ground variants in the field", varN > 0 && varN < fieldN / 2);
+});
+
+/* ---- 11. Edge rule: distance over 60, exact side, 3 neighbours share colour. ---- */
+var propGreenProp = function (x, yy) {
+  return yy === 0 ? [GREEN7[0], GREEN7[1], GREEN7[2], 255] : [0, 0, 0, 0];
+};
+var sheet11 = makeTileSheet(ts, [propGreenProp, GREEN7, BROWN7]);
+var p11 = PhotoMap.buildTileProfiles(sheet11.data, sheet11.width, sheet11.height, ts);
+var roles11 = ["grass-edge", "grass-fill", "dirt-fill"];
+var idx11 = MapTiles.buildRoleIndex(roles11, makeDetails(roles11, ["right", null, null]));
+function runSidePhoto(photo, idxUse, rolesUse, profUse) {
+  return PhotoMap.generatePhotoMap({
+    photo: photo,
+    profiles: profUse,
+    tileSize: ts,
+    roles: rolesUse,
+    roleIndex: idxUse,
+    cellsW: 16,
+    seed: "1",
+    ground: "grass",
+    path: "dirt",
+    layers: "both",
+    blend: "off",
+    cleanUp: "off",
+    jitter: 0
+  });
+}
+var sidePhotoR = makePhoto(96, 96, function (x) { return x < 48 ? GREEN7 : BROWN7; });
+var sideResR = runSidePhoto(sidePhotoR, idx11, roles11, p11);
+check("restricted edge tile with side right is allowed on a cell with a strong edge on the right",
+  sideResR.tiles[8 * 16 + 7] === 0 && sideResR.grid[8 * 16 + 7] === 0);
+var sidePhotoL = makePhoto(96, 96, function (x) { return x < 48 ? BROWN7 : GREEN7; });
+var sideResL = runSidePhoto(sidePhotoL, idx11, roles11, p11);
+check("same restricted right-edge tile is refused when its only strong edge is on the left",
+  sideResL.tiles[8 * 16 + 8] === 1);
+
+var NEARGREEN = [110, 120, 50];
+var sheet11b = makeTileSheet(ts, [propGreenProp, GREEN7, NEARGREEN]);
+var p11b = PhotoMap.buildTileProfiles(sheet11b.data, sheet11b.width, sheet11b.height, ts);
+check("plain near green tile is not restricted", !p11b[2].restricted);
+var roles11b = ["grass-fill", "grass-fill", "dirt-fill"];
+var idx11b = MapTiles.buildRoleIndex(roles11b, makeDetails(roles11b));
+var nearPhoto = makePhoto(96, 96, function (x) { return x < 48 ? GREEN7 : NEARGREEN; });
+var nearRes = runSidePhoto(nearPhoto, idx11b, roles11b, p11b);
+var noPropNear = true, nearPicked = 0;
+for (var qi = 0; qi < nearRes.tiles.length; qi++) {
+  if (nearRes.tiles[qi] === 0) noPropNear = false;
+  if (nearRes.tiles[qi] === 2) nearPicked++;
+}
+check("neighbour colours 50 apart do not count as a strong edge, so the prop tile is refused", noPropNear && nearPicked > 0);
+
+var stripesPhoto = makePhoto(96, 96, function (x) {
+  var col = Math.floor(x / 6);
+  return col % 2 === 0 ? GREEN7 : BROWN7;
+});
+var stripesRoles = ["grass-fill", "grass-fill", "dirt-fill"];
+var stripesIdx = MapTiles.buildRoleIndex(stripesRoles, makeDetails(stripesRoles));
+var stripesRes = runSidePhoto(stripesPhoto, stripesIdx, stripesRoles, p11);
+var stripeOk = true;
+for (var si = 0; si < stripesRes.tiles.length; si++) {
+  var scx = si % 16;
+  var wantStripe = scx % 2 === 0 ? 1 : 2;
+  if (stripesRes.tiles[si] !== wantStripe) stripeOk = false;
+}
+check("a 1-cell colour stripe has under 3 same-colour neighbours, so the restricted prop tile is refused", stripeOk);
+
+/* ---- 12. Denoise: Light and Strong take the median, Off keeps the raw cell. ---- */
+var LIGHTGREEN = [130, 190, 110];
+var sheet12 = makeTileSheet(ts, [GREEN7, LIGHTGREEN, BROWN7]);
+var p12 = PhotoMap.buildTileProfiles(sheet12.data, sheet12.width, sheet12.height, ts);
+var roles12 = ["grass-fill", "dirt-fill", "dirt-fill"];
+var idx12 = MapTiles.buildRoleIndex(roles12, makeDetails(roles12));
+var dotPhoto12 = makePhoto(96, 96, function (x, yy) {
+  return (x >= 48 && x < 54 && yy >= 48 && yy < 54) ? LIGHTGREEN : GREEN7;
+});
+function runDenoise(cleanUp) {
+  return PhotoMap.generatePhotoMap({
+    photo: dotPhoto12,
+    profiles: p12,
+    tileSize: ts,
+    roles: roles12,
+    roleIndex: idx12,
+    cellsW: 16,
+    seed: "1",
+    ground: "grass",
+    path: "dirt",
+    layers: "both",
+    blend: "off",
+    cleanUp: cleanUp,
+    jitter: 0
+  });
+}
+var denOff = runDenoise("off");
+var denLight = runDenoise("light");
+var denStrong = runDenoise("strong");
+check("Clean up Off keeps the one-cell light green cell from the raw photo",
+  denOff.tiles[8 * 16 + 8] === 1 && denOff.grid[8 * 16 + 8] === 1);
+check("Clean up Light takes the 3 x 3 median and removes the one-cell colour",
+  denLight.tiles[8 * 16 + 8] === 0 && denLight.grid[8 * 16 + 8] === 0);
+check("Clean up Strong takes the 3 x 3 median too",
+  denStrong.tiles[8 * 16 + 8] === 0 && denStrong.grid[8 * 16 + 8] === 0);
+
+/* ---- 13. Path stays thin and unbroken, restricted path tiles go to plain path. ---- */
+var propBrown = function (x, yy) {
+  return yy === 0 ? [BROWN7[0], BROWN7[1], BROWN7[2], 255] : [0, 0, 0, 0];
+};
+var sheet13 = makeTileSheet(ts, [propBrown, BROWN7, GREEN7]);
+var p13 = PhotoMap.buildTileProfiles(sheet13.data, sheet13.width, sheet13.height, ts);
+check("brown clear prop is restricted and plain brown path is not", p13[0].restricted && !p13[1].restricted);
+var roles13 = ["dirt-fill", "dirt-fill", "grass-fill"];
+var idx13 = MapTiles.buildRoleIndex(roles13, makeDetails(roles13));
+function thickPathPhoto() {
+  return makePhoto(96, 96, function (x, yy) { return (yy >= 48 && yy < 60) ? BROWN7 : GREEN7; });
+}
+function thinPathPhoto() {
+  return makePhoto(96, 96, function (x, yy) { return (yy >= 48 && yy < 54) ? BROWN7 : GREEN7; });
+}
+function runPath(photo, cleanUp) {
+  return PhotoMap.generatePhotoMap({
+    photo: photo,
+    profiles: p13,
+    tileSize: ts,
+    roles: roles13,
+    roleIndex: idx13,
+    cellsW: 16,
+    seed: "1",
+    ground: "grass",
+    path: "dirt",
+    layers: "both",
+    blend: "off",
+    cleanUp: cleanUp,
+    jitter: 0
+  });
+}
+["light", "strong"].forEach(function (mode) {
+  var thick = runPath(thickPathPhoto(), mode);
+  var thickOk = true, pathCells = 0, plainBrown = 0;
+  for (var ty = 0; ty < 16; ty++) {
+    for (var tx = 0; tx < 16; tx++) {
+      var tii = ty * 16 + tx;
+      if (thick.tiles[tii] === 0) thickOk = false;
+      var wantPath = ty === 8 || ty === 9;
+      if (thick.grid[tii] === 1) pathCells++;
+      if (wantPath) {
+        if (thick.grid[tii] !== 1 || thick.tiles[tii] !== 1) thickOk = false;
+        else plainBrown++;
+      } else if (thick.grid[tii] !== 0) thickOk = false;
+    }
+  }
+  check("2-cell path with Clean up " + mode + " swaps restricted path tiles to plain path tiles and keeps the path",
+    thickOk && pathCells === 32 && plainBrown === 32);
+  var thin = runPath(thinPathPhoto(), mode);
+  var thinOk = true, thinPathCells = 0;
+  for (var vy2 = 0; vy2 < 16; vy2++) {
+    for (var vx2 = 0; vx2 < 16; vx2++) {
+      var vii = vy2 * 16 + vx2;
+      if (thin.grid[vii] === 1) thinPathCells++;
+      if ((vy2 === 8) !== (thin.grid[vii] === 1)) thinOk = false;
+      if (vy2 === 8 && thin.tiles[vii] !== 1) thinOk = false;
+    }
+  }
+  check("1-cell path stays thin and unbroken with Clean up " + mode, thinOk && thinPathCells === 16);
+});
+
 if (fail) {
   console.log(fail + " check(s) failed.");
   process.exit(1);

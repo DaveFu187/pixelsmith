@@ -7,7 +7,9 @@
  *     map; an 896 x 608 photo at 50 cells wide makes a 50 x 34 map).
  *  2. Average the pixels inside each scaled photo cell to get its colour,
  *     snap it to the nearest tileset colour, and find up to two main
- *     colours in each tile.
+ *     colours in each tile. For Light and Strong clean up only, a denoise
+ *     step replaces each cell colour with the median of itself and its 8
+ *     neighbours before picking. Off keeps the raw photo grid.
  *  3. Score every tile with plain RGB distance. The score averages two
  *     directions: each photo colour to its nearest tile colour, and each
  *     tile colour to its nearest photo colour. The weights are the share of
@@ -15,9 +17,11 @@
  *     biggest colours.
  *  4. Reject prop, cut-out, hole and outline tiles: tiles with average alpha
  *     under 90% full or average brightness under 60 of 255. They never show
- *     on flat ground; they are allowed only on a strong colour edge. Edge
- *     and corner role tiles also stay off flat ground (near an edge or dark
- *     line only).
+ *     on flat ground; they are allowed only on a cell with a strong colour
+ *     edge (neighbour distance over 60) on the matching tile side, where at
+ *     least 3 of its 8 neighbours share its colour. Otherwise the cell picks
+ *     the closest plain tile. Edge and corner role tiles also stay off flat
+ *     ground (near an edge or dark line only).
  *  5. Use the seed and jitter amount to add a small random offset to the
  *     scores, so close tiles can swap and a new seed can pick a new mix.
  *  6. Run the same blended edge pass as seed maps on the joins (edge tiles
@@ -37,7 +41,7 @@
   var ALPHA_CUT = 128;       // pixels below this alpha count as clear
   var ALPHA_MIN_FULL = 0.9;  // tiles under 90% average alpha are prop / cut-out tiles
   var DARK_TILE_LUM = 60;    // tiles under this average brightness are outline / hole tiles
-  var EDGE_DIFF = 70;        // RGB distance between neighbours that counts as a strong edge
+  var EDGE_DIFF = 60;        // RGB distance over this between neighbours counts as an edge
   var DARK_LUM = 85;         // average cell brightness under this = dark line
   var DARK_FRAC = 0.2;       // or this share of very dark pixels
   var DARK_PIXEL = 60;       // pixel brightness under this counts as very dark
@@ -531,31 +535,118 @@
       }
     }
 
-    /* 2. Mark photo cells next to a strong colour edge (after snapping). */
+    function medianOf(arr) {
+      arr.sort(function (a, b) { return a - b; });
+      var m = arr.length >> 1;
+      return arr.length % 2 ? arr[m] : Math.round((arr[m - 1] + arr[m]) / 2);
+    }
+
+    /*
+     * 2. Denoise for Light and Strong clean up: each cell colour becomes the
+     * median of itself and its 8 neighbours, per channel. Clean up Off keeps
+     * the raw snapped photo grid. Picking and the edge test use this grid.
+     */
+    var pickColours = new Array(n);
+    if (cleanUp === "off") {
+      for (i = 0; i < n; i++) pickColours[i] = cells[i].colours;
+    } else {
+      for (y = 0; y < h; y++) {
+        for (x = 0; x < w; x++) {
+          var mrs = [], mgs = [], mbs = [];
+          for (var oy = -1; oy <= 1; oy++) {
+            for (var ox = -1; ox <= 1; ox++) {
+              var mx = x + ox, my = y + oy;
+              if (mx < 0 || mx >= w || my < 0 || my >= h) continue;
+              var mc = cells[my * w + mx].colours[0];
+              if (!mc) continue;
+              mrs.push(mc.r); mgs.push(mc.g); mbs.push(mc.b);
+            }
+          }
+          if (!mrs.length) {
+            pickColours[y * w + x] = [];
+          } else {
+            var medCol = { r: medianOf(mrs), g: medianOf(mgs), b: medianOf(mbs) };
+            var rawCol = cells[y * w + x].colours[0];
+            // Keep a strong real feature (thin path, sharp edge) over the median.
+            if (rawCol && rgbDist(rawCol, medCol) > EDGE_DIFF) {
+              var keepRaw = { r: rawCol.r, g: rawCol.g, b: rawCol.b, w: 1 };
+              pickColours[y * w + x] = [keepRaw];
+            } else {
+              pickColours[y * w + x] = [{ r: medCol.r, g: medCol.g, b: medCol.b, w: 1 }];
+            }
+          }
+        }
+      }
+    }
+
+    /*
+     * 3. Edge rule: an edge means two neighbouring cell colours more than
+     * EDGE_DIFF (60) apart. Store which of the 4 sides have a strong edge
+     * and how many of the 8 neighbours share the cell colour. A restricted
+     * tile may only be used when the cell has a strong side edge, at least 3
+     * of its 8 neighbours share its colour, and, when the tile has a known
+     * edge side, the edge is on that exact side.
+     */
     for (y = 0; y < h; y++) {
       for (x = 0; x < w; x++) {
         cell = y * w + x;
-        var ownCol = cells[cell].colours[0];
-        if (!ownCol) continue;
-        var near = false;
-        var self = cells[cell];
-        function checkNeighbour(nx, ny) {
-          if (near) return;
-          if (nx < 0 || nx >= w || ny < 0 || ny >= h) return;
-          var otherCol = cells[ny * w + nx].colours[0];
-          if (otherCol && rgbDist(ownCol, otherCol) >= EDGE_DIFF) near = true;
+        var ownCol = pickColours[cell][0];
+        var edgeMask = 0, shareCount = 0;
+        if (ownCol) {
+          for (var ey = -1; ey <= 1; ey++) {
+            for (var ex = -1; ex <= 1; ex++) {
+              if (!ex && !ey) continue;
+              var enx = x + ex, eny = y + ey;
+              if (enx < 0 || enx >= w || eny < 0 || eny >= h) continue;
+              var otherCol = pickColours[eny * w + enx][0];
+              if (!otherCol) continue;
+              var ed = rgbDist(ownCol, otherCol);
+              if (ed <= EDGE_DIFF) {
+                shareCount++;
+              } else if (ex === 0 && ey === -1) {
+                edgeMask |= N;
+              } else if (ex === 1 && ey === 0) {
+                edgeMask |= E;
+              } else if (ex === 0 && ey === 1) {
+                edgeMask |= S;
+              } else if (ex === -1 && ey === 0) {
+                edgeMask |= W;
+              }
+            }
+          }
         }
-        checkNeighbour(x - 1, y);
-        checkNeighbour(x + 1, y);
-        checkNeighbour(x, y - 1);
-        checkNeighbour(x, y + 1);
-        self.nearEdge = near;
+        var self = cells[cell];
+        self.nearEdge = edgeMask !== 0;
+        self.edgeMask = edgeMask;
+        self.sameColour = shareCount;
+        self.allowRestricted = edgeMask !== 0 && shareCount >= 3;
       }
     }
 
     var restrictedTiles = {};
     for (i = 0; i < opts.profiles.length; i++) {
       if (opts.profiles[i].restricted) restrictedTiles[i] = true;
+    }
+
+    /* Known edge side per tile, from the sort details (top, right, bottom, left). */
+    var sideBits = { top: N, right: E, bottom: S, left: W };
+    var tileSide = {};
+    if (opts.roleIndex) {
+      var groundsR = ["grass", "dirt"];
+      var shapesR = ["edge", "corner"];
+      for (var gr = 0; gr < groundsR.length; gr++) {
+        var gi = opts.roleIndex[groundsR[gr]];
+        if (!gi) continue;
+        for (var sr = 0; sr < shapesR.length; sr++) {
+          var arrR = gi[shapesR[sr]] || [];
+          for (var ar = 0; ar < arrR.length; ar++) {
+            var rEntry = arrR[ar];
+            if (rEntry && rEntry.side && sideBits[rEntry.side]) {
+              tileSide[rEntry.index] = sideBits[rEntry.side];
+            }
+          }
+        }
+      }
     }
 
     /* 4. Pick the closest tile for every cell, with prop/edge limits and jitter. */
@@ -566,14 +657,17 @@
       for (x = 0; x < w; x++) {
         cell = y * w + x;
         var cinfo = cells[cell];
+        var cellCols = pickColours[cell];
         var allowSpecial = cinfo.nearEdge || cinfo.dark;
-        var allowRestricted = cinfo.nearEdge;
+        var allowRestrictedCell = cinfo.allowRestricted;
         var cand = [];
         for (i = 0; i < baseAllowed.length; i++) {
           var b = baseAllowed[i];
           if (b.restricted) {
-            // Clear props, holes, dark outlines: only on a strong colour edge.
-            if (!allowRestricted) continue;
+            // Clear props, holes, dark outlines: only on a matching strong side edge.
+            if (!allowRestrictedCell) continue;
+            var reqSide = tileSide[b.tileIndex];
+            if (reqSide && !(cinfo.edgeMask & reqSide)) continue;
           } else if (!allowSpecial && b.edgeRole) {
             continue;
           }
@@ -591,7 +685,7 @@
           tiles[cell] = 0;
           continue;
         }
-        if (!cinfo.colours.length) {
+        if (!cellCols.length) {
           tiles[cell] = cand[0].tileIndex;
           continue;
         }
@@ -599,7 +693,7 @@
         var bestTile = cand[0].tileIndex;
         var bestScore = Infinity;
         for (i = 0; i < cand.length; i++) {
-          var sc = scoreColours(cinfo.colours, cand[i].profile.colours);
+          var sc = scoreColours(cellCols, cand[i].profile.colours);
           if (noiseRange > 0) sc += rng() * noiseRange;
           if (sc < bestScore - 1e-9 ||
               (Math.abs(sc - bestScore) <= 1e-9 && cand[i].tileIndex < bestTile)) {
@@ -649,12 +743,94 @@
       return String(roles[ti] || "").indexOf(pathGround + "-") === 0 ? 1 : 0;
     }
 
+    /* True when removing this path cell would split its path neighbours. */
+    function pathWouldBreak(g, gw, gh, px, py) {
+      if (g[py * gw + px] !== 1) return false;
+      var pn = [];
+      for (var qy = -1; qy <= 1; qy++) {
+        for (var qx = -1; qx <= 1; qx++) {
+          if (!qx && !qy) continue;
+          var ax = px + qx, ay = py + qy;
+          if (ax < 0 || ax >= gw || ay < 0 || ay >= gh) continue;
+          if (g[ay * gw + ax] === 1) pn.push([ax, ay]);
+        }
+      }
+      if (pn.length < 2) return false;
+      var seen = {};
+      var stack = [pn[0]];
+      seen[pn[0][1] * gw + pn[0][0]] = true;
+      while (stack.length) {
+        var cur = stack.pop();
+        for (var sy2 = -1; sy2 <= 1; sy2++) {
+          for (var sx2 = -1; sx2 <= 1; sx2++) {
+            if (!sx2 && !sy2) continue;
+            var bx = cur[0] + sx2, by3 = cur[1] + sy2;
+            if (bx < 0 || bx >= gw || by3 < 0 || by3 >= gh) continue;
+            if (bx === px && by3 === py) continue;
+            var bi = by3 * gw + bx;
+            if (seen[bi] || g[bi] !== 1) continue;
+            seen[bi] = true;
+            stack.push([bx, by3]);
+          }
+        }
+      }
+      for (var ni = 0; ni < pn.length; ni++) {
+        if (!seen[pn[ni][1] * gw + pn[ni][0]]) return true;
+      }
+      return false;
+    }
+
+    function closestPlainTile(colour, layer) {
+      var best = -1, bestScore = Infinity;
+      for (var cj = 0; cj < plainAllowed.length; cj++) {
+        var pa = plainAllowed[cj];
+        if (layerOfTile(pa.tileIndex) !== layer) continue;
+        var prole = String(pa.role || "");
+        var isFill = prole === ground + "-fill" || prole === pathGround + "-fill";
+        var sc = (isFill ? 0 : 1000) + (colour ? scoreColours([colour], pa.profile.colours) : 0);
+        if (sc < bestScore || (sc === bestScore && (best < 0 || pa.tileIndex < best))) {
+          bestScore = sc;
+          best = pa.tileIndex;
+        }
+      }
+      return best;
+    }
+
+    function restrictedAllowedAt(cellIdx) {
+      var cc = cells[cellIdx];
+      if (!cc.allowRestricted) return false;
+      var need = tileSide[tiles[cellIdx]];
+      if (need && !(cc.edgeMask & need)) return false;
+      return true;
+    }
+
+    /*
+     * Replace restricted tiles that fail the edge rule, and (when clean up is
+     * on) any restricted tile left after blending. A path cell keeps a plain
+     * path tile so the path stays thin and unbroken; a plain ground tile is
+     * never used where it would break the path.
+     */
+    for (i = 0; i < n; i++) {
+      if (!restrictedTiles[tiles[i]]) continue;
+      if (cleanUp === "off" && restrictedAllowedAt(i)) continue;
+      var rx = i % w, ry2 = Math.floor(i / w);
+      var rLayer = layerOfTile(tiles[i]);
+      var rCol = pickColours[i][0];
+      var keepPath = rLayer === 1 || grid[i] === 1 || pathWouldBreak(grid, w, h, rx, ry2);
+      var plain = closestPlainTile(rCol, keepPath ? 1 : 0);
+      if (plain < 0) plain = closestPlainTile(rCol, keepPath ? 0 : 1);
+      if (plain >= 0) {
+        tiles[i] = plain;
+        grid[i] = layerOfTile(plain) === 1 ? 1 : 0;
+      }
+    }
+
     /*
      * 7. Clean up pass: any cell whose tile differs from most of its 8
      * neighbours goes to their majority tile. Light swaps lone strays only;
      * Strong also swaps cells where most neighbours use another tile. A cell
-     * with a different layer (ground vs path) is swapped only when it has no
-     * neighbour on its own tile, so a one-cell-wide diagonal path stays.
+     * with a different layer (ground vs path) keeps the path unless it is a
+     * lone cell with no same-tile neighbour and the path does not break.
      * Restricted tiles (clear, dark) never become a majority target.
      */
     if (cleanUp !== "off") {
@@ -691,7 +867,22 @@
             if (majTile < 0 || majTile === ownTile) continue;
             if (majCount < CLEAN_MAJORITY) continue;
             if (restrictedTiles[majTile]) continue;
-            if (layerOfTile(majTile) !== layerOfTile(ownTile) && ownCount > 0) continue;
+            if (layerOfTile(majTile) !== layerOfTile(ownTile)) {
+              if (layerOfTile(ownTile) === 1) {
+                if (ownCount > 0) continue;
+                if (pathWouldBreak(grid, w, h, x, y)) {
+                  var pathKeep = closestPlainTile(pickColours[cell][0], 1);
+                  if (pathKeep >= 0 && pathKeep !== ownTile) {
+                    tiles[cell] = pathKeep;
+                    grid[cell] = 1;
+                    changed = true;
+                  }
+                  continue;
+                }
+              } else if (ownCount > 0) {
+                continue;
+              }
+            }
             tiles[cell] = majTile;
             grid[cell] = layerOfTile(majTile) === 1 ? 1 : 0;
             changed = true;
@@ -734,7 +925,7 @@
             if (!flat || nCount < 3) continue;
             var vRng = mulberry32(hashSeed(seedText + "|variant|" + cell));
             if (vRng() >= varChance) continue;
-            var cellCol = cells[cell].colours[0];
+            var cellCol = pickColours[cell][0];
             var options = [];
             for (i = 0; i < variants.length; i++) {
               if (variants[i].tileIndex === baseTile) continue;
