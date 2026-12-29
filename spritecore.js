@@ -297,6 +297,43 @@
     return new Uint8ClampedArray(data);
   }
 
+  /*
+   * Flip the pixels inside one rectangle left to right (horizontal = true)
+   * or up to down (horizontal = false). Pixels outside the rectangle stay.
+   */
+  function flipRect(data, sheetW, sheetH, x, y, w, h, horizontal) {
+    var x0 = Math.max(0, Math.min(sheetW - 1, x | 0));
+    var y0 = Math.max(0, Math.min(sheetH - 1, y | 0));
+    var x1 = Math.max(0, Math.min(sheetW, (x | 0) + (w | 0)));
+    var y1 = Math.max(0, Math.min(sheetH, (y | 0) + (h | 0)));
+    var rw = x1 - x0, rh = y1 - y0;
+    if (rw < 2 && rh < 2) return;
+    var tmp;
+    if (horizontal) {
+      for (var yy = y0; yy < y1; yy++) {
+        for (var a = 0; a < Math.floor(rw / 2); a++) {
+          var b = rw - 1 - a;
+          for (var k = 0; k < 4; k++) {
+            var ia = (yy * sheetW + x0 + a) * 4 + k;
+            var ib = (yy * sheetW + x0 + b) * 4 + k;
+            tmp = data[ia]; data[ia] = data[ib]; data[ib] = tmp;
+          }
+        }
+      }
+    } else {
+      for (var xx = x0; xx < x1; xx++) {
+        for (var c = 0; c < Math.floor(rh / 2); c++) {
+          var d = rh - 1 - c;
+          for (var m = 0; m < 4; m++) {
+            var ic = ((y0 + c) * sheetW + xx) * 4 + m;
+            var id = ((y0 + d) * sheetW + xx) * 4 + m;
+            tmp = data[ic]; data[ic] = data[id]; data[id] = tmp;
+          }
+        }
+      }
+    }
+  }
+
   /* ---- colour match: shift the patch brightness to the covered area's brightness ---- */
 
   function lum(r, g, b) {
@@ -475,6 +512,7 @@
     scoreAt: scoreAt,
     findBestSpots: findBestSpots,
     copyPatch: copyPatch,
+    flipRect: flipRect,
     stampPatch: stampPatch,
     saveRect: saveRect,
     restoreRect: restoreRect,

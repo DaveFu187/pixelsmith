@@ -29,7 +29,10 @@
     ops: [],          // paste ops for undo: { frames, x, y, patch, saved: [{ frame, rect }] }
     drag: null,
     copyBox: null,    // { frame, x0, y0, x1, y1 } in sheet pixels while dragging
-    findInfo: null    // last "Find on all frames" run: { radius, threshold, results: [...] }
+    findInfo: null,   // last "Find on all frames" run: { radius, threshold, results: [...] }
+    palette: [],      // most common sheet colours: [{ r, g, b }]
+    color: { r: 255, g: 255, b: 255 },
+    redo: []          // ops taken back by undo, ready to redo
   };
 
   function setMessage(text, kind) {
@@ -84,10 +87,12 @@
       state.selected = [];
       state.patch = null;
       state.ops = [];
+      state.redo = [];
       state.findInfo = null;
       state.copyBox = null;
       state.drag = null;
       state.pastePos = { x: 0, y: 0 };
+      buildPalette();
 
       // Guess the frame grid with the same tile size detector the Map tab uses.
       var guess = 16, how = "guessed";
@@ -177,6 +182,159 @@
     out[idx] = r; out[idx + 1] = g; out[idx + 2] = b; out[idx + 3] = 255;
   }
 
+  /* ---------- draw colour and palette ---------- */
+
+  function hexOf(c) {
+    function two(v) { var s = Math.max(0, Math.min(255, v | 0)).toString(16); return s.length < 2 ? "0" + s : s; }
+    return "#" + two(c.r) + two(c.g) + two(c.b);
+  }
+
+  function parseHex(text) {
+    var s = String(text || "").trim();
+    if (s.charAt(0) === "#") s = s.slice(1);
+    if (/^[0-9a-fA-F]{3}$/.test(s)) {
+      return { r: parseInt(s[0] + s[0], 16), g: parseInt(s[1] + s[1], 16), b: parseInt(s[2] + s[2], 16) };
+    }
+    if (/^[0-9a-fA-F]{6}$/.test(s)) {
+      return { r: parseInt(s.slice(0, 2), 16), g: parseInt(s.slice(2, 4), 16), b: parseInt(s.slice(4, 6), 16) };
+    }
+    return null;
+  }
+
+  /* Most common colours in the loaded sheet, for the quick palette. */
+  function buildPalette() {
+    var counts = {};
+    var px = state.pixels;
+    for (var i = 0; i < px.length; i += 4) {
+      if (px[i + 3] < 128) continue;
+      var key = (px[i] << 16) | (px[i + 1] << 8) | px[i + 2];
+      counts[key] = (counts[key] || 0) + 1;
+    }
+    var keys = Object.keys(counts).map(Number).sort(function (a, b) { return counts[b] - counts[a]; });
+    state.palette = keys.slice(0, 16).map(function (k) {
+      return { r: (k >> 16) & 255, g: (k >> 8) & 255, b: k & 255 };
+    });
+    renderPalette();
+  }
+
+  function renderPalette() {
+    if (!el.palette) return;
+    el.palette.innerHTML = "";
+    state.palette.forEach(function (c) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "sf-swatch" + (hexOf(c) === hexOf(state.color) ? " is-active" : "");
+      b.style.background = hexOf(c);
+      b.title = hexOf(c);
+      b.setAttribute("aria-label", "Colour " + hexOf(c));
+      b.addEventListener("click", function () {
+        setColor(c, true);
+        if (state.tool !== "draw") setTool("draw");
+      });
+      el.palette.appendChild(b);
+    });
+  }
+
+  function setColor(c, redraw) {
+    state.color = { r: c.r, g: c.g, b: c.b };
+    if (el.hex) el.hex.value = hexOf(state.color);
+    if (redraw !== false) renderPalette();
+  }
+
+  function onHexChange() {
+    var c = parseHex(el.hex.value);
+    if (!c) {
+      setMessage("Enter a colour as #rgb or #rrggbb, for example #ffcc00.", "error");
+      el.hex.value = hexOf(state.color);
+      return;
+    }
+    setColor(c);
+    setMessage("Pencil colour set to " + hexOf(c) + ".", "ok");
+  }
+
+  /* ---------- onion skin and drawing on the sheet ---------- */
+
+  function frameAtPixel(x, y) {
+    var c = Math.floor(x / state.fw), r = Math.floor(y / state.fh);
+    if (c < 0 || c >= state.cols || r < 0 || r >= state.rows) return -1;
+    return r * state.cols + c;
+  }
+
+  /* Frames that get onion skin: each selected frame, with its neighbours. */
+  function onionFrames() {
+    if (!el.onion || !el.onion.checked || !state.selected.length || state.frames < 2) return null;
+    var map = {};
+    state.selected.forEach(function (fi) {
+      if (fi < 0 || fi >= state.frames) return;
+      map[fi] = { prev: fi > 0 ? fi - 1 : -1, next: fi < state.frames - 1 ? fi + 1 : -1 };
+    });
+    return Object.keys(map).length ? map : null;
+  }
+
+  /* One sheet pixel with the previous and next frames faintly behind it. */
+  function onionPixel(x, y, of, px, W) {
+    var lx = x % state.fw, ly = y % state.fh;
+    var gr = 0, gg = 0, gb = 0, ga = 0;
+    [of.prev, of.next].forEach(function (sf) {
+      if (sf < 0) return;
+      var r = frameRect(sf);
+      var si = ((r.y + ly) * W + (r.x + lx)) * 4;
+      var sa = (px[si + 3] / 255) * 0.35;
+      if (sa <= 0) return;
+      var na = sa + ga * (1 - sa);
+      gr = (px[si] * sa + gr * ga * (1 - sa)) / na;
+      gg = (px[si + 1] * sa + gg * ga * (1 - sa)) / na;
+      gb = (px[si + 2] * sa + gb * ga * (1 - sa)) / na;
+      ga = na;
+    });
+    var ci = (y * W + x) * 4;
+    var ca = px[ci + 3] / 255;
+    var oa = ca + ga * (1 - ca);
+    if (oa <= 0) return [0, 0, 0, 0];
+    return [
+      Math.round((px[ci] * ca + gr * ga * (1 - ca)) / oa),
+      Math.round((px[ci + 1] * ca + gg * ga * (1 - ca)) / oa),
+      Math.round((px[ci + 2] * ca + gb * ga * (1 - ca)) / oa),
+      Math.round(oa * 255)
+    ];
+  }
+
+  function paintAt(x, y, erase) {
+    var f = frameAtPixel(x, y);
+    if (f < 0) return;
+    var fr = frameRect(f);
+    var size = el.brush ? toInt(el.brush.value, 1, 2, 1) : 1;
+    for (var dy = 0; dy < size; dy++) {
+      for (var dx = 0; dx < size; dx++) {
+        var px = x + dx, py = y + dy;
+        if (px < fr.x || px >= fr.x + fr.w || py < fr.y || py >= fr.y + fr.h) continue;
+        var i = (py * state.sheetW + px) * 4;
+        if (erase) {
+          state.pixels[i] = 0; state.pixels[i + 1] = 0; state.pixels[i + 2] = 0; state.pixels[i + 3] = 0;
+        } else {
+          state.pixels[i] = state.color.r; state.pixels[i + 1] = state.color.g;
+          state.pixels[i + 2] = state.color.b; state.pixels[i + 3] = 255;
+        }
+      }
+    }
+  }
+
+  /* Paint every pixel on the line from (x0, y0) to (x1, y1), so fast drags have no gaps. */
+  function paintLine(x0, y0, x1, y1, erase) {
+    var dx = Math.abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
+    var dy = -Math.abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
+    var err = dx + dy;
+    var guard = 0;
+    for (;;) {
+      paintAt(x0, y0, erase);
+      if (x0 === x1 && y0 === y1) break;
+      if (++guard > 100000) break;
+      var e2 = 2 * err;
+      if (e2 >= dy) { err += dy; x0 += sx; }
+      if (e2 <= dx) { err += dx; y0 += sy; }
+    }
+  }
+
   function renderSheet() {
     if (!state.loaded) return;
     var W = state.sheetW, H = state.sheetH, px = state.pixels;
@@ -191,15 +349,21 @@
     var img = ctx.createImageData(outW, outH);
     var out = img.data;
 
+    var onion = onionFrames();
     var rowBuf = new Uint8ClampedArray(outW * 4);
     for (var y = 0; y < H; y++) {
       for (var x = 0; x < W; x++) {
         var si = (y * W + x) * 4, dx = x * z * 4;
+        var col = null;
+        if (onion) {
+          var of = onion[frameAtPixel(x, y)];
+          if (of) col = onionPixel(x, y, of, px, W);
+        }
         for (var k = 0; k < z; k++) {
-          rowBuf[dx + k * 4] = px[si];
-          rowBuf[dx + k * 4 + 1] = px[si + 1];
-          rowBuf[dx + k * 4 + 2] = px[si + 2];
-          rowBuf[dx + k * 4 + 3] = px[si + 3];
+          rowBuf[dx + k * 4] = col ? col[0] : px[si];
+          rowBuf[dx + k * 4 + 1] = col ? col[1] : px[si + 1];
+          rowBuf[dx + k * 4 + 2] = col ? col[2] : px[si + 2];
+          rowBuf[dx + k * 4 + 3] = col ? col[3] : px[si + 3];
         }
       }
       for (var dy = 0; dy < z; dy++) out.set(rowBuf, (y * z + dy) * outW * 4);
@@ -333,6 +497,8 @@
     var text;
     if (t === "select") text = "Select frames: click a frame or drag over several frames.";
     else if (t === "copy") text = "Copy patch: drag a box on one frame to take that part (for example a new face, arm or weapon).";
+    else if (t === "draw") text = "Draw: click and drag on a frame to paint with the pencil colour. Pick a colour from the sheet palette or type a hex value. Brush size is 1 or 2 px.";
+    else if (t === "erase") text = "Eraser: click and drag on a frame to clear pixels to transparent. Brush size is 1 or 2 px.";
     else text = state.patch
       ? "Paste patch: click on a selected frame where the patch top-left should go. It is painted on all selected frames. Arrow keys or the x/y boxes nudge the last patch by 1 px."
       : "Paste patch: first copy a patch with the Copy patch tool.";
@@ -341,6 +507,7 @@
 
   function renderButtons() {
     el.undo.disabled = state.ops.length === 0;
+    if (el.redo) el.redo.disabled = state.redo.length === 0;
     Array.prototype.forEach.call(el.toolBtns, function (b) {
       var on = b.getAttribute("data-sf-tool") === state.tool;
       b.classList.toggle("is-active", on);
@@ -357,7 +524,7 @@
   }
 
   function setTool(name) {
-    if (name !== "select" && name !== "copy" && name !== "paste") return;
+    if (name !== "select" && name !== "copy" && name !== "paste" && name !== "draw" && name !== "erase") return;
     state.tool = name;
     state.copyBox = null;
     state.drag = null;
@@ -446,6 +613,14 @@
       var pf = frameAt(p.x, p.y);
       if (pf < 0) return;
       pasteAt(p.x, p.y, pf);
+    } else if (state.tool === "draw" || state.tool === "erase") {
+      var df = frameAt(p.x, p.y);
+      if (df < 0) return;
+      var dfr = frameRect(df);
+      var savedRect = Core.saveRect(state.pixels, state.sheetW, state.sheetH, dfr.x, dfr.y, dfr.w, dfr.h);
+      state.drag = { mode: "draw", frame: df, saved: savedRect, lastX: p.x, lastY: p.y, erase: state.tool === "erase" };
+      paintAt(p.x, p.y, state.drag.erase);
+      renderSheet();
     }
   }
 
@@ -465,6 +640,11 @@
       state.copyBox.x1 = x;
       state.copyBox.y1 = y;
       renderSheet();
+    } else if (state.drag.mode === "draw") {
+      paintLine(state.drag.lastX, state.drag.lastY, p.x, p.y, state.drag.erase);
+      state.drag.lastX = p.x;
+      state.drag.lastY = p.y;
+      renderSheet();
     }
   }
 
@@ -480,8 +660,16 @@
       var ufr = frameRect(drag.frame);
       state.copyBox.x1 = Math.max(ufr.x, Math.min(ufr.x + ufr.w - 1, up.x));
       state.copyBox.y1 = Math.max(ufr.y, Math.min(ufr.y + ufr.h - 1, up.y));
+    } else if (drag.mode === "draw" && up) {
+      paintLine(drag.lastX, drag.lastY, up.x, up.y, drag.erase);
+      drag.lastX = up.x;
+      drag.lastY = up.y;
     }
     state.drag = null;
+    if (drag.mode === "draw") {
+      finishStroke(drag);
+      return;
+    }
     if (drag.mode === "select") {
       renderAll();
       return;
@@ -508,8 +696,63 @@
 
   /* ---------- paste, nudge, undo ---------- */
 
+  function pushOp(op) {
+    state.ops.push(op);
+    if (state.ops.length > 100) state.ops.shift();
+    state.redo = [];
+  }
+
+  /* One draw stroke is one undo step: save the frame before and after. */
+  function finishStroke(drag) {
+    var fr = frameRect(drag.frame);
+    var after = Core.saveRect(state.pixels, state.sheetW, state.sheetH, fr.x, fr.y, fr.w, fr.h);
+    pushOp({
+      kind: drag.erase ? "erase" : "draw",
+      frames: [drag.frame],
+      saved: [{ frame: drag.frame, rect: drag.saved }],
+      after: [{ frame: drag.frame, rect: after }],
+      patch: null
+    });
+    state.findInfo = null;
+    setMessage((drag.erase ? "Erased" : "Drew") + " on frame " + (drag.frame + 1) + ". One undo takes the stroke back.", "ok");
+    renderAll();
+  }
+
+  /* Flip every selected frame left to right or up to down, inside each frame only. */
+  function flipSelected(horizontal) {
+    if (!state.loaded) return;
+    var frames = state.selected.slice().filter(function (f) { return f >= 0 && f < state.frames; });
+    if (!frames.length) {
+      setMessage("Select a frame first (Select frames), then press Flip.", "error");
+      return;
+    }
+    var saved = frames.map(function (f) {
+      var r = frameRect(f);
+      return { frame: f, rect: Core.saveRect(state.pixels, state.sheetW, state.sheetH, r.x, r.y, r.w, r.h) };
+    });
+    frames.forEach(function (f) {
+      var r = frameRect(f);
+      Core.flipRect(state.pixels, state.sheetW, state.sheetH, r.x, r.y, r.w, r.h, horizontal);
+    });
+    var after = frames.map(function (f) {
+      var r = frameRect(f);
+      return { frame: f, rect: Core.saveRect(state.pixels, state.sheetW, state.sheetH, r.x, r.y, r.w, r.h) };
+    });
+    pushOp({
+      kind: horizontal ? "flip-h" : "flip-v",
+      frames: frames,
+      saved: saved,
+      after: after,
+      patch: null
+    });
+    state.findInfo = null;
+    var what = frames.length === 1 ? "frame " + (frames[0] + 1) : frames.length + " frames";
+    setMessage("Flipped " + what + " " + (horizontal ? "left to right" : "up to down") + ". One undo takes the flip back.", "ok");
+    renderAll();
+  }
+
   function clampPos(x, y) {
-    var p = state.patch || (state.ops.length ? state.ops[state.ops.length - 1].patch : null);
+    var p = state.patch || (state.ops.length && state.ops[state.ops.length - 1].patch ? state.ops[state.ops.length - 1].patch : null);
     if (!p) return { x: x, y: y };
     return {
       x: Math.max(-(p.w - 1), Math.min(state.fw - 1, Math.round(x))),
@@ -548,7 +791,7 @@
     state.findInfo = null;
     var op = { frames: frames, x: pos.x, y: pos.y, patch: state.patch, saved: saved, match: !!el.match.checked, all: false, kind: "paste" };
     stampOp(op);
-    state.ops.push(op);
+    pushOp(op);
     state.pastePos = { x: pos.x, y: pos.y };
     el.px.value = String(pos.x);
     el.py.value = String(pos.y);
@@ -574,7 +817,7 @@
     state.findInfo = null;
     var op = { frames: frames, x: pos.x, y: pos.y, patch: p, saved: saved, match: !!el.match.checked, all: true, kind: "all" };
     stampOp(op);
-    state.ops.push(op);
+    pushOp(op);
     state.pastePos = { x: pos.x, y: pos.y };
     el.px.value = String(pos.x);
     el.py.value = String(pos.y);
@@ -592,6 +835,10 @@
       return;
     }
     var op = state.ops[state.ops.length - 1];
+    if (!op || !op.patch) {
+      renderToolNote();
+      return;
+    }
     op.match = on;
     restoreOp(op);
     stampOp(op);
@@ -647,7 +894,7 @@
         patch: p, saved: saved, match: !!el.match.checked, all: false, kind: "find"
       };
       stampOp(op);
-      state.ops.push(op);
+      pushOp(op);
     }
     var pct = Math.round(Core.FACE_WEAK_SCORE * 100);
     var msg = "Searched " + searched + (searched === 1 ? " frame" : " frames") + " within " + radius + " px. Placed the patch on " + placed.length + " of " + searched + ".";
@@ -671,6 +918,12 @@
       return;
     }
     var op = state.ops[state.ops.length - 1];
+    if (!op || !op.patch) {
+      // The last step is a draw stroke or a flip, not a patch: arrows and x/y boxes leave it alone.
+      el.px.value = String(state.pastePos.x);
+      el.py.value = String(state.pastePos.y);
+      return;
+    }
     if (op.spots) {
       // A finder op places each frame at its own spot; arrows and x/y boxes do not move it.
       el.px.value = String(state.pastePos.x);
@@ -688,13 +941,33 @@
     renderAll();
   }
 
+  function describeOp(op) {
+    var what = op.frames.length === 1 ? "frame " + (op.frames[0] + 1) : op.frames.length + " frames";
+    if (op.kind === "draw" || op.kind === "erase") return "the last draw on " + what;
+    if (op.kind === "flip-h" || op.kind === "flip-v") return "the last flip on " + what;
+    return "the last patch on " + what;
+  }
+
   function undoLast() {
     if (!state.ops.length) return;
     var op = state.ops.pop();
     restoreOp(op);
     if (op.kind === "find") state.findInfo = null;
-    var what = op.frames.length === 1 ? "frame " + (op.frames[0] + 1) : op.frames.length + " frames";
-    setMessage("Undid the last patch on " + what + ".", "ok");
+    state.redo.push(op);
+    setMessage("Undid " + describeOp(op) + ".", "ok");
+    renderAll();
+  }
+
+  function redoLast() {
+    if (!state.redo.length) return;
+    var op = state.redo.pop();
+    if (typeof op.kind === "string" && (op.kind === "draw" || op.kind === "erase" || op.kind === "flip-h" || op.kind === "flip-v")) {
+      op.after.forEach(function (s) { Core.restoreRect(state.pixels, state.sheetW, state.sheetH, s.rect); });
+    } else {
+      stampOp(op);
+    }
+    state.ops.push(op);
+    setMessage("Redid " + describeOp(op) + ".", "ok");
     renderAll();
   }
 
@@ -738,6 +1011,7 @@
     else return;
     if (e.preventDefault) e.preventDefault();
     var op = state.ops[state.ops.length - 1];
+    if (!op || !op.patch) return;
     moveLastOp(op.x + dx, op.y + dy);
   }
 
@@ -771,6 +1045,13 @@
     el.selNote = document.getElementById("sf-selection-note");
     el.preview = document.getElementById("sf-preview");
     el.panel = document.getElementById("panel-sprite");
+    el.redo = document.getElementById("sf-redo");
+    el.flipH = document.getElementById("sf-flip-h");
+    el.flipV = document.getElementById("sf-flip-v");
+    el.onion = document.getElementById("sf-onion");
+    el.palette = document.getElementById("sf-palette");
+    el.hex = document.getElementById("sf-hex");
+    el.brush = document.getElementById("sf-brush");
     if (!el.msg || !el.canvas) return;
 
     el.dropzone.addEventListener("click", function () { el.fileInput.click(); });
@@ -816,6 +1097,18 @@
     el.canvas.addEventListener("pointerup", onPointerUp);
     el.canvas.addEventListener("pointercancel", onPointerUp);
     el.undo.addEventListener("click", undoLast);
+    if (el.redo) el.redo.addEventListener("click", redoLast);
+    if (el.flipH) el.flipH.addEventListener("click", function () { flipSelected(true); });
+    if (el.flipV) el.flipV.addEventListener("click", function () { flipSelected(false); });
+    if (el.onion) el.onion.addEventListener("change", function () { renderSheet(); });
+    if (el.hex) {
+      el.hex.value = hexOf(state.color);
+      el.hex.addEventListener("change", onHexChange);
+      el.hex.addEventListener("keydown", function (e) {
+        if (e.key === "Enter") { e.preventDefault(); onHexChange(); }
+      });
+    }
+    if (el.brush) el.brush.addEventListener("change", function () { renderToolNote(); });
     el.exportBtn.addEventListener("click", exportPng);
     el.applyAll.addEventListener("click", applyToWholeSheet);
     el.findAll.addEventListener("click", findOnAllFrames);

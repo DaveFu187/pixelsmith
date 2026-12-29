@@ -724,3 +724,21 @@ main {
 .sf-thumb.is-weak { border-color: var(--danger); background: #35262b; }
 .sf-thumb-score { font-size: 12px; color: var(--muted); }
 .sf-thumb.is-weak .sf-thumb-score { color: var(--danger); font-weight: 700; }
+
+/* ---------- Sprite draw mode (step 13) ---------- */
+.sprite-flip-row { margin-top: 0; }
+.sprite-group-label { font-size: 13px; color: var(--muted); }
+.sprite-draw { flex-wrap: wrap; align-items: flex-end; gap: 12px; margin: 4px 0 8px; }
+.sprite-palette-field { min-width: 150px; }
+.sprite-palette { display: flex; flex-wrap: wrap; gap: 4px; max-width: 200px; margin-bottom: 6px; }
+.sf-swatch {
+  width: 20px;
+  height: 20px;
+  padding: 0;
+  border: 2px solid var(--line);
+  border-radius: 4px;
+  cursor: pointer;
+}
+.sf-swatch:hover { border-color: var(--accent); }
+.sf-swatch.is-active { border-color: var(--accent); box-shadow: 0 0 0 1px var(--accent); }
+.sprite-flip-row .sprite-check { margin-bottom: 0; }

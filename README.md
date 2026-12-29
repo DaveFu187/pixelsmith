@@ -3,7 +3,7 @@
 PixelSmith is a small pixel art tool for 2D top-down games.
 It runs as a plain web page. No install. No internet needed.
 
-Current state: step 11. The Map tab works (tileset loader, seeded map generator, tile sorter, labeling window, blended map drawing, brush fix, Tiled export). The Sprite tab has the manual part swap, the one-press whole-sheet apply, colour matching, a compressed PNG export and the part finder (Find on all frames). A small command line tool (`cli.js`) runs the map and sort core without a browser.
+Current state: step 13. The Map tab works (tileset loader, seeded map generator, tile sorter, labeling window, blended map drawing, brush fix, Tiled export). The Sprite tab has the manual part swap, the one-press whole-sheet apply, colour matching, a compressed PNG export, the part finder (Find on all frames), a draw mode (pencil, eraser, colour picker, brush 1 or 2 px), frame flip left-right and up-down, onion skin, and undo/redo. A small command line tool (`cli.js`) runs the map and sort core without a browser.
 
 ## How to open it in a browser
 
@@ -139,6 +139,10 @@ Load a sprite sheet `.png` in the Sprite tab. PixelSmith guesses the frame grid 
   - The preview strip shows the score per frame (for example `91%`, or `50% - weak` with a red border for weak frames).
   - One undo takes the whole find and paste back.
   - The example frame is not searched; it already has the patch.
+- **Draw**: pick the **Draw** tool and click and drag on any frame to paint with the pencil. The pencil colour comes from the **Sheet colours** palette (the most common colours of the loaded sheet) or from the **Colour (hex)** box (`#rgb` or `#rrggbb`). The **Eraser** tool clears pixels to transparent. **Brush (px)** is 1 or 2. A stroke stays inside the frame where it starts, and one drag is one undo step.
+- **Flip frame**: select one or more frames, then press **Flip left-right** or **Flip up-down**. Each selected frame is mirrored inside its own frame box only; pixels outside the frames stay the same.
+- **Onion skin**: tick the box to draw the previous and next frames faintly behind the selected frame, to line up a part. It changes the view only, not the exported pixels.
+- **Undo** and **Redo**: put back or re-apply the last step, for patches, drawing, erasing and flips alike. The tool keeps 100 steps. One stroke is one step.
 - **Undo last patch**: puts back the frame pixels saved before the last paste (also undoes a nudge or a colour-match re-paint). Undo works many times, one paste at a time.
 - **Patched frames**: a preview strip under the sheet shows every frame that carries a paste, with the colours shown on the sheet. After a find it also lists weak frames that were left alone. The strip updates on paste, nudge, colour-match change and undo.
 - **Export PNG**: downloads `<sheet name>-patched.png` at the same pixel size and frame layout as the original sheet. The image data is deflate compressed (a small LZ77 + fixed Huffman writer inside the app), so files stay small. If compression would make a very noisy image bigger, the stored form is used, so the file is never bigger than uncompressed. The writer works offline.
@@ -200,11 +204,12 @@ It builds a small tileset, runs `cli.js sort` and `cli.js map`, opens the zips, 
 - `mapgen.js` - the seeded map generator (no page code, so it can be tested alone).
 - `maptiles.js` - picks the tile for every map cell, with edge and corner blending (no page code, so it can be tested alone).
 - `tileexport.js` - Tiled export: `.tmx`, `.tsx` and `.zip` writer. No DOM, runs in Node too.
-- `spritecore.js` - sprite pixel tools: copy/stamp/save/restore rectangles and the PNG writer. No DOM, runs in Node too.
+- `spritecore.js` - sprite pixel tools: copy/stamp/save/restore rectangles, frame flip and the PNG writer. No DOM, runs in Node too.
 - `spriteui.js` - Sprite tab: load sheet, frame grid, selection, copy/paste, nudge, undo, preview strip, PNG export.
 - `app.js` - tabs, file load, tile grid, map controls and drawing, brush with undo and redo, export button and download, sort panel.
 - `cli.js` - command line tool (Node only): `sort` and `map` commands, uses the core files.
 - `tests/tilesort.test.js` - Node test for the tile sorter and label boxes.
 - `tests/maptiles.test.js` - Node test for the map tile chooser.
 - `tests/cli.test.js` - Node test for the command line tool.
+- `tests/flip.test.js` - Node test for the frame flip (left-right, up-down, clipping).
 - `README.md` - this file.

@@ -187,13 +187,44 @@
             <button type="button" class="tool-btn is-active" data-sf-tool="select" id="sf-tool-select" aria-pressed="true">Select frames</button>
             <button type="button" class="tool-btn" data-sf-tool="copy" id="sf-tool-copy" aria-pressed="false">Copy patch</button>
             <button type="button" class="tool-btn" data-sf-tool="paste" id="sf-tool-paste" aria-pressed="false">Paste patch</button>
+            <button type="button" class="tool-btn" data-sf-tool="draw" id="sf-tool-draw" aria-pressed="false">Draw</button>
+            <button type="button" class="tool-btn" data-sf-tool="erase" id="sf-tool-erase" aria-pressed="false">Eraser</button>
           </div>
           <button id="sf-apply-all" class="btn btn-small" type="button">Apply to whole sheet</button>
           <button id="sf-find-all" class="btn btn-small" type="button">Find on all frames</button>
-          <button id="sf-undo" class="btn btn-small" type="button" disabled>Undo last patch</button>
+          <button id="sf-undo" class="btn btn-small" type="button" disabled>Undo</button>
+          <button id="sf-redo" class="btn btn-small" type="button" disabled>Redo</button>
           <button id="sf-export" class="btn btn-small" type="button">Export PNG</button>
         </div>
+        <div class="sprite-tools sprite-flip-row">
+          <span class="sprite-group-label">Flip frame:</span>
+          <button id="sf-flip-h" class="btn btn-small" type="button">Flip left-right</button>
+          <button id="sf-flip-v" class="btn btn-small" type="button">Flip up-down</button>
+          <label class="sprite-check" for="sf-onion">
+            <input type="checkbox" id="sf-onion">
+            <span>Onion skin</span>
+          </label>
+        </div>
         <p class="tile-note" id="sf-tool-note"></p>
+
+        <div class="controls sprite-pos sprite-draw">
+          <div class="field sprite-palette-field">
+            <span class="sprite-group-label">Sheet colours</span>
+            <div class="sprite-palette" id="sf-palette" role="group" aria-label="Colours from the sheet"></div>
+          </div>
+          <div class="field field-num">
+            <label for="sf-hex">Colour (hex)</label>
+            <input id="sf-hex" type="text" value="#ffffff" maxlength="7" autocomplete="off" spellcheck="false">
+          </div>
+          <div class="field field-num">
+            <label for="sf-brush">Brush (px)</label>
+            <select id="sf-brush">
+              <option value="1" selected>1</option>
+              <option value="2">2</option>
+            </select>
+          </div>
+          <p class="sprite-hint">Draw with the pencil and its colour, or clear pixels with the eraser. Flip acts on the selected frame or frames, inside each frame only. Onion skin shows the frames beside the selected frame faintly behind it.</p>
+        </div>
 
         <div class="controls sprite-pos">
           <div class="field field-num">
