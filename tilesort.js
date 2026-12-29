@@ -448,11 +448,126 @@
     };
   }
 
+  /* ---- Tile size detection (shared by the page and the CLI) ---- */
+
+  var TILE_CANDIDATES = [8, 16, 24, 32, 48, 64, 96, 128];
+  var FALLBACK_TILE = 16;
+
+  /*
+   * Tiles usually do not continue across a grid line: colors change sharply
+   * where one tile ends and the next starts. So we measure the color change
+   * on each pixel column and row, then see which tile size puts its grid
+   * lines on the strongest changes.
+   */
+  function detectTileSize(data, width, height) {
+    var vDiff = new Float64Array(width + 1);   // change across column x (between x-1 and x)
+    var hDiff = new Float64Array(height + 1);  // change across row y (between y-1 and y)
+
+    for (var y = 1; y < height; y++) {
+      for (var x = 1; x < width; x++) {
+        var i = (y * width + x) * 4;
+        var iLeft = i - 4;
+        var iUp = i - width * 4;
+        vDiff[x] += colorDiff(data, i, iLeft);
+        hDiff[y] += colorDiff(data, i, iUp);
+      }
+    }
+    for (var x2 = 1; x2 < width; x2++) vDiff[x2] /= (height - 1);
+    for (var y2 = 1; y2 < height; y2++) hDiff[y2] /= (width - 1);
+
+    var candidates = [];
+    for (var ci = 0; ci < TILE_CANDIDATES.length; ci++) {
+      var size = TILE_CANDIDATES[ci];
+      if (size > width || size > height) continue;
+      if (width % size !== 0 || height % size !== 0) continue;
+
+      var xLine = gridLineMask(width, size);
+      var yLine = gridLineMask(height, size);
+
+      var onSum = 0, onCount = 0;
+      var offSum = 0, offCount = 0;
+
+      // A tile border can be 1 or 2 px thick, so allow +-1 px around each line.
+      // Columns beside a line count as "on" the line, not as background.
+      for (var x3 = 1; x3 < width; x3++) {
+        if (xLine[x3]) { onSum += Math.max(vDiff[x3], nearDiff(vDiff, x3, width)); onCount++; }
+        else if (!xLine[x3 - 1] && !xLine[x3 + 1]) { offSum += vDiff[x3]; offCount++; }
+      }
+      for (var y3 = 1; y3 < height; y3++) {
+        if (yLine[y3]) { onSum += Math.max(hDiff[y3], nearDiff(hDiff, y3, height)); onCount++; }
+        else if (!yLine[y3 - 1] && !yLine[y3 + 1]) { offSum += hDiff[y3]; offCount++; }
+      }
+
+      var on = onCount ? onSum / onCount : 0;
+      var off = offCount ? offSum / offCount : 0;
+      var score = on / (off + 0.5);
+
+      candidates.push({
+        size: size,
+        score: score,
+        cols: width / size,
+        rows: height / size
+      });
+    }
+
+    candidates.sort(function (a, b) {
+      if (Math.abs(b.score - a.score) > 0.02) return b.score - a.score;
+      return b.size - a.size;
+    });
+
+    return candidates;
+  }
+
+  function gridLineMask(length, size) {
+    var mask = new Uint8Array(length + 1);
+    for (var p = size; p < length; p += size) mask[p] = 1;
+    return mask;
+  }
+
+  function nearDiff(diff, p, length) {
+    // Also look at the two lines just beside the grid line, so thick tile
+    // borders still count.
+    // p itself is handled by the caller; check p+1 and p-1.
+    return Math.max(
+      p + 1 < length ? diff[p + 1] : 0,
+      p - 1 >= 1 ? diff[p - 1] : 0
+    );
+  }
+
+  function colorDiff(data, a, b) {
+    var dr = data[a] - data[b];
+    var dg = data[a + 1] - data[b + 1];
+    var db = data[a + 2] - data[b + 2];
+    var da = data[a + 3] - data[b + 3];
+    return (Math.abs(dr) + Math.abs(dg) + Math.abs(db) + Math.abs(da)) / 4;
+  }
+
+  function fallbackTileSize(width, height) {
+    var best = 1;
+    for (var s = 1; s <= Math.min(width, height, 64); s++) {
+      if (width % s === 0 && height % s === 0) best = s;
+    }
+    if (best >= 8) return best;
+    if (width % FALLBACK_TILE === 0 && height % FALLBACK_TILE === 0) return FALLBACK_TILE;
+    return best;
+  }
+
+  /* Pick the tile size from detectTileSize candidates, with the fallback rule. */
+  function pickTileSize(candidates, width, height) {
+    var best = candidates.length ? candidates[0] : null;
+    if (best && best.score >= 1.25) return best.size;
+    return fallbackTileSize(width, height);
+  }
+
   var api = {
     GROUPS: GROUPS,
     GROUP_IDS: GROUP_IDS,
     autoSortTiles: autoSortTiles,
-    applyLabels: applyLabels
+    applyLabels: applyLabels,
+    TILE_CANDIDATES: TILE_CANDIDATES,
+    detectTileSize: detectTileSize,
+    fallbackTileSize: fallbackTileSize,
+    pickTileSize: pickTileSize
   };
 
   root.PixelSmithSort = api;
