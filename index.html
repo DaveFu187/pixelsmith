@@ -1,0 +1,239 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PixelSmith</title>
+  <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+  <header class="topbar">
+    <h1 class="logo">Pixel<span>Smith</span></h1>
+    <nav class="tabs" role="tablist" aria-label="PixelSmith sections">
+      <button class="tab is-active" role="tab" aria-selected="true" data-tab="map" id="tab-map">Map</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="sprite" id="tab-sprite">Sprite</button>
+    </nav>
+  </header>
+
+  <main>
+    <section class="panel is-active" id="panel-map" role="tabpanel" aria-labelledby="tab-map">
+      <p class="intro">Drop a raw tileset <code>.png</code> here. PixelSmith finds the tile size and cuts the grid.</p>
+
+      <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Drop a tileset PNG or click to choose a file">
+        <input type="file" id="file-input" accept="image/png,image/*" hidden>
+        <span class="dropzone-icon" aria-hidden="true">+</span>
+        <strong class="dropzone-title">Drop a tileset .png</strong>
+        <span class="dropzone-sub">or click to choose a file</span>
+      </div>
+
+      <p class="message" id="message" role="status" aria-live="polite"></p>
+
+      <section class="result" id="result" hidden>
+        <div class="result-bar">
+          <div class="stat">
+            <span class="stat-label">File</span>
+            <span class="stat-value" id="stat-file">-</span>
+          </div>
+          <div class="stat">
+            <span class="stat-label">Image size</span>
+            <span class="stat-value" id="stat-size">-</span>
+          </div>
+          <div class="stat stat-tile">
+            <label class="stat-label" for="tile-size">Tile size</label>
+            <select id="tile-size" class="tile-select"></select>
+          </div>
+          <div class="stat">
+            <span class="stat-label">Tiles</span>
+            <span class="stat-value" id="stat-count">-</span>
+          </div>
+        </div>
+        <p class="tile-note" id="tile-note"></p>
+        <div class="tile-scroll">
+          <canvas id="tile-canvas" aria-label="Cut tiles"></canvas>
+        </div>
+      </section>
+
+      <section class="map-section" id="map-section" hidden>
+        <h2 class="section-title">Map</h2>
+
+        <div class="controls">
+          <div class="field field-seed">
+            <label for="seed">Seed</label>
+            <input id="seed" type="text" value="1" autocomplete="off" spellcheck="false" maxlength="40">
+          </div>
+          <div class="field field-num">
+            <label for="map-w">Width (tiles)</label>
+            <input id="map-w" type="number" min="8" max="200" step="1" value="40">
+          </div>
+          <div class="field field-num">
+            <label for="map-h">Height (tiles)</label>
+            <input id="map-h" type="number" min="8" max="200" step="1" value="30">
+          </div>
+          <div class="field field-num">
+            <label for="runs">Runs</label>
+            <select id="runs">
+              <option value="1" selected>1</option>
+              <option value="2">2</option>
+              <option value="3">3</option>
+              <option value="4">4</option>
+              <option value="5">5</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="map-ground">Grass ground</label>
+            <select id="map-ground">
+              <option value="grass" selected>Grass tiles</option>
+              <option value="dirt">Dirt tiles</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="map-path">Dirt path</label>
+            <select id="map-path">
+              <option value="grass">Grass tiles</option>
+              <option value="dirt" selected>Dirt tiles</option>
+            </select>
+          </div>
+          <div class="field field-btn">
+            <button id="reroll" class="btn" type="button">Reroll</button>
+          </div>
+        </div>
+
+        <div class="controls brush-row">
+          <div class="field">
+            <span class="field-label">Brush</span>
+            <div class="brush-tools" role="group" aria-label="Brush tool">
+              <button type="button" class="tool-btn is-active" data-tool="dirt" id="tool-dirt" aria-pressed="true">Dirt</button>
+              <button type="button" class="tool-btn" data-tool="grass" id="tool-grass" aria-pressed="false">Grass</button>
+              <button type="button" class="tool-btn" data-tool="eraser" id="tool-eraser" aria-pressed="false">Eraser</button>
+            </div>
+          </div>
+          <div class="field field-num">
+            <label for="brush-size">Brush size</label>
+            <select id="brush-size">
+              <option value="1" selected>1</option>
+              <option value="2">2</option>
+              <option value="4">4</option>
+            </select>
+          </div>
+        </div>
+
+        <p class="map-note" id="map-note" role="status" aria-live="polite"></p>
+        <p class="message" id="map-message" role="status" aria-live="polite"></p>
+        <div class="runs" id="runs-grid"></div>
+        <p class="edit-note" id="edit-note"></p>
+      </section>
+
+      <section class="label-section" id="label-section" hidden>
+        <div class="sort-head">
+          <h2 class="section-title">Label tiles</h2>
+          <button id="label-tool" class="btn btn-small" type="button" aria-pressed="true">Label tiles: on</button>
+        </div>
+        <p class="sort-help">Drag over the sheet to draw a box, then pick a name for it. Click a box to rename or delete it. Labeled tiles keep their name and skip the auto sorter.</p>
+        <div class="move-bar label-bar" id="label-bar" hidden></div>
+        <div class="label-wrap" id="label-wrap">
+          <div class="label-stage">
+            <canvas id="label-canvas" aria-label="Tileset sheet with tile grid"></canvas>
+            <div class="label-boxes is-tool-on" id="label-boxes"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sort-section" id="sort-section" hidden>
+        <div class="sort-head">
+          <h2 class="section-title">Sort tiles</h2>
+          <button id="auto-sort" class="btn btn-small" type="button">Auto sort again</button>
+        </div>
+        <p class="sort-help">Click a tile, then pick a group to move it to. Your changes are saved for this tileset in this browser.</p>
+        <p class="message" id="sort-note" role="status" aria-live="polite"></p>
+        <div class="move-bar" id="move-bar" hidden></div>
+        <div class="sort-groups" id="sort-groups"></div>
+      </section>
+    </section>
+
+    <section class="panel" id="panel-sprite" role="tabpanel" aria-labelledby="tab-sprite" hidden>
+      <p class="intro">Drop a sprite sheet <code>.png</code> here. PixelSmith guesses the frame grid. Copy a patch (a new part, for example a face, arm or weapon) from one frame, then paint it on other frames.</p>
+
+      <div class="dropzone" id="sprite-dropzone" tabindex="0" role="button" aria-label="Drop a sprite sheet PNG or click to choose a file">
+        <input type="file" id="sprite-file-input" accept="image/png,image/*" hidden>
+        <span class="dropzone-icon" aria-hidden="true">+</span>
+        <strong class="dropzone-title">Drop a sprite sheet .png</strong>
+        <span class="dropzone-sub">or click to choose a file</span>
+      </div>
+
+      <p class="message" id="sprite-message" role="status" aria-live="polite"></p>
+
+      <section class="sprite-section" id="sprite-section" hidden>
+        <div class="controls">
+          <div class="field field-num">
+            <label for="sf-w">Frame width (px)</label>
+            <input id="sf-w" type="number" min="1" max="512" step="1" value="16">
+          </div>
+          <div class="field field-num">
+            <label for="sf-h">Frame height (px)</label>
+            <input id="sf-h" type="number" min="1" max="512" step="1" value="16">
+          </div>
+          <div class="field field-num">
+            <label for="sf-cols">Columns</label>
+            <input id="sf-cols" type="number" min="1" max="64" step="1" value="1">
+          </div>
+          <div class="field field-btn">
+            <button id="sf-apply-grid" class="btn" type="button">Apply grid</button>
+          </div>
+        </div>
+        <p class="tile-note" id="sf-grid-note"></p>
+
+        <div class="sprite-tools">
+          <div class="brush-tools" role="group" aria-label="Sprite tool">
+            <button type="button" class="tool-btn is-active" data-sf-tool="select" id="sf-tool-select" aria-pressed="true">Select frames</button>
+            <button type="button" class="tool-btn" data-sf-tool="copy" id="sf-tool-copy" aria-pressed="false">Copy patch</button>
+            <button type="button" class="tool-btn" data-sf-tool="paste" id="sf-tool-paste" aria-pressed="false">Paste patch</button>
+          </div>
+          <button id="sf-apply-all" class="btn btn-small" type="button">Apply to whole sheet</button>
+          <button id="sf-find-all" class="btn btn-small" type="button">Find on all frames</button>
+          <button id="sf-undo" class="btn btn-small" type="button" disabled>Undo last patch</button>
+          <button id="sf-export" class="btn btn-small" type="button">Export PNG</button>
+        </div>
+        <p class="tile-note" id="sf-tool-note"></p>
+
+        <div class="controls sprite-pos">
+          <div class="field field-num">
+            <label for="sf-px">Patch x (px)</label>
+            <input id="sf-px" type="number" step="1" value="0">
+          </div>
+          <div class="field field-num">
+            <label for="sf-py">Patch y (px)</label>
+            <input id="sf-py" type="number" step="1" value="0">
+          </div>
+          <div class="field field-num">
+            <label for="sf-radius">Search radius (px)</label>
+            <input id="sf-radius" type="number" min="0" max="32" step="1" value="6">
+          </div>
+          <label class="sprite-check" for="sf-match">
+            <input type="checkbox" id="sf-match">
+            <span>Match colours</span>
+          </label>
+          <p class="sprite-hint">Arrow keys nudge the last patch by 1 px. The x/y boxes move it too. Match colours shifts the patch brightness to the frame area under it (tick it off and on to compare). Find on all frames looks up to the search radius left, right, up and down from the copied spot; frames that score under 60% are marked weak and left for you to place by hand.</p>
+        </div>
+
+        <p class="tile-note" id="sf-selection-note"></p>
+        <div class="sprite-sheet-wrap">
+          <canvas id="sf-canvas" tabindex="0" aria-label="Sprite sheet with frame grid. Select frames, copy a patch, or paste it."></canvas>
+        </div>
+
+        <h3 class="sprite-sub">Patched frames</h3>
+        <div class="sf-preview" id="sf-preview"></div>
+      </section>
+    </section>
+  </main>
+
+  <footer class="footer">PixelSmith · works offline · no install</footer>
+
+  <script src="mapgen.js"></script>
+  <script src="tilesort.js"></script>
+  <script src="maptiles.js"></script>
+  <script src="tileexport.js"></script>
+  <script src="spritecore.js"></script>
+  <script src="spriteui.js"></script>
+  <script src="app.js"></script>
+</body>
+</html>
