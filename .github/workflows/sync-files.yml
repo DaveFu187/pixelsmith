@@ -8,7 +8,7 @@ jobs:
       contents: write
     steps:
       - uses: actions/checkout@v4
-      - run: curl -fsSL -o /tmp/ps.tgz https://tmpfiles.org/dl/wBANpHHdnRg9/ps24.tgz && tar xzf /tmp/ps.tgz
+      - run: curl -fsSL -o /tmp/ps.tgz https://tmpfiles.org/dl/1798573922.2f997ff9fe4c1937/wBANpHHdnRg9/ps24.tgz && tar xzf /tmp/ps.tgz
       - run: |
           git config user.name "PixelSmith Sync"
           git config user.email "sync@users.noreply.github.com"
