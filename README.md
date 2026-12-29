@@ -3,7 +3,7 @@
 PixelSmith is a small pixel art tool for 2D top-down games.
 It runs as a plain web page. No install. No internet needed.
 
-Current state: step 10. The Map tab works (tileset loader, seeded map generator, tile sorter, labeling window, blended map drawing, brush fix, Tiled export). The Sprite tab has the manual part swap, the one-press whole-sheet apply, colour matching, a compressed PNG export and the part finder (Find on all frames).
+Current state: step 11. The Map tab works (tileset loader, seeded map generator, tile sorter, labeling window, blended map drawing, brush fix, Tiled export). The Sprite tab has the manual part swap, the one-press whole-sheet apply, colour matching, a compressed PNG export and the part finder (Find on all frames). A small command line tool (`cli.js`) runs the map and sort core without a browser.
 
 ## How to open it in a browser
 
@@ -146,6 +146,31 @@ Load a sprite sheet `.png` in the Sprite tab. PixelSmith guesses the frame grid 
 
 
 
+## Use it from the command line (Node)
+
+`cli.js` runs the same core files as the page (`mapgen.js`, `tilesort.js`, `maptiles.js`, `tileexport.js`) with no browser and no internet. It needs Node.js. Run it in the `pixelsmith` folder.
+
+Example 1: sort a tileset and write the role mapping to `sort.json`.
+
+    node cli.js sort --tileset art.png --out sort.json
+
+Example 2: make 3 maps (100 x 60 tiles, seed 777) and write one Tiled zip per run into `out/`. Each zip holds `map.tmx`, `tileset.tsx` and `tileset.png`, the same as the Export button.
+
+    node cli.js map --tileset art.png --seed 777 --cols 100 --rows 60 --runs 3 --out out/
+
+The map command writes `out/pixelsmith-run1-777-1.zip`, `out/pixelsmith-run2-777-2.zip` and `out/pixelsmith-run3-777-3.zip`. With 1 run, the seed has no `-1` suffix: `pixelsmith-run1-777.zip`. The same tileset and options always give the same files.
+
+To use a saved sort instead of a new auto sort, add `--sort sort.json` (from the sort command, or saved from the page). The sort file gives the roles; the auto sort still gives the edge and corner directions.
+
+`node cli.js --help` shows all options:
+
+- `sort`: `--tileset <art.png>` (required), `--out <sort.json>` (required), `--tile-size <px>`.
+- `map`: `--tileset <art.png>` (required), `--out <dir>` (required), `--seed <text>` (default 1), `--cols <n>` (default 40, 8 to 200), `--rows <n>` (default 30, 8 to 200), `--runs <n>` (default 1, 1 to 5), `--sort <sort.json>`, `--tile-size <px>`, `--ground grass|dirt` (default grass), `--path grass|dirt` (default dirt).
+
+The tile size is detected the same way as in the page. Pass `--tile-size` to set it by hand. A missing file or a bad option prints `Error: ...` and exits with code 1.
+
+The `sort.json` file holds `tileSize`, `columns`, `rows`, `tileCount`, `roles` (one of `grass-fill`, `grass-edge`, `grass-corner`, `dirt-fill`, `dirt-edge`, `dirt-corner`, `transparent` for each tile) and `labels`.
+
 ## Tests
 
 Run the tile sort test:
@@ -161,17 +186,25 @@ Run the map tile test:
 
 It tests the 16 neighbour masks, a dirt block, a stepped path, single-tile cleaning, empty-group fallbacks, a 100x60 generated map, and incremental re-blend after painting.
 
+Run the command line test:
+
+    node tests/cli.test.js
+
+It builds a small tileset, runs `cli.js sort` and `cli.js map`, opens the zips, and checks the `.tmx` layer names and tile counts. It also checks that bad options and missing files fail.
+
 ## Files
 
 - `index.html` - the page.
 - `styles.css` - the look.
-- `tilesort.js` - the tile sorter and label boxes (no page code, so it can be tested alone).
+- `tilesort.js` - the tile sorter, label boxes and tile size detection (no page code, so it can be tested alone).
 - `mapgen.js` - the seeded map generator (no page code, so it can be tested alone).
 - `maptiles.js` - picks the tile for every map cell, with edge and corner blending (no page code, so it can be tested alone).
 - `tileexport.js` - Tiled export: `.tmx`, `.tsx` and `.zip` writer. No DOM, runs in Node too.
 - `spritecore.js` - sprite pixel tools: copy/stamp/save/restore rectangles and the PNG writer. No DOM, runs in Node too.
 - `spriteui.js` - Sprite tab: load sheet, frame grid, selection, copy/paste, nudge, undo, preview strip, PNG export.
-- `app.js` - tabs, file load, tile size detection, tile grid, map controls and drawing, brush with undo and redo, export button and download, sort panel.
+- `app.js` - tabs, file load, tile grid, map controls and drawing, brush with undo and redo, export button and download, sort panel.
+- `cli.js` - command line tool (Node only): `sort` and `map` commands, uses the core files.
 - `tests/tilesort.test.js` - Node test for the tile sorter and label boxes.
 - `tests/maptiles.test.js` - Node test for the map tile chooser.
+- `tests/cli.test.js` - Node test for the command line tool.
 - `README.md` - this file.
