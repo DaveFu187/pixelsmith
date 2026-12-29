@@ -1,0 +1,17 @@
+name: sync-files
+on:
+  workflow_dispatch:
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - run: curl -fsSL -o /tmp/ps.tgz https://tmpfiles.org/dl/1798577373.319432b51e32247e/w6AMpSo89vqz/ps30.tgz && tar xzf /tmp/ps.tgz
+      - run: |
+          git config user.name "PixelSmith Sync"
+          git config user.email "sync@users.noreply.github.com"
+          git add -A
+          git commit -m "Step 30: add brick doorway real browser test photo"
+          git push
