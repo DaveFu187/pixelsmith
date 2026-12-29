@@ -728,6 +728,55 @@ function runField14(cleanUp) {
     flatOnly && plainCount === f14.tiles.length);
 });
 
+/* ---- 15. See-through shadow / overlay pixels keep a tile off plain ground. ---- */
+var GREEN15 = [74, 192, 53];
+var DARKBLUE15 = [36, 51, 76];
+// 4 of 64 pixels are dark blue at alpha 50 beside solid green: average alpha stays over 90%.
+var shadowPatchTile = function (x, yy) {
+  if (yy === 0 && x < 4) return [DARKBLUE15[0], DARKBLUE15[1], DARKBLUE15[2], 50];
+  return [GREEN15[0], GREEN15[1], GREEN15[2], 255];
+};
+var plainGreen15 = [GREEN15[0], GREEN15[1], GREEN15[2]];
+var sheet15 = makeTileSheet(ts, [shadowPatchTile, plainGreen15, BROWN7]);
+var p15 = PhotoMap.buildTileProfiles(sheet15.data, sheet15.width, sheet15.height, ts);
+check("shadow patch tile keeps average alpha over 90% and stays non-restricted",
+  p15[0].alphaFraction > 0.9 && p15[0].lowAlpha === false && p15[0].veryDark === false && p15[0].restricted === false);
+check("shadow patch tile has over 2% of pixels under alpha 200 and a see-through pixel next to a solid one",
+  p15[0].under200Share > 0.02 && p15[0].semiNextSolid === true && p15[0].semiSeeThrough === true);
+check("shadow patch tile is not plain ground even though plainShare is high",
+  p15[0].plainGround === false && p15[0].plainShare > 0.9);
+check("fully solid green tile is plain ground with no see-through pixels",
+  p15[1].plainGround === true && p15[1].under200Share === 0 && p15[1].semiSeeThrough === false);
+var roles15 = ["grass-fill", "grass-fill", "dirt-fill"];
+var idx15 = MapTiles.buildRoleIndex(roles15, makeDetails(roles15));
+var flatGreen15 = makePhoto(96, 96, function () { return GREEN15; });
+function runShadowField(cleanUp) {
+  return PhotoMap.generatePhotoMap({
+    photo: flatGreen15,
+    profiles: p15,
+    tileSize: ts,
+    roles: roles15,
+    roleIndex: idx15,
+    cellsW: 16,
+    seed: "1",
+    ground: "grass",
+    path: "dirt",
+    layers: "both",
+    blend: "off",
+    cleanUp: cleanUp,
+    jitter: 0
+  });
+}
+["off", "light", "strong"].forEach(function (mode) {
+  var s15 = runShadowField(mode);
+  var noShadow = true;
+  for (var s15i = 0; s15i < s15.tiles.length; s15i++) {
+    if (s15.tiles[s15i] === 0) noShadow = false;
+  }
+  check("flat field with Clean up " + mode + " never picks the see-through shadow tile, it picks the plain green tile",
+    noShadow && s15.tiles[0] === 1);
+});
+
 if (fail) {
   console.log(fail + " check(s) failed.");
   process.exit(1);

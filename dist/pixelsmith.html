@@ -2874,6 +2874,8 @@ main {
   var DARK_TILE_LUM = 60;    // tiles under this average brightness are outline / hole tiles
   var PLAIN_DIFF = 40;       // solid pixels within this RGB distance of the tile main colour
   var PLAIN_SHARE = 0.55;    // share of solid pixels needed for a plain ground tile
+  var SEMI_ALPHA = 200;      // pixels under this alpha are see-through (shadow / overlay)
+  var SEMI_SHARE = 0.02;     // more than this share of under-200 pixels is not plain ground
   var EDGE_DIFF = 60;        // RGB distance over this between neighbours counts as an edge
   var DARK_LUM = 85;         // average cell brightness under this = dark line
   var DARK_FRAC = 0.2;       // or this share of very dark pixels
@@ -3112,7 +3114,30 @@ main {
           }
         }
         var plainShare = s.n ? nearMain / s.n : 0;
-        var plainGround = s.n > 0 && !lowAlpha && !veryDark && plainShare >= PLAIN_SHARE;
+        // Opacity rule: count every pixel under alpha 200, including clear ones.
+        // Also note a see-through pixel touching a solid pixel in the same tile.
+        var semiCount = 0, semiNextSolid = false;
+        var tileY0 = cy * tileSize, tileX0 = cx * tileSize;
+        function tileAlpha(lx, ly) {
+          return data[((tileY0 + ly) * sheetW + (tileX0 + lx)) * 4 + 3];
+        }
+        for (var ty2 = 0; ty2 < tileSize; ty2++) {
+          for (var tx2 = 0; tx2 < tileSize; tx2++) {
+            if (tileAlpha(tx2, ty2) >= SEMI_ALPHA) continue;
+            semiCount++;
+            if (!semiNextSolid) {
+              if ((tx2 > 0 && tileAlpha(tx2 - 1, ty2) >= SEMI_ALPHA) ||
+                  (tx2 < tileSize - 1 && tileAlpha(tx2 + 1, ty2) >= SEMI_ALPHA) ||
+                  (ty2 > 0 && tileAlpha(tx2, ty2 - 1) >= SEMI_ALPHA) ||
+                  (ty2 < tileSize - 1 && tileAlpha(tx2, ty2 + 1) >= SEMI_ALPHA)) {
+                semiNextSolid = true;
+              }
+            }
+          }
+        }
+        var under200Share = semiCount / total;
+        var semiSeeThrough = under200Share > SEMI_SHARE || semiNextSolid;
+        var plainGround = s.n > 0 && !lowAlpha && !veryDark && !semiSeeThrough && plainShare >= PLAIN_SHARE;
         profiles.push({
           index: profiles.length,
           cols: cols,
@@ -3123,6 +3148,9 @@ main {
           veryDark: veryDark,
           restricted: !s.n || lowAlpha || veryDark,
           plainShare: plainShare,
+          under200Share: under200Share,
+          semiNextSolid: semiNextSolid,
+          semiSeeThrough: semiSeeThrough,
           plainGround: plainGround,
           hasOpaque: s.n > 0,
           colours: info.colours,
