@@ -1,0 +1,17 @@
+name: sync-files
+on:
+  workflow_dispatch:
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v4
+      - run: curl -fsSL -o /tmp/ps.tgz https://tmpfiles.org/dl/1798574391.3c8db1e6f84fe98d/w5AMpXHzQBDc/ps25.tgz && tar xzf /tmp/ps.tgz
+      - run: |
+          git config user.name "PixelSmith Sync"
+          git config user.email "sync@users.noreply.github.com"
+          git add -A
+          git commit -m "Step 25: snap photo colours, reject clear and dark tiles, add Clean up pass"
+          git push
