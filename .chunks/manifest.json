@@ -1,0 +1,9 @@
+{
+  "files": [
+    {
+      "path": "cli.js",
+      "prefix": "cli",
+      "parts": 2
+    }
+  ]
+}
