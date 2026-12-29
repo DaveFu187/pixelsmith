@@ -122,9 +122,9 @@ var GREY180 = { r: 180, g: 180, b: 180 };
   var rr = Conv.convert({ data: rect, width: 16, height: 8, outWidth: 32, palette: [BLUE] });
   check("height follows a wide shape (16 x 8 at width 32 -> 32 x 16)", rr.width === 32 && rr.height === 16);
 
-  // No palette uses the built-in palette.
+  // No palette picks colours from the picture itself.
   var def = Conv.convert({ data: photo, width: W, height: H, outWidth: 16, palette: [] });
-  check("empty palette falls back to the built-in palette", inPalette(def.pixels, Conv.DEFAULT_PALETTE));
+  check("empty palette picks colours from the picture", def.paletteSize >= 2 && def.paletteSize <= Conv.PALETTE_COLOURS && inPalette(def.pixels, def.palette));
 })();
 
 /* ---- 3. Sketch mode: transparent background and darkest palette colour lines. ---- */
@@ -215,6 +215,101 @@ var GREY180 = { r: 180, g: 180, b: 180 };
   check("outline colour is the dark default outline colour (25% of the red)", oc[0] === 50 && oc[1] === 5 && oc[2] === 5);
   check("outline does not paint far pixels", getPx(withOutline.pixels, 16, 0, 0)[3] === 0);
   check("outline keeps the shape pixels", isPx(withOutline.pixels, 16, 4, 4, 200, 20, 20, 255));
+})();
+
+/* ---- 7. Photo palette, crop and keep edges blur on a brick doorway picture. ---- */
+(function () {
+  var W = 256, H = 256, pic = new Uint8ClampedArray(W * H * 4);
+  for (var y = 0; y < H; y++) {
+    for (var x = 0; x < W; x++) {
+      var r, g, b;
+      if (x >= 84 && x < 172 && y >= 48 && y < 224) {
+        // Brown door, with a darker inner frame and lighter panels.
+        var inner = x >= 96 && x < 160 && y >= 64 && y < 208;
+        r = inner ? 118 : 92;
+        g = inner ? 72 : 54;
+        b = inner ? 40 : 30;
+        if (inner && (x % 32 < 2 || y % 48 < 2)) { r -= 18; g -= 12; b -= 8; }
+      } else {
+        // Red brick wall with mortar lines and slight colour grain.
+        var row = Math.floor(y / 16);
+        var bx = (x + (row % 2) * 16) % 32;
+        if (y % 16 < 2 || bx < 2) { r = 152; g = 138; b = 126; }
+        else {
+          var grain = ((x * 7 + y * 13) % 17) - 8;
+          r = 184 + grain;
+          g = 58 + Math.floor(grain / 3);
+          b = 46 + Math.floor(grain / 4);
+        }
+      }
+      var i = (y * W + x) * 4;
+      pic[i] = r; pic[i + 1] = g; pic[i + 2] = b; pic[i + 3] = 255;
+    }
+  }
+  function isPurple(c) {
+    return c.r > c.g + 15 && c.b > c.g + 15;
+  }
+  var pal = Conv.extractPalette(pic, W, H, 16);
+  var hexes = pal.map(function (c) {
+    return "#" + [c.r, c.g, c.b].map(function (v) { return (v < 16 ? "0" : "") + v.toString(16); }).join("");
+  });
+  console.log("brick doorway palette: " + hexes.join(" "));
+  check("extractPalette picks 16 colours from the brick doorway picture", pal.length === 16);
+  check("extracted palette has no purple or pink colour", pal.every(function (c) { return !isPurple(c); }));
+  check("extracted palette has warm red and brown colours", pal.some(function (c) { return c.r > 150 && c.g < 110 && c.b < 100; }) && pal.some(function (c) { return c.r > 80 && c.r < 150 && c.g < 100 && c.b < 80; }));
+
+  var res = Conv.convert({ data: pic, width: W, height: H, outWidth: 32, mode: "photo", palette: pal, keepEdges: 75 });
+  check("brick doorway makes a 32 x 32 sprite", res.width === 32 && res.height === 32);
+  var purple = 0, red = 0, brown = 0, other = 0, total = 0;
+  for (var j = 0; j + 3 < res.pixels.length; j += 4) {
+    var c = { r: res.pixels[j], g: res.pixels[j + 1], b: res.pixels[j + 2] };
+    total++;
+    if (isPurple(c)) purple++;
+    else if (c.r > c.g + 40 && c.r > c.b + 40 && c.r > 155) red++;
+    else if (c.r > c.g && c.g > c.b && c.r < 165 && c.g > c.r * 0.35) brown++;
+    else other++;
+  }
+  check("brick doorway sprite has no purple pixels", purple === 0);
+  check("brick doorway sprite is mostly red and brown (" + Math.round((red + brown) * 100 / total) + "%)", red > total * 0.45 && brown > total * 0.15 && (red + brown) > total * 0.75);
+  var centre = getPx(res.pixels, 32, 16, 17);
+  check("door middle pixel is brown, not red (" + centre[0] + "," + centre[1] + "," + centre[2] + ")", centre[0] > centre[1] && centre[1] > centre[2] && centre[0] < 165);
+  var wall = getPx(res.pixels, 32, 2, 2);
+  check("wall corner pixel is red (" + wall[0] + "," + wall[1] + "," + wall[2] + ")", wall[0] > wall[1] + 40 && wall[0] > wall[2] + 40);
+
+  // Crop to the door only: the sprite reads mostly brown.
+  var cropped = Conv.cropPixels(pic, W, H, { x: 92, y: 56, w: 72, h: 160 });
+  check("cropPixels returns the box size", cropped.width === 72 && cropped.height === 160);
+  var doorPal = Conv.extractPalette(cropped.data, cropped.width, cropped.height, 16);
+  var door = Conv.convert({ data: pic, width: W, height: H, crop: { x: 92, y: 56, w: 72, h: 160 }, outWidth: 32, palette: doorPal, keepEdges: 75 });
+  var doorBrown = 0;
+  for (var d = 0; d + 3 < door.pixels.length; d += 4) {
+    var dc = { r: door.pixels[d], g: door.pixels[d + 1], b: door.pixels[d + 2] };
+    if (dc.r > dc.g && dc.g > dc.b && dc.r < 170) doorBrown++;
+  }
+  check("door crop sprite is mostly brown", doorBrown > door.pixels.length / 4 * 0.9);
+  check("door crop sprite keeps its shape (tall)", door.width === 32 && door.height > 32);
+
+  // Keep edges blur: a strong blur (keepEdges 0) flattens fine checker noise to one colour.
+  var checker = new Uint8ClampedArray(8 * 8 * 4);
+  for (var cy = 0; cy < 8; cy++) for (var cx = 0; cx < 8; cx++) {
+    var v = ((cx + cy) % 2) ? 220 : 60;
+    setPx(checker, 8, cx, cy, v, v, v);
+  }
+  var blurred = Conv.blurPhoto(checker, 8, 8, 2);
+  var mid = getPx(blurred, 8, 4, 4);
+  check("blurPhoto smooths a black and white checker to near mid grey", mid[0] > 120 && mid[0] < 160 && mid[3] === 255);
+  var smooth = Conv.convert({ data: pic, width: W, height: H, outWidth: 32, palette: pal, keepEdges: 0 });
+  var sharp = Conv.convert({ data: pic, width: W, height: H, outWidth: 32, palette: pal, keepEdges: 100 });
+  var diff = 0;
+  for (var q = 0; q + 3 < smooth.pixels.length; q += 4) {
+    if (smooth.pixels[q] !== sharp.pixels[q] || smooth.pixels[q + 1] !== sharp.pixels[q + 1] || smooth.pixels[q + 2] !== sharp.pixels[q + 2]) diff++;
+  }
+  check("keepEdges changes the sprite (strong blur differs from no blur)", diff > 0);
+  var smoothPurple = 0;
+  for (var sp = 0; sp + 3 < smooth.pixels.length; sp += 4) {
+    if (isPurple({ r: smooth.pixels[sp], g: smooth.pixels[sp + 1], b: smooth.pixels[sp + 2] })) smoothPurple++;
+  }
+  check("strong blur brick doorway still has no purple pixels", smoothPurple === 0);
 })();
 
 console.log(pass + " passing, " + fail + " failing");

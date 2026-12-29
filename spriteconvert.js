@@ -20,6 +20,8 @@
 
   var MIN_WIDTH = 16;
   var MAX_WIDTH = 128;
+  var PALETTE_COLOURS = 16;
+  var DEFAULT_KEEP_EDGES = 100; // no blur when the caller does not ask for blur
   var SKETCH_INK = 0.18;      // average ink weight in a block needed for an ink pixel
   var SKETCH_NEAR_WHITE = 10; // brightness within this of the paper counts as paper
 
@@ -129,6 +131,203 @@
 
   function outHeight(width, height, outWidth) {
     return Math.max(1, Math.round(outWidth * height / width));
+  }
+
+  /*
+   * Crop an RGBA picture to a box. The box is clamped to the picture and
+   * rounded to whole pixels. Returns { data, width, height }.
+   */
+  function cropPixels(data, sw, sh, crop) {
+    sw = sw | 0; sh = sh | 0;
+    if (!data || sw < 1 || sh < 1) throw new Error("The picture has no pixels.");
+    var x = crop && isFinite(crop.x) ? Math.floor(Number(crop.x)) : 0;
+    var y = crop && isFinite(crop.y) ? Math.floor(Number(crop.y)) : 0;
+    var w = crop && isFinite(crop.w) ? Math.round(Number(crop.w)) : sw;
+    var h = crop && isFinite(crop.h) ? Math.round(Number(crop.h)) : sh;
+    if (x < 0) x = 0;
+    if (y < 0) y = 0;
+    if (x > sw - 1) x = sw - 1;
+    if (y > sh - 1) y = sh - 1;
+    if (w < 1) w = 1;
+    if (h < 1) h = 1;
+    if (x + w > sw) w = sw - x;
+    if (y + h > sh) h = sh - y;
+    if (x === 0 && y === 0 && w === sw && h === sh) return { data: data, width: sw, height: sh };
+    var out = new Uint8ClampedArray(w * h * 4);
+    for (var row = 0; row < h; row++) {
+      var srcStart = ((y + row) * sw + x) * 4;
+      out.set(data.subarray(srcStart, srcStart + w * 4), row * w * 4);
+    }
+    return { data: out, width: w, height: h };
+  }
+
+  /*
+   * Pick about maxColors colours from a picture with a simple median cut.
+   * Only opaque pixels are sampled. Returns [{ r, g, b }] in box order.
+   */
+  function extractPalette(data, sw, sh, maxColors) {
+    sw = sw | 0; sh = sh | 0;
+    maxColors = Math.round(Number(maxColors));
+    if (!isFinite(maxColors) || maxColors < 1) maxColors = PALETTE_COLOURS;
+    if (maxColors > 256) maxColors = 256;
+    if (!data || sw < 1 || sh < 1) return [];
+    var total = sw * sh;
+    var stride = Math.max(1, Math.floor(Math.sqrt(total / 30000)));
+    var samples = [];
+    for (var y = 0; y < sh; y += stride) {
+      for (var x = 0; x < sw; x += stride) {
+        var i = (y * sw + x) * 4;
+        if (data[i + 3] < 128) continue;
+        samples.push([data[i], data[i + 1], data[i + 2]]);
+      }
+    }
+    if (!samples.length) return [];
+    function makeBox(list) {
+      var rMin = 255, rMax = 0, gMin = 255, gMax = 0, bMin = 255, bMax = 0;
+      for (var k = 0; k < list.length; k++) {
+        var p = list[k];
+        if (p[0] < rMin) rMin = p[0];
+        if (p[0] > rMax) rMax = p[0];
+        if (p[1] < gMin) gMin = p[1];
+        if (p[1] > gMax) gMax = p[1];
+        if (p[2] < bMin) bMin = p[2];
+        if (p[2] > bMax) bMax = p[2];
+      }
+      var rRange = rMax - rMin, gRange = gMax - gMin, bRange = bMax - bMin;
+      var channel = 0, range = rRange;
+      if (gRange > range) { channel = 1; range = gRange; }
+      if (bRange > range) { channel = 2; range = bRange; }
+      return { pixels: list, range: range, channel: channel };
+    }
+    var boxes = [makeBox(samples)];
+    while (boxes.length < maxColors) {
+      var pick = -1, pickScore = -1;
+      for (var bi = 0; bi < boxes.length; bi++) {
+        var box = boxes[bi];
+        if (box.pixels.length < 2 || box.range < 1) continue;
+        var score = box.range * Math.log(box.pixels.length + 1);
+        if (score > pickScore) { pickScore = score; pick = bi; }
+      }
+      if (pick < 0) break;
+      var target = boxes[pick];
+      var ch = target.channel;
+      target.pixels.sort(function (a, b) {
+        if (a[ch] !== b[ch]) return a[ch] - b[ch];
+        if (a[0] !== b[0]) return a[0] - b[0];
+        return a[1] - b[1];
+      });
+      var half = Math.floor(target.pixels.length / 2);
+      var left = target.pixels.slice(0, half);
+      var right = target.pixels.slice(half);
+      boxes.splice(pick, 1, makeBox(left), makeBox(right));
+    }
+    var pal = [];
+    for (var bj = 0; bj < boxes.length; bj++) {
+      var list2 = boxes[bj].pixels;
+      var sr = 0, sg = 0, sb = 0;
+      for (var pi = 0; pi < list2.length; pi++) {
+        sr += list2[pi][0]; sg += list2[pi][1]; sb += list2[pi][2];
+      }
+      pal.push({ r: clampByte(sr / list2.length), g: clampByte(sg / list2.length), b: clampByte(sb / list2.length) });
+    }
+    pal = normPalette(pal);
+    // If boxes average to the same colour, top up from picture pixels that are
+    // farthest from the colours picked so far, so a flat poster still gets a full set.
+    while (pal.length < maxColors) {
+      var best = null, bestDist = 0;
+      for (var si = 0; si < samples.length; si++) {
+        var sm = samples[si];
+        var near = Infinity;
+        for (var pj = 0; pj < pal.length; pj++) {
+          var dr2 = sm[0] - pal[pj].r, dg2 = sm[1] - pal[pj].g, db2 = sm[2] - pal[pj].b;
+          var d2 = dr2 * dr2 + dg2 * dg2 + db2 * db2;
+          if (d2 < near) near = d2;
+        }
+        if (near > bestDist) { bestDist = near; best = sm; }
+      }
+      if (!best || bestDist < 1) break;
+      pal.push({ r: best[0], g: best[1], b: best[2] });
+    }
+    return pal;
+  }
+
+  /*
+   * Box blur an RGBA picture with the given radius in source pixels.
+   * Transparent pixels add no colour during the horizontal pass. Returns a new array.
+   */
+  function blurPhoto(data, sw, sh, radius) {
+    radius = Math.round(Number(radius) || 0);
+    if (!(radius > 0)) return new Uint8ClampedArray(data);
+    var win = radius * 2 + 1;
+    var tmp = new Uint8ClampedArray(data.length);
+    var x, y, k, idx;
+    // Horizontal pass.
+    for (y = 0; y < sh; y++) {
+      var sumA = 0, sumR = 0, sumG = 0, sumB = 0;
+      var rowBase = y * sw * 4;
+      for (k = -radius; k <= radius; k++) {
+        x = k < 0 ? 0 : (k >= sw ? sw - 1 : k);
+        idx = rowBase + x * 4;
+        var a0 = data[idx + 3] / 255;
+        sumA += a0;
+        sumR += data[idx] * a0;
+        sumG += data[idx + 1] * a0;
+        sumB += data[idx + 2] * a0;
+      }
+      for (x = 0; x < sw; x++) {
+        idx = rowBase + x * 4;
+        tmp[idx + 3] = clampByte(sumA / win * 255);
+        if (sumA > 0.0001) {
+          tmp[idx] = clampByte(sumR / sumA);
+          tmp[idx + 1] = clampByte(sumG / sumA);
+          tmp[idx + 2] = clampByte(sumB / sumA);
+        }
+        var outX = x - radius;
+        var inX = x + radius + 1;
+        if (outX < 0) outX = 0;
+        if (outX >= sw) outX = sw - 1;
+        if (inX < 0) inX = 0;
+        if (inX >= sw) inX = sw - 1;
+        var oi = rowBase + outX * 4;
+        var ii = rowBase + inX * 4;
+        var oa = data[oi + 3] / 255;
+        var ia = data[ii + 3] / 255;
+        sumA += ia - oa;
+        sumR += data[ii] * ia - data[oi] * oa;
+        sumG += data[ii + 1] * ia - data[oi + 1] * oa;
+        sumB += data[ii + 2] * ia - data[oi + 2] * oa;
+      }
+    }
+    // Vertical pass.
+    var out = new Uint8ClampedArray(data.length);
+    for (x = 0; x < sw; x++) {
+      var sA = 0, sR = 0, sG = 0, sB = 0;
+      for (k = -radius; k <= radius; k++) {
+        y = k < 0 ? 0 : (k >= sh ? sh - 1 : k);
+        idx = (y * sw + x) * 4;
+        sA += tmp[idx + 3]; sR += tmp[idx]; sG += tmp[idx + 1]; sB += tmp[idx + 2];
+      }
+      for (y = 0; y < sh; y++) {
+        idx = (y * sw + x) * 4;
+        out[idx] = clampByte(sR / win);
+        out[idx + 1] = clampByte(sG / win);
+        out[idx + 2] = clampByte(sB / win);
+        out[idx + 3] = clampByte(sA / win);
+        var oy = y - radius;
+        var iy = y + radius + 1;
+        if (oy < 0) oy = 0;
+        if (oy >= sh) oy = sh - 1;
+        if (iy < 0) iy = 0;
+        if (iy >= sh) iy = sh - 1;
+        var oidx = (oy * sw + x) * 4;
+        var iidx = (iy * sw + x) * 4;
+        sA += tmp[iidx + 3] - tmp[oidx + 3];
+        sR += tmp[iidx] - tmp[oidx];
+        sG += tmp[iidx + 1] - tmp[oidx + 1];
+        sB += tmp[iidx + 2] - tmp[oidx + 2];
+      }
+    }
+    return out;
   }
 
   /*
@@ -263,12 +462,15 @@
    *   data, width, height : source RGBA pixels and size
    *   outWidth            : sprite width in px, 16 to 128 (default 32); height follows the shape
    *   mode                : "photo" (default) or "sketch"
-   *   palette             : [{ r, g, b }]; empty uses DEFAULT_PALETTE
+   *   palette             : [{ r, g, b }]; empty picks colours from the picture itself
+   *   crop                : { x, y, w, h } in source pixels; default full picture
+   *   keepEdges           : 0 to 100 (default 100 = no blur). Below 100 blurs the photo
+   *                         before shrinking by up to one sprite cell of radius
    *   contrast            : -100 to 100 (default 0)
    *   removeBg, bgColor, bgTolerance : clear pixels near bgColor before the shrink
    *   outline, outlineColor          : add the 1 pixel outside outline from spritecore.js
    * }
-   * Returns { width, height, pixels, mode, paletteSize }.
+   * Returns { width, height, pixels, mode, paletteSize, palette }.
    */
   function convert(opts) {
     opts = opts || {};
@@ -276,16 +478,39 @@
     if (sw < 1 || sh < 1) throw new Error("The picture has no pixels.");
     var data = opts.data;
     if (!data || data.length < sw * sh * 4) throw new Error("The picture pixel data is too short.");
+    var cropped = cropPixels(data, sw, sh, opts.crop);
+    data = cropped.data;
+    sw = cropped.width;
+    sh = cropped.height;
     var ow = Math.round(Number(opts.outWidth));
     if (!isFinite(ow)) ow = 32;
     if (ow < MIN_WIDTH) ow = MIN_WIDTH;
     if (ow > MAX_WIDTH) ow = MAX_WIDTH;
     var oh = outHeight(sw, sh, ow);
-    var pal = normPalette(opts.palette);
-    if (!pal.length) pal = normPalette(DEFAULT_PALETTE);
     var mode = opts.mode === "sketch" ? "sketch" : "photo";
 
     var work = applyContrast(data, opts.contrast === undefined ? 0 : opts.contrast);
+
+    // Keep edges: blur the photo before shrinking. 100 keeps all edges (no blur),
+    // 0 blurs by one sprite cell radius so fine texture becomes flat patches.
+    var keepEdges = Number(opts.keepEdges);
+    if (opts.keepEdges === undefined || opts.keepEdges === null || !isFinite(keepEdges)) keepEdges = DEFAULT_KEEP_EDGES;
+    if (keepEdges < 0) keepEdges = 0;
+    if (keepEdges > 100) keepEdges = 100;
+    if (mode === "photo" && keepEdges < 100) {
+      var blockSize = Math.min(sw / ow, sh / oh);
+      var radius = Math.round((100 - keepEdges) / 100 * blockSize);
+      if (radius < 1 && blockSize >= 2) radius = 1;
+      if (radius > 0) work = blurPhoto(work, sw, sh, radius);
+    }
+
+    var pal;
+    if (opts.palette && opts.palette.length) {
+      pal = normPalette(opts.palette);
+    } else {
+      pal = extractPalette(data, sw, sh, PALETTE_COLOURS);
+    }
+    if (!pal.length) pal = normPalette(DEFAULT_PALETTE);
 
     // Paper brightness is read before background removal, so clearing white paper
     // does not make the dark lines look like paper.
@@ -313,13 +538,14 @@
       Core.outlineFrame(out, ow, oh, { x: 0, y: 0, w: ow, h: oh }, "outside", oc, 255);
     }
 
-    return { width: ow, height: oh, pixels: out, mode: mode, paletteSize: pal.length };
+    return { width: ow, height: oh, pixels: out, mode: mode, paletteSize: pal.length, palette: pal };
   }
 
   var api = {
     DEFAULT_PALETTE: DEFAULT_PALETTE,
     MIN_WIDTH: MIN_WIDTH,
     MAX_WIDTH: MAX_WIDTH,
+    PALETTE_COLOURS: PALETTE_COLOURS,
     SKETCH_INK: SKETCH_INK,
     lum: lum,
     normPalette: normPalette,
@@ -329,6 +555,9 @@
     removeBackground: removeBackground,
     sampleColor: sampleColor,
     outHeight: outHeight,
+    cropPixels: cropPixels,
+    extractPalette: extractPalette,
+    blurPhoto: blurPhoto,
     shrinkAverage: shrinkAverage,
     snapToPalette: snapToPalette,
     shrinkSketch: shrinkSketch,

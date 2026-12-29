@@ -271,6 +271,32 @@
             <label for="ps-contrast">Contrast (<span id="ps-contrast-val">0</span>)</label>
             <input id="ps-contrast" type="range" min="-100" max="100" step="5" value="0">
           </div>
+          <div class="field ps-range-field">
+            <label for="ps-edge">Keep edges (<span id="ps-edge-val">75, light blur</span>)</label>
+            <input id="ps-edge" type="range" min="0" max="100" step="5" value="75">
+          </div>
+        </div>
+        <div class="controls ps-controls">
+          <div class="field">
+            <label for="ps-palette-source">Sprite colours</label>
+            <select id="ps-palette-source">
+              <option value="photo" selected>Photo colours</option>
+            </select>
+          </div>
+          <div class="ps-swatches" id="ps-swatches" aria-label="Sprite colours in use"></div>
+        </div>
+        <div class="controls ps-controls">
+          <div class="field ps-range-field">
+            <label for="ps-zoom">Picture zoom (<span id="ps-zoom-val">1x</span>)</label>
+            <input id="ps-zoom" type="range" min="1" max="8" step="1" value="1">
+          </div>
+          <label class="sprite-check" for="ps-fit">
+            <input type="checkbox" id="ps-fit" checked>
+            <span>Fit to box (crop before shrink)</span>
+          </label>
+          <div class="field field-btn">
+            <button id="ps-crop-reset" class="btn btn-small" type="button">Reset box</button>
+          </div>
         </div>
         <div class="controls ps-controls">
           <label class="sprite-check" for="ps-rembg">
@@ -293,13 +319,15 @@
             <span>Outline (1 px)</span>
           </label>
         </div>
-        <p class="ps-note">Photo mode averages blocks of pixels and snaps each pixel to the nearest palette colour. Sketch mode treats near-white paper as transparent, keeps the dark lines and snaps them to the darkest palette colour. Palette: the recolour palette if one is loaded, else the sheet colours, else a built-in 16 colour palette.</p>
+        <p class="ps-note">Photo mode blurs the photo first when Keep edges is below 100, averages blocks of pixels and snaps each pixel to the nearest palette colour. Sketch mode treats near-white paper as transparent, keeps the dark lines and snaps them to the darkest palette colour. Colours: about 16 colours picked from the picture itself by default. If a recolour palette or a sprite sheet is loaded, you can pick those instead. The line under the settings says which one is in use. Drag the box on the picture to crop, and zoom in to pick a small area like just the door.</p>
         <p class="tile-note" id="ps-meta"></p>
         <div class="ps-empty" id="ps-empty">Drop a picture to see it beside the pixel sprite.</div>
         <div class="ps-previews" id="ps-previews" hidden>
           <div class="ps-pane">
-            <span class="ps-pane-label">Picture</span>
-            <canvas id="ps-source" aria-label="Dropped picture"></canvas>
+            <span class="ps-pane-label">Picture: drag the box to crop, drag a corner to resize</span>
+            <div class="ps-source-wrap" id="ps-source-wrap">
+              <canvas id="ps-source" aria-label="Dropped picture with crop box"></canvas>
+            </div>
           </div>
           <div class="ps-pane">
             <span class="ps-pane-label">Pixel sprite</span>

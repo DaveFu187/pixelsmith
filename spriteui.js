@@ -1640,7 +1640,11 @@
     width: 0,
     height: 0,
     pixels: null,
+    image: null,
     pickBg: false,
+    crop: { x: 0, y: 0, w: 0, h: 0 },
+    drag: null,
+    timer: null,
     result: null
   };
 
@@ -1652,10 +1656,48 @@
     if (kind === "ok") el.psMsg.classList.add("is-ok");
   }
 
-  function convPalette() {
-    if (state.targetPalette.length) return { palette: state.targetPalette, source: "the recolour palette" };
-    if (state.loaded && state.palette.length) return { palette: state.palette, source: "the sheet colours" };
-    return { palette: Convert ? Convert.DEFAULT_PALETTE : [], source: "the built-in palette (no recolour palette or sheet colours yet)" };
+  function edgeWord(keep) {
+    if (keep >= 100) return "no blur";
+    if (keep >= 60) return "light blur";
+    if (keep >= 30) return "medium blur";
+    return "strong blur";
+  }
+
+  /* Rebuild the colour source list: photo colours first, then loaded palettes. */
+  function syncConvPaletteOptions() {
+    if (!el.psPaletteSource) return;
+    var cur = el.psPaletteSource.value || "photo";
+    var list = [{ value: "photo", label: "Photo colours (picked from the picture)" }];
+    if (state.targetPalette && state.targetPalette.length) {
+      list.push({ value: "recolour", label: "Recolour palette (" + state.targetPalette.length + " colours)" });
+    }
+    if (state.loaded && state.palette && state.palette.length) {
+      list.push({ value: "sheet", label: "Sheet colours (" + state.palette.length + " colours)" });
+    }
+    var found = false;
+    for (var i = 0; i < list.length; i++) if (list[i].value === cur) found = true;
+    if (!found) cur = "photo";
+    el.psPaletteSource.innerHTML = "";
+    for (var j = 0; j < list.length; j++) {
+      var opt = document.createElement("option");
+      opt.value = list[j].value;
+      opt.textContent = list[j].label;
+      el.psPaletteSource.appendChild(opt);
+    }
+    el.psPaletteSource.value = cur;
+  }
+
+  function convPalette(cropped) {
+    var pick = el.psPaletteSource ? el.psPaletteSource.value : "photo";
+    if (pick === "recolour" && state.targetPalette && state.targetPalette.length) {
+      return { palette: state.targetPalette, source: "the recolour palette" };
+    }
+    if (pick === "sheet" && state.loaded && state.palette && state.palette.length) {
+      return { palette: state.palette, source: "the sheet colours" };
+    }
+    var pal = Convert ? Convert.extractPalette(cropped.data, cropped.width, cropped.height, Convert.PALETTE_COLOURS) : [];
+    if (!pal.length && Convert) pal = Convert.DEFAULT_PALETTE;
+    return { palette: pal, source: "colours picked from the picture" };
   }
 
   function convSettings() {
@@ -1663,17 +1705,46 @@
     el.psWidth.value = String(width);
     var contrast = toInt(el.psContrast.value, -100, 100, 0);
     var tol = toInt(el.psTol.value, 0, 128, 40);
+    var keep = toInt(el.psEdge ? el.psEdge.value : 75, 0, 100, 75);
+    var zoom = toInt(el.psZoom ? el.psZoom.value : 1, 1, 8, 1);
     if (el.psContrastVal) el.psContrastVal.textContent = (contrast > 0 ? "+" : "") + contrast;
     if (el.psTolVal) el.psTolVal.textContent = String(tol);
+    if (el.psEdgeVal) el.psEdgeVal.textContent = keep + ", " + edgeWord(keep);
+    if (el.psZoomVal) el.psZoomVal.textContent = zoom + "x";
     return {
       outWidth: width,
       mode: el.psMode.value === "sketch" ? "sketch" : "photo",
       contrast: contrast,
+      keepEdges: keep,
+      zoom: zoom,
+      fit: !el.psFit || el.psFit.checked,
       removeBg: !!(el.psRembg && el.psRembg.checked),
       bgColor: parseHex(el.psBgColor.value) || { r: 255, g: 255, b: 255 },
       bgTolerance: tol,
       outline: !!(el.psOutline && el.psOutline.checked)
     };
+  }
+
+  function fullCrop() {
+    return { x: 0, y: 0, w: conv.width, h: conv.height };
+  }
+
+  /* Clamp the crop box to the picture and keep a small minimum size. */
+  function clampConvCrop(c) {
+    var minSide = Math.min(8, conv.width, conv.height);
+    var w = Math.max(minSide, Math.min(conv.width, Math.round(c.w)));
+    var h = Math.max(minSide, Math.min(conv.height, Math.round(c.h)));
+    var x = Math.max(0, Math.min(conv.width - w, Math.round(c.x)));
+    var y = Math.max(0, Math.min(conv.height - h, Math.round(c.y)));
+    return { x: x, y: y, w: w, h: h };
+  }
+
+  function scheduleConvert() {
+    if (conv.timer) clearTimeout(conv.timer);
+    conv.timer = setTimeout(function () {
+      conv.timer = null;
+      renderConvert();
+    }, 120);
   }
 
   /* Draw pixels on a canvas with nearest neighbour (no smoothing), at the given target size. */
@@ -1711,8 +1782,100 @@
     ctx.putImageData(img, 0, 0);
   }
 
+  function convHex(c) {
+    function h(v) { return (v < 16 ? "0" : "") + v.toString(16); }
+    return "#" + h(c.r) + h(c.g) + h(c.b);
+  }
+
+  function renderConvSwatches(pal) {
+    if (!el.psSwatches) return;
+    el.psSwatches.innerHTML = "";
+    for (var i = 0; i < pal.length; i++) {
+      var sw = document.createElement("span");
+      sw.className = "ps-swatch";
+      sw.style.backgroundColor = convHex(pal[i]);
+      sw.title = convHex(pal[i]);
+      el.psSwatches.appendChild(sw);
+    }
+    if (pal.length) {
+      var count = document.createElement("span");
+      count.className = "ps-swatch-count";
+      count.textContent = pal.length + (pal.length === 1 ? " colour" : " colours");
+      el.psSwatches.appendChild(count);
+    }
+  }
+
+  /* Draw the full picture at the chosen zoom, with the crop box on top. */
+  function drawSourceView() {
+    if (!el.psSource || !conv.loaded) return;
+    var sw = conv.width, sh = conv.height;
+    var maxSide = Math.max(sw, sh);
+    var zoom = toInt(el.psZoom ? el.psZoom.value : 1, 1, 8, 1);
+    var base;
+    if (maxSide <= 280) {
+      base = Math.max(1, Math.floor(320 / maxSide));
+    } else {
+      base = 420 / maxSide;
+    }
+    var scale = base * zoom;
+    if (maxSide * scale > 1600) scale = 1600 / maxSide;
+    var dW = Math.max(1, Math.round(sw * scale));
+    var dH = Math.max(1, Math.round(sh * scale));
+    if (conv.image) {
+      el.psSource.width = dW;
+      el.psSource.height = dH;
+      var ctx = el.psSource.getContext("2d");
+      if (ctx) {
+        ctx.imageSmoothingEnabled = true;
+        ctx.drawImage(conv.image, 0, 0, dW, dH);
+      }
+    } else {
+      drawNearest(el.psSource, conv.pixels, sw, sh, dW, dH, "checker");
+    }
+    var ctx2 = el.psSource.getContext("2d");
+    if (!ctx2) return;
+    var c = clampConvCrop(conv.crop);
+    var x0 = c.x / sw * dW, y0 = c.y / sh * dH;
+    var x1 = (c.x + c.w) / sw * dW, y1 = (c.y + c.h) / sh * dH;
+    if (typeof ctx2.save === "function" && typeof ctx2.strokeRect === "function") {
+    ctx2.save();
+    ctx2.fillStyle = "rgba(0, 0, 0, 0.5)";
+    if (x0 > 0) ctx2.fillRect(0, 0, x0, dH);
+    if (x1 < dW) ctx2.fillRect(x1, 0, dW - x1, dH);
+    if (y0 > 0) ctx2.fillRect(x0, 0, x1 - x0, y0);
+    if (y1 < dH) ctx2.fillRect(x0, y1, x1 - x0, dH - y1);
+    ctx2.strokeStyle = "#ffb347";
+    ctx2.lineWidth = 2;
+    ctx2.strokeRect(x0 + 1, y0 + 1, Math.max(1, x1 - x0 - 2), Math.max(1, y1 - y0 - 2));
+    var hs = 6;
+    var corners = [[x0, y0], [x1, y0], [x0, y1], [x1, y1]];
+    for (var k = 0; k < corners.length; k++) {
+      var hx = Math.max(hs, Math.min(dW - hs, corners[k][0]));
+      var hy = Math.max(hs, Math.min(dH - hs, corners[k][1]));
+      ctx2.fillStyle = "#ffffff";
+      ctx2.fillRect(hx - hs, hy - hs, hs * 2, hs * 2);
+      ctx2.strokeStyle = "#b35c00";
+      ctx2.lineWidth = 1;
+      ctx2.strokeRect(hx - hs + 0.5, hy - hs + 0.5, hs * 2 - 1, hs * 2 - 1);
+    }
+    ctx2.restore();
+    }
+  }
+
+  /* Center the scroll box on the crop box (used after a zoom change). */
+  function centerSourceOnCrop() {
+    if (!el.psSourceWrap || !el.psSource) return;
+    var c = clampConvCrop(conv.crop);
+    var wrap = el.psSourceWrap;
+    var cx = (c.x + c.w / 2) / conv.width * el.psSource.width;
+    var cy = (c.y + c.h / 2) / conv.height * el.psSource.height;
+    wrap.scrollLeft = Math.max(0, Math.round(cx - wrap.clientWidth / 2));
+    wrap.scrollTop = Math.max(0, Math.round(cy - wrap.clientHeight / 2));
+  }
+
   function renderConvert() {
     if (!el.psSource || !el.psPreviews) return;
+    syncConvPaletteOptions();
     var s = convSettings();
     el.psSource.classList.toggle("is-pick", !!(conv.pickBg && conv.loaded));
     if (el.psPick) {
@@ -1725,16 +1888,22 @@
       el.psEmpty.hidden = false;
       el.psEmpty.textContent = "Drop a picture to see it beside the pixel sprite.";
       el.psMeta.textContent = "";
+      renderConvSwatches([]);
       el.psSend.disabled = true;
       el.psDownload.disabled = true;
       return;
     }
-    var palInfo = convPalette();
+    if (!conv.crop.w || !conv.crop.h) conv.crop = fullCrop();
+    conv.crop = clampConvCrop(conv.crop);
+    var box = s.fit ? clampConvCrop(conv.crop) : fullCrop();
+    var cropped = Convert.cropPixels(conv.pixels, conv.width, conv.height, box);
+    var palInfo = convPalette(cropped);
     var res;
     try {
       res = Convert.convert({
-        data: conv.pixels, width: conv.width, height: conv.height,
+        data: cropped.data, width: cropped.width, height: cropped.height,
         outWidth: s.outWidth, mode: s.mode, palette: palInfo.palette,
+        keepEdges: s.keepEdges,
         contrast: s.contrast, removeBg: s.removeBg, bgColor: s.bgColor, bgTolerance: s.bgTolerance,
         outline: s.outline
       });
@@ -1744,6 +1913,7 @@
       el.psEmpty.hidden = false;
       el.psEmpty.textContent = "Could not make the sprite: " + (err && err.message ? err.message : "unknown error") + ".";
       el.psMeta.textContent = "";
+      renderConvSwatches([]);
       el.psSend.disabled = true;
       el.psDownload.disabled = true;
       return;
@@ -1754,18 +1924,8 @@
     el.psSend.disabled = false;
     el.psDownload.disabled = false;
 
-    // Picture preview: whole-number scale when small, nearest fit when big.
-    var sw = conv.width, sh = conv.height;
-    var srcMax = Math.max(sw, sh), srcTW, srcTH;
-    if (srcMax <= 280) {
-      var zs = Math.max(1, Math.floor(280 / srcMax));
-      srcTW = sw * zs; srcTH = sh * zs;
-    } else {
-      var sf = 280 / srcMax;
-      srcTW = Math.max(1, Math.round(sw * sf));
-      srcTH = Math.max(1, Math.round(sh * sf));
-    }
-    drawNearest(el.psSource, conv.pixels, sw, sh, srcTW, srcTH, "checker");
+    drawSourceView();
+    renderConvSwatches(res.palette || []);
 
     // Sprite preview: always a whole-number pixel scale.
     var rw = res.width, rh = res.height;
@@ -1785,13 +1945,119 @@
     }
     drawNearest(el.psGrass, res.pixels, rw, rh, gtW, gtH, "grass");
 
-    var note = "Sprite " + rw + " x " + rh + " px from a " + sw + " x " + sh + " px picture. Mode: " +
-      (res.mode === "sketch" ? "Sketch" : "Photo") + ". Palette: " + palInfo.source + " (" + palInfo.palette.length + " " +
-      (palInfo.palette.length === 1 ? "colour" : "colours") + ").";
+    var usedPal = res.palette || palInfo.palette;
+    var note = "Sprite " + rw + " x " + rh + " px from a " + cropped.width + " x " + cropped.height +
+      " px " + (s.fit ? "crop" : "full picture") + " of " + conv.width + " x " + conv.height +
+      " px. Box: " + box.x + "," + box.y + " " + box.w + " x " + box.h + " px." +
+      (s.fit ? " Fit to box on." : " Fit to box off, full picture used.") +
+      " Mode: " + (res.mode === "sketch" ? "Sketch" : "Photo") +
+      ". Keep edges " + s.keepEdges + " (" + edgeWord(s.keepEdges) + ")." +
+      " Palette: " + palInfo.source + " (" + usedPal.length + " " +
+      (usedPal.length === 1 ? "colour" : "colours") + ").";
     if (s.removeBg) note += " Background near " + hexOf(s.bgColor) + " is cleared (colour range " + s.bgTolerance + ").";
     if (s.outline) note += " 1 px outline added.";
-    note += " Pixel converter only: detail smaller than the sprite cannot be drawn.";
     el.psMeta.textContent = note;
+  }
+
+  function convSourcePoint(e) {
+    var rect = el.psSource.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    return {
+      x: (e.clientX - rect.left) * conv.width / rect.width,
+      y: (e.clientY - rect.top) * conv.height / rect.height
+    };
+  }
+
+  function convCornerAt(p) {
+    var rect = el.psSource.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    var c = conv.crop;
+    var tol = 14 * conv.width / rect.width;
+    var pts = [
+      { name: "nw", x: c.x, y: c.y },
+      { name: "ne", x: c.x + c.w, y: c.y },
+      { name: "sw", x: c.x, y: c.y + c.h },
+      { name: "se", x: c.x + c.w, y: c.y + c.h }
+    ];
+    var best = null, bestD = tol;
+    for (var i = 0; i < pts.length; i++) {
+      var dx = p.x - pts[i].x, dy = p.y - pts[i].y;
+      var d = Math.sqrt(dx * dx + dy * dy);
+      if (d <= bestD) { bestD = d; best = pts[i].name; }
+    }
+    return best;
+  }
+
+  function onConvertSourceDown(e) {
+    if (!conv.loaded || conv.pickBg) return;
+    if (e.button !== undefined && e.button !== 0) return;
+    if (e.preventDefault) e.preventDefault();
+    var p = convSourcePoint(e);
+    if (!p) return;
+    var zoom = toInt(el.psZoom ? el.psZoom.value : 1, 1, 8, 1);
+    var c = conv.crop;
+    var corner = convCornerAt(p);
+    var inside = p.x >= c.x && p.x <= c.x + c.w && p.y >= c.y && p.y <= c.y + c.h;
+    var full = c.x === 0 && c.y === 0 && c.w === conv.width && c.h === conv.height;
+    var mode;
+    if (corner) mode = "resize";
+    else if (inside && !(full && zoom > 1)) mode = "move";
+    else if (zoom > 1) mode = "pan";
+    else mode = "new";
+    conv.drag = {
+      mode: mode, corner: corner, sx: p.x, sy: p.y,
+      lastX: e.clientX, lastY: e.clientY,
+      orig: { x: c.x, y: c.y, w: c.w, h: c.h }
+    };
+    if (el.psSource.setPointerCapture && e.pointerId !== undefined) {
+      try { el.psSource.setPointerCapture(e.pointerId); } catch (err) {}
+    }
+  }
+
+  function onConvertSourceMove(e) {
+    if (!conv.drag) return;
+    if (e.preventDefault) e.preventDefault();
+    var d = conv.drag;
+    if (d.mode === "pan") {
+      var wrap = el.psSourceWrap;
+      if (wrap) {
+        wrap.scrollLeft -= e.clientX - d.lastX;
+        wrap.scrollTop -= e.clientY - d.lastY;
+      }
+      d.lastX = e.clientX; d.lastY = e.clientY;
+      return;
+    }
+    var p = convSourcePoint(e);
+    if (!p) return;
+    var o = d.orig, next;
+    if (d.mode === "move") {
+      next = { x: o.x + (p.x - d.sx), y: o.y + (p.y - d.sy), w: o.w, h: o.h };
+    } else if (d.mode === "new") {
+      next = { x: Math.min(d.sx, p.x), y: Math.min(d.sy, p.y), w: Math.abs(p.x - d.sx), h: Math.abs(p.y - d.sy) };
+    } else {
+      var ax = o.x, ay = o.y;
+      if (d.corner === "nw") { ax = o.x + o.w; ay = o.y + o.h; }
+      else if (d.corner === "ne") { ax = o.x; ay = o.y + o.h; }
+      else if (d.corner === "sw") { ax = o.x + o.w; ay = o.y; }
+      next = { x: Math.min(ax, p.x), y: Math.min(ay, p.y), w: Math.abs(p.x - ax), h: Math.abs(p.y - ay) };
+    }
+    conv.crop = clampConvCrop(next);
+    drawSourceView();
+    scheduleConvert();
+  }
+
+  function onConvertSourceUp(e) {
+    if (!conv.drag) return;
+    conv.drag = null;
+    if (conv.timer) { clearTimeout(conv.timer); conv.timer = null; }
+    renderConvert();
+  }
+
+  function resetConvCrop() {
+    if (!conv.loaded) return;
+    conv.crop = fullCrop();
+    renderConvert();
+    if (el.psSourceWrap) { el.psSourceWrap.scrollLeft = 0; el.psSourceWrap.scrollTop = 0; }
   }
 
   function loadConvertFile(file) {
@@ -1817,7 +2083,14 @@
       conv.width = img.naturalWidth;
       conv.height = img.naturalHeight;
       conv.pixels = new Uint8ClampedArray(imageData.data);
+      conv.image = img;
+      conv.crop = { x: 0, y: 0, w: conv.width, h: conv.height };
+      conv.drag = null;
+      if (conv.timer) { clearTimeout(conv.timer); conv.timer = null; }
       conv.pickBg = false;
+      if (el.psZoom) el.psZoom.value = "1";
+      if (el.psFit) el.psFit.checked = true;
+      if (el.psPaletteSource) el.psPaletteSource.value = "photo";
       renderConvert();
       setConvMessage("Loaded " + conv.fileName + " (" + conv.width + " x " + conv.height + " px). This is a pixel converter, not an AI model: it shrinks the picture, snaps colours to the palette and cleans up, and cannot invent detail.", "ok");
     };
@@ -2097,6 +2370,15 @@
     el.psTol = document.getElementById("ps-tol");
     el.psTolVal = document.getElementById("ps-tol-val");
     el.psOutline = document.getElementById("ps-outline");
+    el.psEdge = document.getElementById("ps-edge");
+    el.psEdgeVal = document.getElementById("ps-edge-val");
+    el.psZoom = document.getElementById("ps-zoom");
+    el.psZoomVal = document.getElementById("ps-zoom-val");
+    el.psFit = document.getElementById("ps-fit");
+    el.psCropReset = document.getElementById("ps-crop-reset");
+    el.psPaletteSource = document.getElementById("ps-palette-source");
+    el.psSwatches = document.getElementById("ps-swatches");
+    el.psSourceWrap = document.getElementById("ps-source-wrap");
     el.psMeta = document.getElementById("ps-meta");
     el.psEmpty = document.getElementById("ps-empty");
     el.psPreviews = document.getElementById("ps-previews");
@@ -2261,7 +2543,7 @@
         if (e.key === "Enter") { e.preventDefault(); renderConvert(); }
       });
     }
-    [el.psMode, el.psRembg, el.psBgColor, el.psOutline].forEach(function (inp) {
+    [el.psMode, el.psRembg, el.psBgColor, el.psOutline, el.psFit, el.psPaletteSource].forEach(function (inp) {
       if (!inp) return;
       inp.addEventListener("change", renderConvert);
       if (inp.type === "color") inp.addEventListener("input", renderConvert);
@@ -2269,8 +2551,31 @@
     [el.psContrast, el.psTol].forEach(function (inp) {
       if (inp) inp.addEventListener("input", renderConvert);
     });
+    if (el.psEdge) {
+      el.psEdge.addEventListener("input", function () {
+        var keep = toInt(el.psEdge.value, 0, 100, 75);
+        if (el.psEdgeVal) el.psEdgeVal.textContent = keep + ", " + edgeWord(keep);
+        scheduleConvert();
+      });
+      el.psEdge.addEventListener("change", renderConvert);
+    }
+    if (el.psZoom) {
+      el.psZoom.addEventListener("input", function () {
+        var zoom = toInt(el.psZoom.value, 1, 8, 1);
+        if (el.psZoomVal) el.psZoomVal.textContent = zoom + "x";
+        drawSourceView();
+        centerSourceOnCrop();
+      });
+    }
+    if (el.psCropReset) el.psCropReset.addEventListener("click", resetConvCrop);
     if (el.psPick) el.psPick.addEventListener("click", onConvertPickClick);
-    if (el.psSource) el.psSource.addEventListener("click", onConvertSourceClick);
+    if (el.psSource) {
+      el.psSource.addEventListener("click", onConvertSourceClick);
+      el.psSource.addEventListener("pointerdown", onConvertSourceDown);
+      el.psSource.addEventListener("pointermove", onConvertSourceMove);
+      el.psSource.addEventListener("pointerup", onConvertSourceUp);
+      el.psSource.addEventListener("pointercancel", onConvertSourceUp);
+    }
     if (el.psSend) el.psSend.addEventListener("click", sendConvertToSprite);
     if (el.psDownload) el.psDownload.addEventListener("click", downloadConvert);
 
