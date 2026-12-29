@@ -1,0 +1,366 @@
+  function onPointerUp(e) {
+    if (!state.loaded || !state.drag) return;
+    var drag = state.drag;
+    // Use the pointer-up position too, so a drag that ends without a move still counts.
+    var up = e && e.clientX !== undefined ? imagePos(e) : null;
+    if (drag.mode === "select" && up) {
+      var uf = frameAt(up.x, up.y);
+      if (uf >= 0) state.selected = framesInRange(drag.start, uf);
+    } else if (drag.mode === "copy" && up && state.copyBox) {
+      var ufr = frameRect(drag.frame);
+      state.copyBox.x1 = Math.max(ufr.x, Math.min(ufr.x + ufr.w - 1, up.x));
+      state.copyBox.y1 = Math.max(ufr.y, Math.min(ufr.y + ufr.h - 1, up.y));
+    }
+    state.drag = null;
+    if (drag.mode === "select") {
+      renderAll();
+      return;
+    }
+    if (drag.mode === "copy" && state.copyBox) {
+      var box = state.copyBox;
+      state.copyBox = null;
+      var x0 = Math.min(box.x0, box.x1), y0 = Math.min(box.y0, box.y1);
+      var x1 = Math.max(box.x0, box.x1), y1 = Math.max(box.y0, box.y1);
+      var fr = frameRect(box.frame);
+      var patch = Core.copyPatch(state.pixels, state.sheetW, state.sheetH, x0, y0, x1 - x0 + 1, y1 - y0 + 1);
+      if (!patch) { setMessage("The patch box is empty. Drag a box on one frame.", "error"); renderSheet(); return; }
+      patch.home = { frame: box.frame, x: patch.x, y: patch.y, relX: patch.x - fr.x, relY: patch.y - fr.y };
+      state.patch = patch;
+      state.findInfo = null;
+      state.pastePos = { x: patch.home.relX, y: patch.home.relY };
+      el.px.value = String(patch.home.relX);
+      el.py.value = String(patch.home.relY);
+      setTool("paste");
+      setMessage("Patch " + patch.w + " x " + patch.h + " px copied from frame " + (box.frame + 1) + ". Pick target frames with Select frames and paste, press Apply to whole sheet, or press Find on all frames. Match colours is " + (el.match.checked ? "on" : "off") + ".", "ok");
+      renderAll();
+    }
+  }
+
+  /* ---------- paste, nudge, undo ---------- */
+
+  function clampPos(x, y) {
+    var p = state.patch || (state.ops.length ? state.ops[state.ops.length - 1].patch : null);
+    if (!p) return { x: x, y: y };
+    return {
+      x: Math.max(-(p.w - 1), Math.min(state.fw - 1, Math.round(x))),
+      y: Math.max(-(p.h - 1), Math.min(state.fh - 1, Math.round(y)))
+    };
+  }
+
+  function restoreOp(op) {
+    op.saved.forEach(function (s) { Core.restoreRect(state.pixels, state.sheetW, state.sheetH, s.rect); });
+  }
+
+  function stampOp(op) {
+    op.frames.forEach(function (f, i) {
+      var x = op.x, y = op.y;
+      if (op.spots && op.spots[i]) { x = op.spots[i].x; y = op.spots[i].y; }
+      stampOnFrame(f, x, y, op.patch, op.match);
+    });
+  }
+
+  function pasteAt(sheetX, sheetY, clickedFrame) {
+    if (!state.patch) {
+      setMessage("Copy a patch first with the Copy patch tool.", "error");
+      return;
+    }
+    var frames = state.selected.length ? state.selected.slice() : [clickedFrame];
+    frames = frames.filter(function (f) { return f >= 0 && f < state.frames; });
+    if (!frames.length) { setMessage("Select a target frame first.", "error"); return; }
+    var fr = frameRect(clickedFrame);
+    var pos = clampPos(sheetX - fr.x, sheetY - fr.y);
+    if (state.selected.length === 0) state.selected = [clickedFrame];
+
+    var saved = frames.map(function (f) {
+      var r = frameRect(f);
+      return { frame: f, rect: Core.saveRect(state.pixels, state.sheetW, state.sheetH, r.x, r.y, r.w, r.h) };
+    });
+    state.findInfo = null;
+    var op = { frames: frames, x: pos.x, y: pos.y, patch: state.patch, saved: saved, match: !!el.match.checked, all: false, kind: "paste" };
+    stampOp(op);
+    state.ops.push(op);
+    state.pastePos = { x: pos.x, y: pos.y };
+    el.px.value = String(pos.x);
+    el.py.value = String(pos.y);
+    setMessage((frames.length === 1 ? "Patched frame " + (frames[0] + 1) : "Patched " + frames.length + " frames") +
+      " with the patch at x " + pos.x + ", y " + pos.y + ".", "ok");
+    renderAll();
+  }
+
+  function applyToWholeSheet() {
+    if (!state.loaded) return;
+    if (!state.patch) {
+      setMessage("Copy a patch first with the Copy patch tool, then press Apply to whole sheet.", "error");
+      return;
+    }
+    var p = state.patch;
+    var pos = clampPos(p.home.relX, p.home.relY);
+    var frames = [];
+    for (var i = 0; i < state.frames; i++) frames.push(i);
+    var saved = frames.map(function (f) {
+      var r = frameRect(f);
+      return { frame: f, rect: Core.saveRect(state.pixels, state.sheetW, state.sheetH, r.x, r.y, r.w, r.h) };
+    });
+    state.findInfo = null;
+    var op = { frames: frames, x: pos.x, y: pos.y, patch: p, saved: saved, match: !!el.match.checked, all: true, kind: "all" };
+    stampOp(op);
+    state.ops.push(op);
+    state.pastePos = { x: pos.x, y: pos.y };
+    el.px.value = String(pos.x);
+    el.py.value = String(pos.y);
+    setMessage("Applied the patch to all " + frames.length + " frames at x " + pos.x + ", y " + pos.y +
+      ", colours " + (op.match ? "matched to each frame" : "unchanged") + ". One undo takes it all back.", "ok");
+    renderAll();
+  }
+
+  /* Tick or untick Match colours: re-paint the last patch with the new setting so the two can be compared. */
+  function onMatchChange() {
+    if (!state.loaded) return;
+    var on = !!el.match.checked;
+    if (!state.ops.length) {
+      renderToolNote();
+      return;
+    }
+    var op = state.ops[state.ops.length - 1];
+    op.match = on;
+    restoreOp(op);
+    stampOp(op);
+    var what = op.frames.length === 1 ? "frame " + (op.frames[0] + 1) : op.frames.length + " frames";
+    setMessage("Last patch on " + what + " re-painted with Match colours " + (on ? "on" : "off") + ".", "ok");
+    renderAll();
+  }
+
+  /*
+   * Find the patch spot on every other frame, plain pixel comparison, and paste
+   * it on the frames that score at or above the threshold. Weak frames are
+   * marked in the preview strip and left alone. One undo op for the whole run.
+   */
+  function findOnAllFrames() {
+    if (!state.loaded) return;
+    if (!state.patch) {
+      setMessage("Copy a patch first with the Copy patch tool, then press Find on all frames.", "error");
+      return;
+    }
+    var radius = toInt(el.radius.value, 0, 32, 6);
+    el.radius.value = String(radius);
+    var p = state.patch;
+    var results = Core.findBestSpots({
+      data: state.pixels,
+      width: state.sheetW,
+      height: state.sheetH,
+      fw: state.fw,
+      fh: state.fh,
+      cols: state.cols,
+      rows: state.rows,
+      exampleFrame: p.home.frame,
+      relX: p.home.relX,
+      relY: p.home.relY,
+      patchW: p.w,
+      patchH: p.h,
+      radius: radius,
+      threshold: Core.FACE_WEAK_SCORE
+    });
+    var placed = results.filter(function (r) { return r.placed; });
+    var weak = results.filter(function (r) { return r.weak; });
+    var searched = results.length - 1;
+    state.findInfo = { radius: radius, threshold: Core.FACE_WEAK_SCORE, results: results };
+
+    if (placed.length) {
+      var saved = placed.map(function (r) {
+        var fr = frameRect(r.frame);
+        return { frame: r.frame, rect: Core.saveRect(state.pixels, state.sheetW, state.sheetH, fr.x, fr.y, fr.w, fr.h) };
+      });
+      var op = {
+        frames: placed.map(function (r) { return r.frame; }),
+        spots: placed.map(function (r) { return { frame: r.frame, x: r.x, y: r.y }; }),
+        x: p.home.relX, y: p.home.relY,
+        patch: p, saved: saved, match: !!el.match.checked, all: false, kind: "find"
+      };
+      stampOp(op);
+      state.ops.push(op);
+    }
+    var pct = Math.round(Core.FACE_WEAK_SCORE * 100);
+    var msg = "Searched " + searched + (searched === 1 ? " frame" : " frames") + " within " + radius + " px. Placed the patch on " + placed.length + " of " + searched + ".";
+    if (weak.length) {
+      msg += " " + weak.length + (weak.length === 1 ? " frame" : " frames") + " scored under " + pct + "% and " + (weak.length === 1 ? "was" : "were") +
+        " left for you to place by hand: " + weak.map(function (r) { return "frame " + (r.frame + 1) + " (" + Math.round(r.score * 100) + "%)"; }).join(", ") + ".";
+    } else {
+      msg += " All searched frames scored " + pct + "% or higher.";
+    }
+    if (placed.length) msg += " One undo takes the find and paste back.";
+    setMessage(msg, weak.length ? "" : "ok");
+    renderAll();
+  }
+
+  function moveLastOp(nx, ny) {
+    if (!state.ops.length) {
+      var p = clampPos(nx, ny);
+      state.pastePos = p;
+      el.px.value = String(p.x);
+      el.py.value = String(p.y);
+      return;
+    }
+    var op = state.ops[state.ops.length - 1];
+    if (op.spots) {
+      // A finder op places each frame at its own spot; arrows and x/y boxes do not move it.
+      el.px.value = String(state.pastePos.x);
+      el.py.value = String(state.pastePos.y);
+      return;
+    }
+    var pos = clampPos(nx, ny);
+    restoreOp(op);
+    op.x = pos.x;
+    op.y = pos.y;
+    stampOp(op);
+    state.pastePos = { x: pos.x, y: pos.y };
+    el.px.value = String(pos.x);
+    el.py.value = String(pos.y);
+    renderAll();
+  }
+
+  function undoLast() {
+    if (!state.ops.length) return;
+    var op = state.ops.pop();
+    restoreOp(op);
+    if (op.kind === "find") state.findInfo = null;
+    var what = op.frames.length === 1 ? "frame " + (op.frames[0] + 1) : op.frames.length + " frames";
+    setMessage("Undid the last patch on " + what + ".", "ok");
+    renderAll();
+  }
+
+  /* ---------- export ---------- */
+
+  function exportPng() {
+    if (!state.loaded) return;
+    var png;
+    try {
+      png = Core.formatPng(state.pixels, state.sheetW, state.sheetH);
+    } catch (err) {
+      setMessage("Export failed: " + (err && err.message ? err.message : "unknown error") + ".", "error");
+      return;
+    }
+    var base = (state.fileName || "sheet").replace(/\.[^.]+$/, "") || "sheet";
+    var name = base + "-patched.png";
+    var blob = new Blob([png], { type: "image/png" });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    a.style.display = "none";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
+    setMessage("Exported " + name + " (" + state.sheetW + " x " + state.sheetH + " px, same size and layout as the original).", "ok");
+  }
+
+  /* ---------- keyboard nudge ---------- */
+
+  function onKeyDown(e) {
+    var tag = e.target && e.target.tagName ? e.target.tagName.toUpperCase() : "";
+    if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+    if (!state.loaded || !state.ops.length) return;
+    var dx = 0, dy = 0;
+    if (e.key === "ArrowLeft") dx = -1;
+    else if (e.key === "ArrowRight") dx = 1;
+    else if (e.key === "ArrowUp") dy = -1;
+    else if (e.key === "ArrowDown") dy = 1;
+    else return;
+    if (e.preventDefault) e.preventDefault();
+    var op = state.ops[state.ops.length - 1];
+    moveLastOp(op.x + dx, op.y + dy);
+  }
+
+  /* ---------- init ---------- */
+
+  function init(options) {
+    if (options) {
+      deps.detectTileSize = options.detectTileSize || null;
+      deps.fallbackTileSize = options.fallbackTileSize || null;
+    }
+    el.msg = document.getElementById("sprite-message");
+    el.section = document.getElementById("sprite-section");
+    el.dropzone = document.getElementById("sprite-dropzone");
+    el.fileInput = document.getElementById("sprite-file-input");
+    el.fw = document.getElementById("sf-w");
+    el.fh = document.getElementById("sf-h");
+    el.cols = document.getElementById("sf-cols");
+    el.applyGridBtn = document.getElementById("sf-apply-grid");
+    el.gridNote = document.getElementById("sf-grid-note");
+    el.canvas = document.getElementById("sf-canvas");
+    el.toolNote = document.getElementById("sf-tool-note");
+    el.toolBtns = document.querySelectorAll("[data-sf-tool]");
+    el.undo = document.getElementById("sf-undo");
+    el.exportBtn = document.getElementById("sf-export");
+    el.px = document.getElementById("sf-px");
+    el.py = document.getElementById("sf-py");
+    el.match = document.getElementById("sf-match");
+    el.applyAll = document.getElementById("sf-apply-all");
+    el.findAll = document.getElementById("sf-find-all");
+    el.radius = document.getElementById("sf-radius");
+    el.selNote = document.getElementById("sf-selection-note");
+    el.preview = document.getElementById("sf-preview");
+    el.panel = document.getElementById("panel-sprite");
+    if (!el.msg || !el.canvas) return;
+
+    el.dropzone.addEventListener("click", function () { el.fileInput.click(); });
+    el.dropzone.addEventListener("keydown", function (e) {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        el.fileInput.click();
+      }
+    });
+    el.fileInput.addEventListener("change", function () {
+      if (el.fileInput.files && el.fileInput.files[0]) loadFile(el.fileInput.files[0]);
+      el.fileInput.value = "";
+    });
+    ["dragenter", "dragover"].forEach(function (type) {
+      el.dropzone.addEventListener(type, function (e) {
+        e.preventDefault();
+        el.dropzone.classList.add("is-drag");
+      });
+    });
+    ["dragleave", "dragend"].forEach(function (type) {
+      el.dropzone.addEventListener(type, function () { el.dropzone.classList.remove("is-drag"); });
+    });
+    el.dropzone.addEventListener("drop", function (e) {
+      e.preventDefault();
+      el.dropzone.classList.remove("is-drag");
+      var file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (file) loadFile(file);
+    });
+
+    el.applyGridBtn.addEventListener("click", function () { applyGrid(true); });
+    [el.fw, el.fh, el.cols].forEach(function (inp) {
+      inp.addEventListener("keydown", function (e) {
+        if (e.key === "Enter") { e.preventDefault(); applyGrid(true); }
+      });
+    });
+
+    Array.prototype.forEach.call(el.toolBtns, function (b) {
+      b.addEventListener("click", function () { setTool(b.getAttribute("data-sf-tool")); });
+    });
+
+    el.canvas.addEventListener("pointerdown", onPointerDown);
+    el.canvas.addEventListener("pointermove", onPointerMove);
+    el.canvas.addEventListener("pointerup", onPointerUp);
+    el.canvas.addEventListener("pointercancel", onPointerUp);
+    el.undo.addEventListener("click", undoLast);
+    el.exportBtn.addEventListener("click", exportPng);
+    el.applyAll.addEventListener("click", applyToWholeSheet);
+    el.findAll.addEventListener("click", findOnAllFrames);
+    el.match.addEventListener("change", onMatchChange);
+    el.panel.addEventListener("keydown", onKeyDown);
+
+    function onPosInput() {
+      var x = parseInt(el.px.value, 10), y = parseInt(el.py.value, 10);
+      if (!isFinite(x)) x = state.pastePos.x;
+      if (!isFinite(y)) y = state.pastePos.y;
+      moveLastOp(x, y);
+    }
+    el.px.addEventListener("change", onPosInput);
+    el.py.addEventListener("change", onPosInput);
+  }
+
+  window.PixelSmithSpriteUI = { init: init };
+})();
