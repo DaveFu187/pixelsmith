@@ -1,0 +1,278 @@
+[di + 2] = shift ? Core.clampByte(patch.pixels[si + 2] + shift) : patch.pixels[si + 2];
+        state.pixels[di + 3] = patch.pixels[si + 3];
+        wrote++;
+      }
+    }
+    return wrote;
+  }
+
+  function onPointerDown(e) {
+    if (!state.loaded) return;
+    var p = imagePos(e);
+    if (!p) return;
+    if (e.preventDefault) e.preventDefault();
+    if (state.tool === "select") {
+      var f = frameAt(p.x, p.y);
+      if (f < 0) return;
+      state.drag = { mode: "select", start: f };
+      state.selected = [f];
+      renderAll();
+    } else if (state.tool === "copy") {
+      var cf = frameAt(p.x, p.y);
+      if (cf < 0) return;
+      state.drag = { mode: "copy", frame: cf };
+      state.copyBox = { frame: cf, x0: p.x, y0: p.y, x1: p.x, y1: p.y };
+      renderSheet();
+    } else if (state.tool === "paste") {
+      var pf = frameAt(p.x, p.y);
+      if (pf < 0) return;
+      pasteAt(p.x, p.y, pf);
+    } else if (state.tool === "draw" || state.tool === "erase") {
+      var df = frameAt(p.x, p.y);
+      if (df < 0) return;
+      var dfr = frameRect(df);
+      var savedRect = Core.saveRect(state.pixels, state.sheetW, state.sheetH, dfr.x, dfr.y, dfr.w, dfr.h);
+      state.drag = { mode: "draw", frame: df, saved: savedRect, lastX: p.x, lastY: p.y, erase: state.tool === "erase" };
+      paintAt(p.x, p.y, state.drag.erase);
+      renderSheet();
+    }
+  }
+
+  function onPointerMove(e) {
+    if (!state.loaded || !state.drag) return;
+    var p = imagePos(e);
+    if (!p) return;
+    if (state.drag.mode === "select") {
+      var f = frameAt(p.x, p.y);
+      if (f < 0) return;
+      state.selected = framesInRange(state.drag.start, f);
+      renderAll();
+    } else if (state.drag.mode === "copy") {
+      var fr = frameRect(state.drag.frame);
+      var x = Math.max(fr.x, Math.min(fr.x + fr.w - 1, p.x));
+      var y = Math.max(fr.y, Math.min(fr.y + fr.h - 1, p.y));
+      state.copyBox.x1 = x;
+      state.copyBox.y1 = y;
+      renderSheet();
+    } else if (state.drag.mode === "draw") {
+      paintLine(state.drag.lastX, state.drag.lastY, p.x, p.y, state.drag.erase);
+      state.drag.lastX = p.x;
+      state.drag.lastY = p.y;
+      renderSheet();
+    }
+  }
+
+  function onPointerUp(e) {
+    if (!state.loaded || !state.drag) return;
+    var drag = state.drag;
+    // Use the pointer-up position too, so a drag that ends without a move still counts.
+    var up = e && e.clientX !== undefined ? imagePos(e) : null;
+    if (drag.mode === "select" && up) {
+      var uf = frameAt(up.x, up.y);
+      if (uf >= 0) state.selected = framesInRange(drag.start, uf);
+    } else if (drag.mode === "copy" && up && state.copyBox) {
+      var ufr = frameRect(drag.frame);
+      state.copyBox.x1 = Math.max(ufr.x, Math.min(ufr.x + ufr.w - 1, up.x));
+      state.copyBox.y1 = Math.max(ufr.y, Math.min(ufr.y + ufr.h - 1, up.y));
+    } else if (drag.mode === "draw" && up) {
+      paintLine(drag.lastX, drag.lastY, up.x, up.y, drag.erase);
+      drag.lastX = up.x;
+      drag.lastY = up.y;
+    }
+    state.drag = null;
+    if (drag.mode === "draw") {
+      finishStroke(drag);
+      return;
+    }
+    if (drag.mode === "select") {
+      renderAll();
+      return;
+    }
+    if (drag.mode === "copy" && state.copyBox) {
+      var box = state.copyBox;
+      state.copyBox = null;
+      var x0 = Math.min(box.x0, box.x1), y0 = Math.min(box.y0, box.y1);
+      var x1 = Math.max(box.x0, box.x1), y1 = Math.max(box.y0, box.y1);
+      var fr = frameRect(box.frame);
+      var patch = Core.copyPatch(state.pixels, state.sheetW, state.sheetH, x0, y0, x1 - x0 + 1, y1 - y0 + 1);
+      if (!patch) { setMessage("The patch box is empty. Drag a box on one frame.", "error"); renderSheet(); return; }
+      patch.home = { frame: box.frame, x: patch.x, y: patch.y, relX: patch.x - fr.x, relY: patch.y - fr.y };
+      state.patch = patch;
+      state.findInfo = null;
+      state.pastePos = { x: patch.home.relX, y: patch.home.relY };
+      el.px.value = String(patch.home.relX);
+      el.py.value = String(patch.home.relY);
+      setTool("paste");
+      setMessage("Patch " + patch.w + " x " + patch.h + " px copied from frame " + (box.frame + 1) + ". Pick target frames with Select frames and paste, press Apply to whole sheet, or press Find on all frames. Match colours is " + (el.match.checked ? "on" : "off") + ".", "ok");
+      renderAll();
+    }
+  }
+
+  /* ---------- paste, nudge, undo ---------- */
+
+  function pushOp(op) {
+    state.ops.push(op);
+    if (state.ops.length > 100) state.ops.shift();
+    state.redo = [];
+  }
+
+  /* One draw stroke is one undo step: save the frame before and after. */
+  function finishStroke(drag) {
+    var fr = frameRect(drag.frame);
+    var after = Core.saveRect(state.pixels, state.sheetW, state.sheetH, fr.x, fr.y, fr.w, fr.h);
+    pushOp({
+      kind: drag.erase ? "erase" : "draw",
+      frames: [drag.frame],
+      saved: [{ frame: drag.frame, rect: drag.saved }],
+      after: [{ frame: drag.frame, rect: after }],
+      patch: null
+    });
+    state.findInfo = null;
+    setMessage((drag.erase ? "Erased" : "Drew") + " on frame " + (drag.frame + 1) + ". One undo takes the stroke back.", "ok");
+    renderAll();
+  }
+
+  /* Flip every selected frame left to right or up to down, inside each frame only. */
+  function flipSelected(horizontal) {
+    if (!state.loaded) return;
+    var frames = state.selected.slice().filter(function (f) { return f >= 0 && f < state.frames; });
+    if (!frames.length) {
+      setMessage("Select a frame first (Select frames), then press Flip.", "error");
+      return;
+    }
+    var saved = frames.map(function (f) {
+      var r = frameRect(f);
+      return { frame: f, rect: Core.saveRect(state.pixels, state.sheetW, state.sheetH, r.x, r.y, r.w, r.h) };
+    });
+    frames.forEach(function (f) {
+      var r = frameRect(f);
+      Core.flipRect(state.pixels, state.sheetW, state.sheetH, r.x, r.y, r.w, r.h, horizontal);
+    });
+    var after = frames.map(function (f) {
+      var r = frameRect(f);
+      return { frame: f, rect: Core.saveRect(state.pixels, state.sheetW, state.sheetH, r.x, r.y, r.w, r.h) };
+    });
+    pushOp({
+      kind: horizontal ? "flip-h" : "flip-v",
+      frames: frames,
+      saved: saved,
+      after: after,
+      patch: null
+    });
+    state.findInfo = null;
+    var what = frames.length === 1 ? "frame " + (frames[0] + 1) : frames.length + " frames";
+    setMessage("Flipped " + what + " " + (horizontal ? "left to right" : "up to down") + ". One undo takes the flip back.", "ok");
+    renderAll();
+  }
+
+  function clampPos(x, y) {
+    var p = state.patch || (state.ops.length && state.ops[state.ops.length - 1].patch ? state.ops[state.ops.length - 1].patch : null);
+    if (!p) return { x: x, y: y };
+    return {
+      x: Math.max(-(p.w - 1), Math.min(state.fw - 1, Math.round(x))),
+      y: Math.max(-(p.h - 1), Math.min(state.fh - 1, Math.round(y)))
+    };
+  }
+
+  function restoreOp(op) {
+    op.saved.forEach(function (s) { Core.restoreRect(state.pixels, state.sheetW, state.sheetH, s.rect); });
+  }
+
+  function stampOp(op) {
+    op.frames.forEach(function (f, i) {
+      var x = op.x, y = op.y;
+      if (op.spots && op.spots[i]) { x = op.spots[i].x; y = op.spots[i].y; }
+      stampOnFrame(f, x, y, op.patch, op.match);
+    });
+  }
+
+  function pasteAt(sheetX, sheetY, clickedFrame) {
+    if (!state.patch) {
+      setMessage("Copy a patch first with the Copy patch tool.", "error");
+      return;
+    }
+    var frames = state.selected.length ? state.selected.slice() : [clickedFrame];
+    frames = frames.filter(function (f) { return f >= 0 && f < state.frames; });
+    if (!frames.length) { setMessage("Select a target frame first.", "error"); return; }
+    var fr = frameRect(clickedFrame);
+    var pos = clampPos(sheetX - fr.x, sheetY - fr.y);
+    if (state.selected.length === 0) state.selected = [clickedFrame];
+
+    var saved = frames.map(function (f) {
+      var r = frameRect(f);
+      return { frame: f, rect: Core.saveRect(state.pixels, state.sheetW, state.sheetH, r.x, r.y, r.w, r.h) };
+    });
+    state.findInfo = null;
+    var op = { frames: frames, x: pos.x, y: pos.y, patch: state.patch, saved: saved, match: !!el.match.checked, all: false, kind: "paste" };
+    stampOp(op);
+    pushOp(op);
+    state.pastePos = { x: pos.x, y: pos.y };
+    el.px.value = String(pos.x);
+    el.py.value = String(pos.y);
+    setMessage((frames.length === 1 ? "Patched frame " + (frames[0] + 1) : "Patched " + frames.length + " frames") +
+      " with the patch at x " + pos.x + ", y " + pos.y + ".", "ok");
+    renderAll();
+  }
+
+  function applyToWholeSheet() {
+    if (!state.loaded) return;
+    if (!state.patch) {
+      setMessage("Copy a patch first with the Copy patch tool, then press Apply to whole sheet.", "error");
+      return;
+    }
+    var p = state.patch;
+    var pos = clampPos(p.home.relX, p.home.relY);
+    var frames = [];
+    for (var i = 0; i < state.frames; i++) frames.push(i);
+    var saved = frames.map(function (f) {
+      var r = frameRect(f);
+      return { frame: f, rect: Core.saveRect(state.pixels, state.sheetW, state.sheetH, r.x, r.y, r.w, r.h) };
+    });
+    state.findInfo = null;
+    var op = { frames: frames, x: pos.x, y: pos.y, patch: p, saved: saved, match: !!el.match.checked, all: true, kind: "all" };
+    stampOp(op);
+    pushOp(op);
+    state.pastePos = { x: pos.x, y: pos.y };
+    el.px.value = String(pos.x);
+    el.py.value = String(pos.y);
+    setMessage("Applied the patch to all " + frames.length + " frames at x " + pos.x + ", y " + pos.y +
+      ", colours " + (op.match ? "matched to each frame" : "unchanged") + ". One undo takes it all back.", "ok");
+    renderAll();
+  }
+
+  /* Tick or untick Match colours: re-paint the last patch with the new setting so the two can be compared. */
+  function onMatchChange() {
+    if (!state.loaded) return;
+    var on = !!el.match.checked;
+    if (!state.ops.length) {
+      renderToolNote();
+      return;
+    }
+    var op = state.ops[state.ops.length - 1];
+    if (!op || !op.patch) {
+      renderToolNote();
+      return;
+    }
+    op.match = on;
+    restoreOp(op);
+    stampOp(op);
+    var what = op.frames.length === 1 ? "frame " + (op.frames[0] + 1) : op.frames.length + " frames";
+    setMessage("Last patch on " + what + " re-painted with Match colours " + (on ? "on" : "off") + ".", "ok");
+    renderAll();
+  }
+
+  /*
+   * Find the patch spot on every other frame, plain pixel comparison, and paste
+   * it on the frames that score at or above the threshold. Weak frames are
+   * marked in the preview strip and left alone. One undo op for the whole run.
+   */
+  function findOnAllFrames() {
+    if (!state.loaded) return;
+    if (!state.patch) {
+      setMessage("Copy a patch first with the Copy patch tool, then press Find on all frames.", "error");
+      return;
+    }
+    var radius = toInt(el.radius.value, 0, 32, 6);
+    el.radius.value = String(radius);
+    var p = state.patch;
+    var results = C
