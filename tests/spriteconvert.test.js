@@ -312,5 +312,69 @@ var GREY180 = { r: 180, g: 180, b: 180 };
   check("strong blur brick doorway still has no purple pixels", smoothPurple === 0);
 })();
 
+/* ---- 8. True colours vs Photo palette on the saved brick doorway fixture. ---- */
+(function () {
+  var fs = require("fs");
+  var Cli = require(path.join(__dirname, "..", "cli.js"));
+  var png = Cli.decodePng(fs.readFileSync(path.join(__dirname, "fixtures", "brick-doorway.png")));
+  check("saved brick doorway fixture is 1200 x 1600", png.width === 1200 && png.height === 1600);
+  var TW = 32, TH = 43;
+  function uniqueColours(res) {
+    var set = {}, n = 0;
+    for (var i = 0; i + 3 < res.pixels.length; i += 4) {
+      if (res.pixels[i + 3] === 0) continue;
+      var k = (res.pixels[i] << 16) | (res.pixels[i + 1] << 8) | res.pixels[i + 2];
+      if (!set[k]) { set[k] = true; n++; }
+    }
+    return n;
+  }
+  function px(res, x, y) {
+    var i = (y * res.width + x) * 4;
+    return [res.pixels[i], res.pixels[i + 1], res.pixels[i + 2]];
+  }
+  function blockAvg(cx, cy) {
+    var x0 = Math.floor(cx * png.width / TW), x1 = Math.max(x0 + 1, Math.floor((cx + 1) * png.width / TW));
+    var y0 = Math.floor(cy * png.height / TH), y1 = Math.max(y0 + 1, Math.floor((cy + 1) * png.height / TH));
+    var r = 0, g = 0, b = 0, n = 0;
+    for (var y = y0; y < y1; y++) for (var x = x0; x < x1; x++) {
+      var i = (y * png.width + x) * 4;
+      r += png.data[i]; g += png.data[i + 1]; b += png.data[i + 2]; n++;
+    }
+    return [Math.round(r / n), Math.round(g / n), Math.round(b / n)];
+  }
+  function dist(a, b) {
+    return Math.sqrt(Math.pow(a[0] - b[0], 2) + Math.pow(a[1] - b[1], 2) + Math.pow(a[2] - b[2], 2));
+  }
+  var base = { data: png.data, width: png.width, height: png.height, outWidth: 32, mode: "photo", keepEdges: 75 };
+
+  var tru = Conv.convert(Object.assign({}, base, { trueColours: true }));
+  check("True colours gives a 32 x 43 sprite with no palette snap", tru.width === 32 && tru.height === 43 && tru.paletteSize === 0 && tru.palette.length === 0);
+  var trueCount = uniqueColours(tru);
+  check("True colours keeps many colours in the 32 wide sprite (" + trueCount + " colours)", trueCount > 500);
+  var wallTrue = px(tru, 2, 2), doorTrue = px(tru, 16, 22), stepTrue = px(tru, 16, 37);
+  check("True colours door matches the photo block average within 10 RGB distance (" + doorTrue.join(",") + " vs " + blockAvg(16, 22).join(",") + ")", dist(doorTrue, blockAvg(16, 22)) <= 10);
+  check("True colours wall matches the photo block average within 10 RGB distance (" + wallTrue.join(",") + " vs " + blockAvg(2, 2).join(",") + ")", dist(wallTrue, blockAvg(2, 2)) <= 10);
+  check("True colours step matches the photo block average within 10 RGB distance", dist(stepTrue, blockAvg(16, 37)) <= 10);
+  var exported = Cli.decodePng(Buffer.from(require(path.join(__dirname, "..", "spritecore.js")).formatPng(tru.pixels, tru.width, tru.height)));
+  var exportedSet = {};
+  for (var ei = 0; ei + 3 < exported.data.length; ei += 4) {
+    if (exported.data[ei + 3] === 0) continue;
+    exportedSet[(exported.data[ei] << 16) | (exported.data[ei + 1] << 8) | exported.data[ei + 2]] = true;
+  }
+  check("True colours PNG export keeps all full colours (" + Object.keys(exportedSet).length + " in PNG)", Object.keys(exportedSet).length === trueCount && trueCount > 500);
+
+  var photoPal = Conv.extractPalette(png.data, png.width, png.height, 16);
+  var snap = Conv.convert(Object.assign({}, base, { palette: photoPal }));
+  check("Photo palette gives a 32 x 43 sprite with 16 colours", snap.width === 32 && snap.height === 43 && snap.paletteSize === 16);
+  var snapCount = uniqueColours(snap), snapInPalette = inPalette(snap.pixels, photoPal);
+  check("Photo palette sprite uses only its palette colours (" + snapCount + " used of 16)", snapCount <= 16 && snapInPalette);
+  var purple = photoPal.filter(function (c) { return c.r > c.g + 15 && c.b > c.g + 15; }).length;
+  var snapPurple = 0;
+  for (var si = 0; si + 3 < snap.pixels.length; si += 4) {
+    if (snap.pixels[si] > snap.pixels[si + 1] + 15 && snap.pixels[si + 2] > snap.pixels[si + 1] + 15) snapPurple++;
+  }
+  check("Photo palette has no purple and the palette sprite has zero purple pixels", purple === 0 && snapPurple === 0);
+})();
+
 console.log(pass + " passing, " + fail + " failing");
 process.exit(fail ? 1 : 0);

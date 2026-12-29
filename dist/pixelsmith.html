@@ -1480,9 +1480,11 @@ main {
         </div>
         <div class="controls ps-controls">
           <div class="field">
-            <label for="ps-palette-source">Sprite colours</label>
+            <label for="ps-palette-source">Colours</label>
             <select id="ps-palette-source">
-              <option value="photo" selected>Photo colours</option>
+              <option value="true" selected>True colours</option>
+              <option value="photo">Photo palette (16)</option>
+              <option value="loaded">Loaded palette</option>
             </select>
           </div>
           <div class="ps-swatches" id="ps-swatches" aria-label="Sprite colours in use"></div>
@@ -1521,7 +1523,8 @@ main {
             <span>Outline (1 px)</span>
           </label>
         </div>
-        <p class="ps-note">Photo mode blurs the photo first when Keep edges is below 100, averages blocks of pixels and snaps each pixel to the nearest palette colour. Sketch mode treats near-white paper as transparent, keeps the dark lines and snaps them to the darkest palette colour. Colours: about 16 colours picked from the picture itself by default. If a recolour palette or a sprite sheet is loaded, you can pick those instead. The line under the settings says which one is in use. Drag the box on the picture to crop, and zoom in to pick a small area like just the door.</p>
+        <p class="ps-note">Photo mode blurs the photo first when Keep edges is below 100 and averages blocks of pixels. True colours keeps those colours as they are, with no palette snap. Photo palette snaps to about 16 colours picked from the picture itself. Loaded palette snaps to the recolour palette or the sheet colours when one is loaded. Sketch mode treats near-white paper as transparent and keeps the dark lines. The line under the settings says which one is in use. Drag the box on the picture to crop, and zoom in to pick a small area like just the door.</p>
+        <p class="ps-note ps-colour-hint">A small palette makes the sprite look more like pixel art; True colours keeps the photo's look.</p>
         <p class="tile-note" id="ps-meta"></p>
         <div class="ps-empty" id="ps-empty">Drop a picture to see it beside the pixel sprite.</div>
         <div class="ps-previews" id="ps-previews" hidden>
@@ -5892,7 +5895,8 @@ main {
    *   data, width, height : source RGBA pixels and size
    *   outWidth            : sprite width in px, 16 to 128 (default 32); height follows the shape
    *   mode                : "photo" (default) or "sketch"
-   *   palette             : [{ r, g, b }]; empty picks colours from the picture itself
+   *   trueColours         : true keeps the shrunk picture colours with no palette snap (default false)
+   *   palette             : [{ r, g, b }]; empty picks colours from the picture itself when trueColours is false
    *   crop                : { x, y, w, h } in source pixels; default full picture
    *   keepEdges           : 0 to 100 (default 100 = no blur). Below 100 blurs the photo
    *                         before shrinking by up to one sprite cell of radius
@@ -5934,13 +5938,16 @@ main {
       if (radius > 0) work = blurPhoto(work, sw, sh, radius);
     }
 
-    var pal;
-    if (opts.palette && opts.palette.length) {
-      pal = normPalette(opts.palette);
-    } else {
-      pal = extractPalette(data, sw, sh, PALETTE_COLOURS);
+    var trueColours = !!opts.trueColours;
+    var pal = [];
+    if (!trueColours) {
+      if (opts.palette && opts.palette.length) {
+        pal = normPalette(opts.palette);
+      } else {
+        pal = extractPalette(data, sw, sh, PALETTE_COLOURS);
+      }
+      if (!pal.length) pal = normPalette(DEFAULT_PALETTE);
     }
-    if (!pal.length) pal = normPalette(DEFAULT_PALETTE);
 
     // Paper brightness is read before background removal, so clearing white paper
     // does not make the dark lines look like paper.
@@ -5958,9 +5965,11 @@ main {
 
     var out;
     if (mode === "sketch") {
-      out = snapSketch(shrinkSketch(work, sw, sh, ow, oh, paper), pal);
+      var sketchOut = shrinkSketch(work, sw, sh, ow, oh, paper);
+      out = trueColours ? sketchOut : snapSketch(sketchOut, pal);
     } else {
-      out = snapToPalette(shrinkAverage(work, sw, sh, ow, oh), pal);
+      var shrunk = shrinkAverage(work, sw, sh, ow, oh);
+      out = trueColours ? shrunk : snapToPalette(shrunk, pal);
     }
 
     if (opts.outline && Core) {
@@ -7751,41 +7760,64 @@ main {
     return "strong blur";
   }
 
-  /* Rebuild the colour source list: photo colours first, then loaded palettes. */
+  /* Rebuild the Colours list: True colours, Photo palette, and Loaded palette when one is loaded. */
   function syncConvPaletteOptions() {
     if (!el.psPaletteSource) return;
-    var cur = el.psPaletteSource.value || "photo";
-    var list = [{ value: "photo", label: "Photo colours (picked from the picture)" }];
-    if (state.targetPalette && state.targetPalette.length) {
-      list.push({ value: "recolour", label: "Recolour palette (" + state.targetPalette.length + " colours)" });
-    }
-    if (state.loaded && state.palette && state.palette.length) {
-      list.push({ value: "sheet", label: "Sheet colours (" + state.palette.length + " colours)" });
-    }
+    var hasRecolour = !!(state.targetPalette && state.targetPalette.length);
+    var hasSheet = !!(state.loaded && state.palette && state.palette.length);
+    var loadedLabel = "Loaded palette (none loaded)";
+    if (hasRecolour) loadedLabel = "Loaded palette (recolour palette, " + state.targetPalette.length + " colours)";
+    else if (hasSheet) loadedLabel = "Loaded palette (sheet colours, " + state.palette.length + " colours)";
+    var list = [
+      { value: "true", label: "True colours" },
+      { value: "photo", label: "Photo palette (" + (Convert ? Convert.PALETTE_COLOURS : 16) + ")" },
+      { value: "loaded", label: loadedLabel, disabled: !hasRecolour && !hasSheet }
+    ];
+    var cur = el.psPaletteSource.value || "true";
     var found = false;
-    for (var i = 0; i < list.length; i++) if (list[i].value === cur) found = true;
-    if (!found) cur = "photo";
+    for (var i = 0; i < list.length; i++) if (list[i].value === cur && !list[i].disabled) found = true;
+    if (!found) cur = "true";
     el.psPaletteSource.innerHTML = "";
     for (var j = 0; j < list.length; j++) {
       var opt = document.createElement("option");
       opt.value = list[j].value;
       opt.textContent = list[j].label;
+      if (list[j].disabled) opt.disabled = true;
       el.psPaletteSource.appendChild(opt);
     }
     el.psPaletteSource.value = cur;
   }
 
   function convPalette(cropped) {
-    var pick = el.psPaletteSource ? el.psPaletteSource.value : "photo";
-    if (pick === "recolour" && state.targetPalette && state.targetPalette.length) {
-      return { palette: state.targetPalette, source: "the recolour palette" };
+    var pick = el.psPaletteSource ? el.psPaletteSource.value : "true";
+    if (pick === "loaded") {
+      if (state.targetPalette && state.targetPalette.length) {
+        return {
+          trueColours: false,
+          palette: state.targetPalette,
+          label: "Loaded palette: the recolour palette (" + state.targetPalette.length + " " +
+            (state.targetPalette.length === 1 ? "colour" : "colours") + ")"
+        };
+      }
+      if (state.loaded && state.palette && state.palette.length) {
+        return {
+          trueColours: false,
+          palette: state.palette,
+          label: "Loaded palette: the sheet colours (" + state.palette.length + " " +
+            (state.palette.length === 1 ? "colour" : "colours") + ")"
+        };
+      }
     }
-    if (pick === "sheet" && state.loaded && state.palette && state.palette.length) {
-      return { palette: state.palette, source: "the sheet colours" };
+    if (pick === "photo") {
+      var pal = Convert ? Convert.extractPalette(cropped.data, cropped.width, cropped.height, Convert.PALETTE_COLOURS) : [];
+      if (!pal.length && Convert) pal = Convert.DEFAULT_PALETTE;
+      return {
+        trueColours: false,
+        palette: pal,
+        label: "Photo palette: " + pal.length + " " + (pal.length === 1 ? "colour" : "colours")
+      };
     }
-    var pal = Convert ? Convert.extractPalette(cropped.data, cropped.width, cropped.height, Convert.PALETTE_COLOURS) : [];
-    if (!pal.length && Convert) pal = Convert.DEFAULT_PALETTE;
-    return { palette: pal, source: "colours picked from the picture" };
+    return { trueColours: true, palette: [], label: "True colours: no palette snap" };
   }
 
   function convSettings() {
@@ -7990,7 +8022,7 @@ main {
     try {
       res = Convert.convert({
         data: cropped.data, width: cropped.width, height: cropped.height,
-        outWidth: s.outWidth, mode: s.mode, palette: palInfo.palette,
+        outWidth: s.outWidth, mode: s.mode, trueColours: palInfo.trueColours, palette: palInfo.palette,
         keepEdges: s.keepEdges,
         contrast: s.contrast, removeBg: s.removeBg, bgColor: s.bgColor, bgTolerance: s.bgTolerance,
         outline: s.outline
@@ -8013,7 +8045,7 @@ main {
     el.psDownload.disabled = false;
 
     drawSourceView();
-    renderConvSwatches(res.palette || []);
+    renderConvSwatches(palInfo.trueColours ? [] : (res.palette || []));
 
     // Sprite preview: always a whole-number pixel scale.
     var rw = res.width, rh = res.height;
@@ -8033,15 +8065,13 @@ main {
     }
     drawNearest(el.psGrass, res.pixels, rw, rh, gtW, gtH, "grass");
 
-    var usedPal = res.palette || palInfo.palette;
     var note = "Sprite " + rw + " x " + rh + " px from a " + cropped.width + " x " + cropped.height +
       " px " + (s.fit ? "crop" : "full picture") + " of " + conv.width + " x " + conv.height +
       " px. Box: " + box.x + "," + box.y + " " + box.w + " x " + box.h + " px." +
       (s.fit ? " Fit to box on." : " Fit to box off, full picture used.") +
       " Mode: " + (res.mode === "sketch" ? "Sketch" : "Photo") +
       ". Keep edges " + s.keepEdges + " (" + edgeWord(s.keepEdges) + ")." +
-      " Palette: " + palInfo.source + " (" + usedPal.length + " " +
-      (usedPal.length === 1 ? "colour" : "colours") + ").";
+      " Colours: " + palInfo.label + ".";
     if (s.removeBg) note += " Background near " + hexOf(s.bgColor) + " is cleared (colour range " + s.bgTolerance + ").";
     if (s.outline) note += " 1 px outline added.";
     el.psMeta.textContent = note;
@@ -8178,7 +8208,7 @@ main {
       conv.pickBg = false;
       if (el.psZoom) el.psZoom.value = "1";
       if (el.psFit) el.psFit.checked = true;
-      if (el.psPaletteSource) el.psPaletteSource.value = "photo";
+      if (el.psPaletteSource) el.psPaletteSource.value = "true";
       renderConvert();
       setConvMessage("Loaded " + conv.fileName + " (" + conv.width + " x " + conv.height + " px). This is a pixel converter, not an AI model: it shrinks the picture, snaps colours to the palette and cleans up, and cannot invent detail.", "ok");
     };

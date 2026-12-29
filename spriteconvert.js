@@ -462,7 +462,8 @@
    *   data, width, height : source RGBA pixels and size
    *   outWidth            : sprite width in px, 16 to 128 (default 32); height follows the shape
    *   mode                : "photo" (default) or "sketch"
-   *   palette             : [{ r, g, b }]; empty picks colours from the picture itself
+   *   trueColours         : true keeps the shrunk picture colours with no palette snap (default false)
+   *   palette             : [{ r, g, b }]; empty picks colours from the picture itself when trueColours is false
    *   crop                : { x, y, w, h } in source pixels; default full picture
    *   keepEdges           : 0 to 100 (default 100 = no blur). Below 100 blurs the photo
    *                         before shrinking by up to one sprite cell of radius
@@ -504,13 +505,16 @@
       if (radius > 0) work = blurPhoto(work, sw, sh, radius);
     }
 
-    var pal;
-    if (opts.palette && opts.palette.length) {
-      pal = normPalette(opts.palette);
-    } else {
-      pal = extractPalette(data, sw, sh, PALETTE_COLOURS);
+    var trueColours = !!opts.trueColours;
+    var pal = [];
+    if (!trueColours) {
+      if (opts.palette && opts.palette.length) {
+        pal = normPalette(opts.palette);
+      } else {
+        pal = extractPalette(data, sw, sh, PALETTE_COLOURS);
+      }
+      if (!pal.length) pal = normPalette(DEFAULT_PALETTE);
     }
-    if (!pal.length) pal = normPalette(DEFAULT_PALETTE);
 
     // Paper brightness is read before background removal, so clearing white paper
     // does not make the dark lines look like paper.
@@ -528,9 +532,11 @@
 
     var out;
     if (mode === "sketch") {
-      out = snapSketch(shrinkSketch(work, sw, sh, ow, oh, paper), pal);
+      var sketchOut = shrinkSketch(work, sw, sh, ow, oh, paper);
+      out = trueColours ? sketchOut : snapSketch(sketchOut, pal);
     } else {
-      out = snapToPalette(shrinkAverage(work, sw, sh, ow, oh), pal);
+      var shrunk = shrinkAverage(work, sw, sh, ow, oh);
+      out = trueColours ? shrunk : snapToPalette(shrunk, pal);
     }
 
     if (opts.outline && Core) {

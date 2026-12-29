@@ -278,9 +278,11 @@
         </div>
         <div class="controls ps-controls">
           <div class="field">
-            <label for="ps-palette-source">Sprite colours</label>
+            <label for="ps-palette-source">Colours</label>
             <select id="ps-palette-source">
-              <option value="photo" selected>Photo colours</option>
+              <option value="true" selected>True colours</option>
+              <option value="photo">Photo palette (16)</option>
+              <option value="loaded">Loaded palette</option>
             </select>
           </div>
           <div class="ps-swatches" id="ps-swatches" aria-label="Sprite colours in use"></div>
@@ -319,7 +321,8 @@
             <span>Outline (1 px)</span>
           </label>
         </div>
-        <p class="ps-note">Photo mode blurs the photo first when Keep edges is below 100, averages blocks of pixels and snaps each pixel to the nearest palette colour. Sketch mode treats near-white paper as transparent, keeps the dark lines and snaps them to the darkest palette colour. Colours: about 16 colours picked from the picture itself by default. If a recolour palette or a sprite sheet is loaded, you can pick those instead. The line under the settings says which one is in use. Drag the box on the picture to crop, and zoom in to pick a small area like just the door.</p>
+        <p class="ps-note">Photo mode blurs the photo first when Keep edges is below 100 and averages blocks of pixels. True colours keeps those colours as they are, with no palette snap. Photo palette snaps to about 16 colours picked from the picture itself. Loaded palette snaps to the recolour palette or the sheet colours when one is loaded. Sketch mode treats near-white paper as transparent and keeps the dark lines. The line under the settings says which one is in use. Drag the box on the picture to crop, and zoom in to pick a small area like just the door.</p>
+        <p class="ps-note ps-colour-hint">A small palette makes the sprite look more like pixel art; True colours keeps the photo's look.</p>
         <p class="tile-note" id="ps-meta"></p>
         <div class="ps-empty" id="ps-empty">Drop a picture to see it beside the pixel sprite.</div>
         <div class="ps-previews" id="ps-previews" hidden>

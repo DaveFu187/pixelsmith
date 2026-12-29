@@ -1663,41 +1663,64 @@
     return "strong blur";
   }
 
-  /* Rebuild the colour source list: photo colours first, then loaded palettes. */
+  /* Rebuild the Colours list: True colours, Photo palette, and Loaded palette when one is loaded. */
   function syncConvPaletteOptions() {
     if (!el.psPaletteSource) return;
-    var cur = el.psPaletteSource.value || "photo";
-    var list = [{ value: "photo", label: "Photo colours (picked from the picture)" }];
-    if (state.targetPalette && state.targetPalette.length) {
-      list.push({ value: "recolour", label: "Recolour palette (" + state.targetPalette.length + " colours)" });
-    }
-    if (state.loaded && state.palette && state.palette.length) {
-      list.push({ value: "sheet", label: "Sheet colours (" + state.palette.length + " colours)" });
-    }
+    var hasRecolour = !!(state.targetPalette && state.targetPalette.length);
+    var hasSheet = !!(state.loaded && state.palette && state.palette.length);
+    var loadedLabel = "Loaded palette (none loaded)";
+    if (hasRecolour) loadedLabel = "Loaded palette (recolour palette, " + state.targetPalette.length + " colours)";
+    else if (hasSheet) loadedLabel = "Loaded palette (sheet colours, " + state.palette.length + " colours)";
+    var list = [
+      { value: "true", label: "True colours" },
+      { value: "photo", label: "Photo palette (" + (Convert ? Convert.PALETTE_COLOURS : 16) + ")" },
+      { value: "loaded", label: loadedLabel, disabled: !hasRecolour && !hasSheet }
+    ];
+    var cur = el.psPaletteSource.value || "true";
     var found = false;
-    for (var i = 0; i < list.length; i++) if (list[i].value === cur) found = true;
-    if (!found) cur = "photo";
+    for (var i = 0; i < list.length; i++) if (list[i].value === cur && !list[i].disabled) found = true;
+    if (!found) cur = "true";
     el.psPaletteSource.innerHTML = "";
     for (var j = 0; j < list.length; j++) {
       var opt = document.createElement("option");
       opt.value = list[j].value;
       opt.textContent = list[j].label;
+      if (list[j].disabled) opt.disabled = true;
       el.psPaletteSource.appendChild(opt);
     }
     el.psPaletteSource.value = cur;
   }
 
   function convPalette(cropped) {
-    var pick = el.psPaletteSource ? el.psPaletteSource.value : "photo";
-    if (pick === "recolour" && state.targetPalette && state.targetPalette.length) {
-      return { palette: state.targetPalette, source: "the recolour palette" };
+    var pick = el.psPaletteSource ? el.psPaletteSource.value : "true";
+    if (pick === "loaded") {
+      if (state.targetPalette && state.targetPalette.length) {
+        return {
+          trueColours: false,
+          palette: state.targetPalette,
+          label: "Loaded palette: the recolour palette (" + state.targetPalette.length + " " +
+            (state.targetPalette.length === 1 ? "colour" : "colours") + ")"
+        };
+      }
+      if (state.loaded && state.palette && state.palette.length) {
+        return {
+          trueColours: false,
+          palette: state.palette,
+          label: "Loaded palette: the sheet colours (" + state.palette.length + " " +
+            (state.palette.length === 1 ? "colour" : "colours") + ")"
+        };
+      }
     }
-    if (pick === "sheet" && state.loaded && state.palette && state.palette.length) {
-      return { palette: state.palette, source: "the sheet colours" };
+    if (pick === "photo") {
+      var pal = Convert ? Convert.extractPalette(cropped.data, cropped.width, cropped.height, Convert.PALETTE_COLOURS) : [];
+      if (!pal.length && Convert) pal = Convert.DEFAULT_PALETTE;
+      return {
+        trueColours: false,
+        palette: pal,
+        label: "Photo palette: " + pal.length + " " + (pal.length === 1 ? "colour" : "colours")
+      };
     }
-    var pal = Convert ? Convert.extractPalette(cropped.data, cropped.width, cropped.height, Convert.PALETTE_COLOURS) : [];
-    if (!pal.length && Convert) pal = Convert.DEFAULT_PALETTE;
-    return { palette: pal, source: "colours picked from the picture" };
+    return { trueColours: true, palette: [], label: "True colours: no palette snap" };
   }
 
   function convSettings() {
@@ -1902,7 +1925,7 @@
     try {
       res = Convert.convert({
         data: cropped.data, width: cropped.width, height: cropped.height,
-        outWidth: s.outWidth, mode: s.mode, palette: palInfo.palette,
+        outWidth: s.outWidth, mode: s.mode, trueColours: palInfo.trueColours, palette: palInfo.palette,
         keepEdges: s.keepEdges,
         contrast: s.contrast, removeBg: s.removeBg, bgColor: s.bgColor, bgTolerance: s.bgTolerance,
         outline: s.outline
@@ -1925,7 +1948,7 @@
     el.psDownload.disabled = false;
 
     drawSourceView();
-    renderConvSwatches(res.palette || []);
+    renderConvSwatches(palInfo.trueColours ? [] : (res.palette || []));
 
     // Sprite preview: always a whole-number pixel scale.
     var rw = res.width, rh = res.height;
@@ -1945,15 +1968,13 @@
     }
     drawNearest(el.psGrass, res.pixels, rw, rh, gtW, gtH, "grass");
 
-    var usedPal = res.palette || palInfo.palette;
     var note = "Sprite " + rw + " x " + rh + " px from a " + cropped.width + " x " + cropped.height +
       " px " + (s.fit ? "crop" : "full picture") + " of " + conv.width + " x " + conv.height +
       " px. Box: " + box.x + "," + box.y + " " + box.w + " x " + box.h + " px." +
       (s.fit ? " Fit to box on." : " Fit to box off, full picture used.") +
       " Mode: " + (res.mode === "sketch" ? "Sketch" : "Photo") +
       ". Keep edges " + s.keepEdges + " (" + edgeWord(s.keepEdges) + ")." +
-      " Palette: " + palInfo.source + " (" + usedPal.length + " " +
-      (usedPal.length === 1 ? "colour" : "colours") + ").";
+      " Colours: " + palInfo.label + ".";
     if (s.removeBg) note += " Background near " + hexOf(s.bgColor) + " is cleared (colour range " + s.bgTolerance + ").";
     if (s.outline) note += " 1 px outline added.";
     el.psMeta.textContent = note;
@@ -2090,7 +2111,7 @@
       conv.pickBg = false;
       if (el.psZoom) el.psZoom.value = "1";
       if (el.psFit) el.psFit.checked = true;
-      if (el.psPaletteSource) el.psPaletteSource.value = "photo";
+      if (el.psPaletteSource) el.psPaletteSource.value = "true";
       renderConvert();
       setConvMessage("Loaded " + conv.fileName + " (" + conv.width + " x " + conv.height + " px). This is a pixel converter, not an AI model: it shrinks the picture, snaps colours to the palette and cleans up, and cannot invent detail.", "ok");
     };
