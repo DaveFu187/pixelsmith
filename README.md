@@ -59,18 +59,20 @@ Settings in the photo panel:
 
 - **Cells wide**: the map width in cells, from 8 to 200. The photo is scaled to this many cells across. The height keeps the photo shape.
 - **Layers**: **Ground + Paths** uses tiles from both layers (so paths and ground can both appear), or **Ground only** uses only the Ground layer tiles.
-- **Blend**: **Off** keeps the colour-picked tiles, **Light** puts edge tiles on straight joins, and **Strong** also puts corner tiles on joins, the same edge pass seed maps use.
-- **Jitter (%)**: 0 to 100. Jitter adds a small seeded random offset to each tile score so close tiles can swap and the map does not look too regular. At 0 a tie picks the first tile in the sheet. The default is 20.
-- **Seed** and **Reroll** work on the photo map too. A new seed reshuffles the jitter, so the same photo can get a different tile mix.
+- **Blend**: **Off** keeps the colour-picked tiles, **Light** puts edge tiles on straight joins, and **Strong** also puts corner tiles on joins, the same edge pass seed maps use. In short: edge tiles on joins between ground and path.
+- **Clean up**: **Off** keeps the raw picked tiles, **Light** (the default) swaps a lone stray tile to the tile most of its 8 neighbours use, and **Strong** also swaps a cell when most neighbours use another tile. After that, a light seeded pass gives a few flat ground cells another ground variant. Clean up stays inside the same layer (ground with ground, path with path), or swaps a lone cell with no same-tile neighbour, so a thin path is kept.
+- **Jitter (%)**: 0 to 100. Jitter adds a small seeded random offset to each tile score so close tiles can swap and the map does not look too regular. At 0 a tie picks the first tile in the sheet. The default is 20. In short: seeded randomness in the tile score.
+- **Seed** and **Reroll** work on the photo map too. A new seed reshuffles the jitter and the ground variants, so the same photo can get a different tile mix (the clean up pass and a fixed seed give the same map).
 
 How the colours are scored, in plain words:
 
 - The photo is scaled to the map grid. For each photo cell, PixelSmith averages the pixels inside that scaled cell (a block of photo pixels) to get one cell colour. It does not pick a single pixel.
+- Before scoring, it snaps each cell colour to the nearest plain tile colour in the tileset. Small dark details and JPEG noise then go to the nearest usable ground or path colour instead of becoming their own odd cell.
 - For each tile, it finds up to two main colours the same way.
 - It measures plain RGB distance: the square root of the red difference squared, plus the green difference squared, plus the blue difference squared. Smaller means the colours are closer.
 - The score looks both ways: the cell colour is matched to its nearest tile colour, and each tile colour is matched to the cell colour. The tile side is a weighted average using the share of pixels in each tile colour, then the two sides are averaged. This means a busy tile is judged mostly by its two biggest colours, and a tiny speck does not decide the tile.
-- A tile that is mostly clear pixels (a prop or a cut-out edge tile), and an edge or corner role tile, is skipped on flat ground. It is only allowed when the cell is near a colour edge or on a dark line.
-- After that, the blend pass runs on the joins between ground and path cells, like the seed maps.
+- A tile whose average alpha is below 90% full (a prop, cut-out or hole tile), or whose average brightness is under 60 of 255 (an outline or dark fill tile), is rejected on flat ground. It can only appear on a cell that sits on a strong colour edge. Edge and corner role tiles are also kept off flat ground; they are allowed near a colour edge or on a dark line.
+- After that, the blend pass runs on the joins between ground and path cells, like the seed maps. Then the clean up pass swaps stray tiles to the majority of their 8 neighbours and scatters a few ground variants in flat ground, as set by **Clean up**.
 
 The photo map is a normal run map: brush, box select, rotate/flip, undo/redo and Tiled export all work on it. Press **From photo** again to close the panel and go back to the seed maps.
 

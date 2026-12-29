@@ -6,19 +6,27 @@
  *     the photo shape (a 1600 x 960 photo at 50 cells wide makes a 50 x 30
  *     map; an 896 x 608 photo at 50 cells wide makes a 50 x 34 map).
  *  2. Average the pixels inside each scaled photo cell to get its colour,
- *     and find up to two main colours in each tile.
+ *     snap it to the nearest tileset colour, and find up to two main
+ *     colours in each tile.
  *  3. Score every tile with plain RGB distance. The score averages two
  *     directions: each photo colour to its nearest tile colour, and each
  *     tile colour to its nearest photo colour. The weights are the share of
  *     pixels in each main colour, so busy cells care most about their two
  *     biggest colours.
- *  4. Skip tiles with mostly clear pixels (props and cut-out edge tiles) and
- *     edge/corner role tiles on flat ground. They are only allowed when the
- *     cell is near a colour edge or on a dark line.
+ *  4. Reject prop, cut-out, hole and outline tiles: tiles with average alpha
+ *     under 90% full or average brightness under 60 of 255. They never show
+ *     on flat ground; they are allowed only on a strong colour edge. Edge
+ *     and corner role tiles also stay off flat ground (near an edge or dark
+ *     line only).
  *  5. Use the seed and jitter amount to add a small random offset to the
  *     scores, so close tiles can swap and a new seed can pick a new mix.
  *  6. Run the same blended edge pass as seed maps on the joins (edge tiles
  *     on straight joins; corners too for "strong"), using MapTiles.
+ *  7. Clean up pass (Off, Light or Strong): swap a cell whose tile differs
+ *     from most of its 8 neighbours to their majority tile. Light swaps lone
+ *     strays; Strong also swaps cells where most neighbours use another
+ *     tile. Then a light seeded pass gives a few flat ground cells another
+ *     ground variant.
  */
 (function (root) {
   "use strict";
@@ -27,12 +35,18 @@
     (typeof require === "function" ? require("./maptiles.js") : null);
 
   var ALPHA_CUT = 128;       // pixels below this alpha count as clear
-  var CLEAR_PROP = 0.5;      // half clear or more = prop / cut-out edge tile
-  var EDGE_DIFF = 70;        // RGB distance between neighbours that counts as an edge
+  var ALPHA_MIN_FULL = 0.9;  // tiles under 90% average alpha are prop / cut-out tiles
+  var DARK_TILE_LUM = 60;    // tiles under this average brightness are outline / hole tiles
+  var EDGE_DIFF = 70;        // RGB distance between neighbours that counts as a strong edge
   var DARK_LUM = 85;         // average cell brightness under this = dark line
   var DARK_FRAC = 0.2;       // or this share of very dark pixels
   var DARK_PIXEL = 60;       // pixel brightness under this counts as very dark
   var SECOND_SHARE = 0.12;   // second main colour must hold this share of pixels
+  var CLEAN_LIGHT_MAX_OWN = 1;   // Light swaps a cell when at most 1 neighbour uses its tile
+  var CLEAN_STRONG_MAX_OWN = 3;  // Strong swaps when most neighbours use another tile
+  var CLEAN_MAJORITY = 5;        // the majority tile holds at least this many of 8 spots
+  var VARIANT_LIGHT = 0.12;      // share of flat ground cells that get another variant
+  var VARIANT_STRONG = 0.18;
   var TOL = 64;              // RGB distance that counts as the same colour family
   var TOL2 = TOL * TOL;
   var JITTER_SCALE = 150;    // 100% jitter can add up to this much RGB distance
@@ -97,12 +111,14 @@
 
   function samplePixels(data, stride, x0, y0, rw, rh, step) {
     var rs = [], gs = [], bs = [];
-    var lumSum = 0, dark = 0;
-    var y, x, i, r, g, b, lum;
+    var lumSum = 0, dark = 0, alphaSum = 0;
+    var y, x, i, r, g, b, lum, a;
     for (y = y0; y < y0 + rh; y += step) {
       for (x = x0; x < x0 + rw; x += step) {
         i = (y * stride + x) * 4;
-        if (data[i + 3] < ALPHA_CUT) continue;
+        a = data[i + 3];
+        alphaSum += a;
+        if (a < ALPHA_CUT) continue;
         r = data[i];
         g = data[i + 1];
         b = data[i + 2];
@@ -114,7 +130,7 @@
         if (lum < DARK_PIXEL) dark++;
       }
     }
-    return { rs: rs, gs: gs, bs: bs, lumSum: lumSum, dark: dark, n: rs.length };
+    return { rs: rs, gs: gs, bs: bs, lumSum: lumSum, dark: dark, n: rs.length, alphaSum: alphaSum };
   }
 
   function binCentre(key) {
@@ -244,12 +260,19 @@
         var s = samplePixels(data, sheetW, cx * tileSize, cy * tileSize, tileSize, tileSize, 1);
         var total = tileSize * tileSize;
         var clearFraction = (total - s.n) / total;
+        var alphaFraction = s.alphaSum / (total * 255);
         var info = analyseSamples(s);
+        var lowAlpha = alphaFraction < ALPHA_MIN_FULL;
+        var veryDark = s.n > 0 && info.lum < DARK_TILE_LUM;
         profiles.push({
           index: profiles.length,
           cols: cols,
           rows: rows,
           clearFraction: clearFraction,
+          alphaFraction: alphaFraction,
+          lowAlpha: lowAlpha,
+          veryDark: veryDark,
+          restricted: !s.n || lowAlpha || veryDark,
           hasOpaque: s.n > 0,
           colours: info.colours,
           lum: info.lum,
@@ -334,6 +357,7 @@
    *   ground ("grass" | "dirt"), path ("grass" | "dirt")
    *   layers ("both" | "ground")
    *   blend ("off" | "light" | "strong")
+   *   cleanUp ("off" | "light" | "strong"), default "light"
    *   jitter (0 to 100)
    * Returns { width, height, map, grid, tiles, notes }.
    */
@@ -360,6 +384,7 @@
     if (!isFinite(jitter)) jitter = 0;
     jitter = clamp(jitter, 0, 100);
     var blend = opts.blend === "off" ? "off" : opts.blend === "light" ? "light" : "strong";
+    var cleanUp = opts.cleanUp === "off" ? "off" : opts.cleanUp === "strong" ? "strong" : "light";
     var roles = opts.roles || null;
     var hasRoles = !!(roles && roles.length);
     var notes = [];
@@ -428,28 +453,6 @@
       }
     }
 
-    /* 2. Mark photo cells next to a clear colour edge. */
-    for (y = 0; y < h; y++) {
-      for (x = 0; x < w; x++) {
-        cell = y * w + x;
-        var ownCol = cells[cell].colours[0];
-        if (!ownCol) continue;
-        var near = false;
-        var self = cells[cell];
-        function checkNeighbour(nx, ny) {
-          if (near) return;
-          if (nx < 0 || nx >= w || ny < 0 || ny >= h) return;
-          var otherCol = cells[ny * w + nx].colours[0];
-          if (otherCol && rgbDist(ownCol, otherCol) >= EDGE_DIFF) near = true;
-        }
-        checkNeighbour(x - 1, y);
-        checkNeighbour(x + 1, y);
-        checkNeighbour(x, y - 1);
-        checkNeighbour(x, y + 1);
-        self.nearEdge = near;
-      }
-    }
-
     /* 3. Tiles that this layer choice may use. */
     var baseAllowed = [];
     var i, p, role, parts, shape, isEdgeRole, isGroundRole, isPathRole;
@@ -471,7 +474,8 @@
         tileIndex: p.index,
         profile: p,
         role: role,
-        edgeRole: isEdgeRole
+        edgeRole: isEdgeRole,
+        restricted: !!p.restricted
       });
     }
     if (!baseAllowed.length) {
@@ -479,12 +483,79 @@
       for (i = 0; i < opts.profiles.length; i++) {
         p = opts.profiles[i];
         if (!p.hasOpaque) continue;
-        baseAllowed.push({ tileIndex: p.index, profile: p, role: "", edgeRole: false });
+        baseAllowed.push({ tileIndex: p.index, profile: p, role: "", edgeRole: false, restricted: !!p.restricted });
       }
       addNote("No " + ground + (layersBoth ? " or " + pathGround : "") + " tiles with pixels were found, so the photo map uses other sheet tiles.");
     }
     if (!baseAllowed.length) {
       addNote("No tiles with pixels were found in the tileset.");
+    }
+
+    /*
+     * Snap photo cell colours to the tileset's own plain colours before
+     * scoring. Small dark details and JPEG noise then map to the nearest
+     * usable tile colour instead of scoring as a separate dark or odd cell.
+     * Restricted tiles (clear props, holes, dark outlines) are not in this
+     * palette, so a stray dark cell snaps to a usable ground or path colour.
+     */
+    var palette = [];
+    function addPalette(list) {
+      for (var pi2 = 0; pi2 < list.length; pi2++) {
+        var pcols = list[pi2].profile.colours;
+        for (var pk = 0; pk < pcols.length; pk++) {
+          palette.push({ r: pcols[pk].r, g: pcols[pk].g, b: pcols[pk].b });
+        }
+      }
+    }
+    var plainAllowed = [];
+    for (i = 0; i < baseAllowed.length; i++) {
+      if (!baseAllowed[i].restricted) plainAllowed.push(baseAllowed[i]);
+    }
+    addPalette(plainAllowed);
+    if (!palette.length) addPalette(baseAllowed);
+    if (palette.length) {
+      for (i = 0; i < n; i++) {
+        var snapCell = cells[i];
+        if (!snapCell.colours.length) continue;
+        var raw = snapCell.colours[0];
+        var bestPal = palette[0];
+        var bestPalDist = rgbDist(raw, bestPal);
+        for (var pj = 1; pj < palette.length; pj++) {
+          var pd = rgbDist(raw, palette[pj]);
+          if (pd < bestPalDist) {
+            bestPalDist = pd;
+            bestPal = palette[pj];
+          }
+        }
+        snapCell.colours = [{ r: bestPal.r, g: bestPal.g, b: bestPal.b, w: 1 }];
+      }
+    }
+
+    /* 2. Mark photo cells next to a strong colour edge (after snapping). */
+    for (y = 0; y < h; y++) {
+      for (x = 0; x < w; x++) {
+        cell = y * w + x;
+        var ownCol = cells[cell].colours[0];
+        if (!ownCol) continue;
+        var near = false;
+        var self = cells[cell];
+        function checkNeighbour(nx, ny) {
+          if (near) return;
+          if (nx < 0 || nx >= w || ny < 0 || ny >= h) return;
+          var otherCol = cells[ny * w + nx].colours[0];
+          if (otherCol && rgbDist(ownCol, otherCol) >= EDGE_DIFF) near = true;
+        }
+        checkNeighbour(x - 1, y);
+        checkNeighbour(x + 1, y);
+        checkNeighbour(x, y - 1);
+        checkNeighbour(x, y + 1);
+        self.nearEdge = near;
+      }
+    }
+
+    var restrictedTiles = {};
+    for (i = 0; i < opts.profiles.length; i++) {
+      if (opts.profiles[i].restricted) restrictedTiles[i] = true;
     }
 
     /* 4. Pick the closest tile for every cell, with prop/edge limits and jitter. */
@@ -496,16 +567,24 @@
         cell = y * w + x;
         var cinfo = cells[cell];
         var allowSpecial = cinfo.nearEdge || cinfo.dark;
+        var allowRestricted = cinfo.nearEdge;
         var cand = [];
         for (i = 0; i < baseAllowed.length; i++) {
           var b = baseAllowed[i];
-          if (!allowSpecial) {
-            if (b.edgeRole || b.profile.clearFraction >= CLEAR_PROP) continue;
+          if (b.restricted) {
+            // Clear props, holes, dark outlines: only on a strong colour edge.
+            if (!allowRestricted) continue;
+          } else if (!allowSpecial && b.edgeRole) {
+            continue;
           }
           cand.push(b);
         }
         if (!cand.length) {
-          cand = baseAllowed;
+          // Fall back to plain tiles first: restricted tiles stay off flat ground.
+          for (i = 0; i < baseAllowed.length; i++) {
+            if (!baseAllowed[i].restricted) cand.push(baseAllowed[i]);
+          }
+          if (!cand.length) cand = baseAllowed;
           usedFallback = true;
         }
         if (!cand.length) {
@@ -532,7 +611,7 @@
       }
     }
     if (usedFallback) {
-      addNote("The tileset has no plain fill tiles for some cells, so those flat cells use the closest edge or prop tile.");
+      addNote("The tileset has no plain tiles for some cells, so those cells use another sheet tile.");
     }
 
     /* 5. Grid: 0 = ground layer, 1 = path layer, from the picked tile roles. */
@@ -560,6 +639,113 @@
             tiles[cell] = rep;
           } else {
             addNote("No " + ownGround + " " + wantShape + " tiles in the sort, so photo tiles stay on the join.");
+          }
+        }
+      }
+    }
+
+    function layerOfTile(ti) {
+      if (!hasRoles) return 0;
+      return String(roles[ti] || "").indexOf(pathGround + "-") === 0 ? 1 : 0;
+    }
+
+    /*
+     * 7. Clean up pass: any cell whose tile differs from most of its 8
+     * neighbours goes to their majority tile. Light swaps lone strays only;
+     * Strong also swaps cells where most neighbours use another tile. A cell
+     * with a different layer (ground vs path) is swapped only when it has no
+     * neighbour on its own tile, so a one-cell-wide diagonal path stays.
+     * Restricted tiles (clear, dark) never become a majority target.
+     */
+    if (cleanUp !== "off") {
+      var cleanPasses = cleanUp === "strong" ? 2 : 1;
+      var maxOwn = cleanUp === "strong" ? CLEAN_STRONG_MAX_OWN : CLEAN_LIGHT_MAX_OWN;
+      for (var cp = 0; cp < cleanPasses; cp++) {
+        var changed = false;
+        for (y = 0; y < h; y++) {
+          for (x = 0; x < w; x++) {
+            cell = y * w + x;
+            var ownTile = tiles[cell];
+            var counts = {};
+            for (var dy = -1; dy <= 1; dy++) {
+              for (var dx = -1; dx <= 1; dx++) {
+                if (!dx && !dy) continue;
+                var nx = x + dx, ny = y + dy;
+                if (nx < 0 || nx >= w || ny < 0 || ny >= h) continue;
+                var nt = tiles[ny * w + nx];
+                counts[nt] = (counts[nt] || 0) + 1;
+              }
+            }
+            var ownCount = counts[ownTile] || 0;
+            if (ownCount > maxOwn) continue;
+            var majTile = -1, majCount = 0;
+            for (var mk in counts) {
+              if (!Object.prototype.hasOwnProperty.call(counts, mk)) continue;
+              var mkTile = Number(mk);
+              var mkCount = counts[mk];
+              if (mkCount > majCount || (mkCount === majCount && mkTile < majTile)) {
+                majTile = mkTile;
+                majCount = mkCount;
+              }
+            }
+            if (majTile < 0 || majTile === ownTile) continue;
+            if (majCount < CLEAN_MAJORITY) continue;
+            if (restrictedTiles[majTile]) continue;
+            if (layerOfTile(majTile) !== layerOfTile(ownTile) && ownCount > 0) continue;
+            tiles[cell] = majTile;
+            grid[cell] = layerOfTile(majTile) === 1 ? 1 : 0;
+            changed = true;
+          }
+        }
+        if (!changed) break;
+      }
+    }
+
+    /*
+     * 8. Light pass: break up flat ground areas with the other ground
+     * variants. Only cells whose existing neighbours all use the same plain
+     * ground tile take part, and only a seeded share of them change.
+     */
+    if (cleanUp !== "off" && hasRoles) {
+      var varChance = cleanUp === "strong" ? VARIANT_STRONG : VARIANT_LIGHT;
+      var variants = [];
+      for (i = 0; i < plainAllowed.length; i++) {
+        if (plainAllowed[i].edgeRole) continue;
+        if (String(plainAllowed[i].role || "") === ground + "-fill") variants.push(plainAllowed[i]);
+      }
+      if (variants.length > 1) {
+        for (y = 0; y < h; y++) {
+          for (x = 0; x < w; x++) {
+            cell = y * w + x;
+            var baseTile = tiles[cell];
+            var baseRole = String(roles[baseTile] || "");
+            if (baseRole !== ground + "-fill") continue;
+            var flat = true, nCount = 0;
+            for (var vy = -1; vy <= 1; vy++) {
+              for (var vx = -1; vx <= 1; vx++) {
+                if (!vx && !vy) continue;
+                var vnx = x + vx, vny = y + vy;
+                if (vnx < 0 || vnx >= w || vny < 0 || vny >= h) continue;
+                nCount++;
+                if (tiles[vny * w + vnx] !== baseTile) { flat = false; break; }
+              }
+              if (!flat) break;
+            }
+            if (!flat || nCount < 3) continue;
+            var vRng = mulberry32(hashSeed(seedText + "|variant|" + cell));
+            if (vRng() >= varChance) continue;
+            var cellCol = cells[cell].colours[0];
+            var options = [];
+            for (i = 0; i < variants.length; i++) {
+              if (variants[i].tileIndex === baseTile) continue;
+              var vScore = cellCol ? scoreColours([cellCol], variants[i].profile.colours) : 0;
+              options.push({ tileIndex: variants[i].tileIndex, score: vScore });
+            }
+            if (!options.length) continue;
+            options.sort(function (a, b) { return a.score - b.score || a.tileIndex - b.tileIndex; });
+            var pickFrom = Math.min(options.length, 3);
+            var pick = options[Math.floor(vRng() * pickFrom) % pickFrom];
+            tiles[cell] = pick.tileIndex;
           }
         }
       }

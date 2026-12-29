@@ -1094,6 +1094,8 @@ main {
   color: var(--muted);
 }
 .photo-note { margin: 8px 0 0; }
+.photo-defs { display: flex; flex-direction: column; gap: 2px; }
+.photo-defs strong { color: var(--text); }
 .photo-drop {
   margin: 0 0 8px;
   padding: 8px 12px;

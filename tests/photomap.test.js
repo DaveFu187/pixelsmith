@@ -162,6 +162,7 @@ var avgRes = PhotoMap.generatePhotoMap({
   path: "dirt",
   layers: "both",
   blend: "off",
+  cleanUp: "off",
   jitter: 0
 });
 check("16 x 16 mixed photo at 8 cells wide makes an 8 x 8 map", avgRes.width === 8 && avgRes.height === 8);
@@ -188,6 +189,7 @@ function run4(extra) {
   path: "dirt",
   layers: "both",
   blend: "strong",
+  cleanUp: "off",
   jitter: 0
 };
   if (extra) Object.keys(extra).forEach(function (k) { opts[k] = extra[k]; });
@@ -226,10 +228,11 @@ var propRes = PhotoMap.generatePhotoMap({
   path: "dirt",
   layers: "both",
   blend: "off",
+  cleanUp: "off",
   jitter: 0
 });
 check("flat green cell skips the closer mostly clear prop tile", propRes.tiles[0] === 0);
-check("green cell near the blue edge may use the prop tile", propRes.tiles[3] === 1);
+check("green cell near the blue edge snaps to the plain green tile, not the prop", propRes.tiles[3] === 0);
 check("blue cell still picks the blue tile", propRes.tiles[7] === 2);
 
 /* ---- 5. Seed and jitter give different tile choices. ---- */
@@ -252,6 +255,7 @@ function runSeed(seed, jitter) {
     path: "dirt",
     layers: "both",
     blend: "off",
+    cleanUp: "off",
     jitter: jitter
   });
 }
@@ -285,6 +289,7 @@ function runWide(cellsW) {
     path: "dirt",
     layers: "both",
     blend: "off",
+    cleanUp: "off",
     jitter: 0
   });
 }
@@ -292,6 +297,153 @@ var w50 = runWide(50);
 check("896 x 608 photo at 50 cells wide makes a 50 x 34 map", w50.width === 50 && w50.height === 34 && w50.tiles.length === 1700);
 var w20 = runWide(20);
 check("same 896 x 608 photo at 20 cells wide makes a 20 x 14 map", w20.width === 20 && w20.height === 14 && w20.tiles.length === 280);
+
+/* ---- 7. Props, cut-outs and dark outline tiles are marked restricted. ---- */
+var GREEN7 = [60, 120, 50];
+var GREEN7B = [72, 132, 58];
+var BROWN7 = [140, 95, 55];
+var DARKGREEN7 = [25, 50, 20];
+var propTile7 = function (x, yy) { return yy === 0 ? [60, 120, 50, 255] : [0, 0, 0, 0]; };
+var sheet7 = makeTileSheet(ts, [GREEN7, GREEN7B, propTile7, DARKGREEN7, BROWN7]);
+var p7 = PhotoMap.buildTileProfiles(sheet7.data, sheet7.width, sheet7.height, ts);
+check("plain green tile is not restricted", !p7[0].restricted && p7[0].lowAlpha === false && p7[0].veryDark === false);
+check("mostly clear prop tile has under 90% alpha and is restricted", p7[2].alphaFraction < 0.9 && p7[2].lowAlpha === true && p7[2].restricted === true);
+check("dark outline tile has brightness under 60 and is restricted", p7[3].lum < 60 && p7[3].veryDark === true && p7[3].restricted === true);
+check("brown path tile is not restricted", !p7[4].restricted);
+
+/* A green field with a brown diagonal band, built here pixel by pixel. */
+function bandPhoto(w, h) {
+  return makePhoto(w, h, function (x, yy) {
+    var lineX = yy * w / h;
+    return Math.abs(x - lineX) < 20 ? BROWN7 : GREEN7;
+  });
+}
+var fieldPhoto = bandPhoto(160, 120);
+var roles7 = ["grass-fill", "grass-fill", "grass-fill", "grass-fill", "dirt-fill"];
+var idx7 = MapTiles.buildRoleIndex(roles7, makeDetails(roles7));
+var bandRes = PhotoMap.generatePhotoMap({
+  photo: fieldPhoto,
+  profiles: p7,
+  tileSize: ts,
+  roles: roles7,
+  roleIndex: idx7,
+  cellsW: 30,
+  seed: "1",
+  ground: "grass",
+  path: "dirt",
+  layers: "both",
+  blend: "off",
+  cleanUp: "light",
+  jitter: 20
+});
+check("160 x 120 band photo at 30 cells wide makes a 30 x 23 map", bandRes.width === 30 && bandRes.height === 23);
+var bandW = bandRes.width, bandH = bandRes.height;
+var bandCoreOk = true, fieldOk = true, noDarkAnywhere = true, rowsWithPath = 0, fieldVariants = 0;
+var bandCoreCount = 0, fieldCount = 0;
+for (var by = 0; by < bandH; by++) {
+  var rowHasPath = false;
+  for (var bx = 0; bx < bandW; bx++) {
+    var idxCell = by * bandW + bx;
+    var tileCell = bandRes.tiles[idxCell];
+    var xc = (bx + 0.5) * 160 / bandW;
+    var yc = (by + 0.5) * 120 / bandH;
+    var dist = Math.abs(xc - yc * 160 / 120);
+    if (tileCell === 3 || p7[tileCell].restricted) {
+      // Restricted tiles may only sit near the band edge.
+      if (dist > 27) fieldOk = false;
+    }
+    if (tileCell === 3) noDarkAnywhere = false;
+    if (dist < 12) {
+      bandCoreCount++;
+      if (bandRes.grid[idxCell] !== 1) bandCoreOk = false;
+    } else if (dist > 27) {
+      fieldCount++;
+      if (bandRes.grid[idxCell] !== 0) fieldOk = false;
+      if (tileCell !== 0 && tileCell !== 1) fieldOk = false;
+      if (tileCell === 1) fieldVariants++;
+    }
+    if (bandRes.grid[idxCell] === 1) rowHasPath = true;
+  }
+  if (rowHasPath) rowsWithPath++;
+}
+check("the diagonal brown band comes out as ground-layer path tiles", bandCoreOk && bandCoreCount > 0);
+check("the field stays ground tiles with no dark, prop or path tiles away from the band", fieldOk && fieldCount > 0);
+check("the dark outline tile never appears in the band map", noDarkAnywhere);
+check("every map row has a path tile, so the band runs through the map", rowsWithPath === bandH);
+check("light clean up adds a few ground variants in the flat field", fieldVariants > 0 && fieldVariants < fieldCount / 2);
+
+/* ---- 8. Restricted tiles are allowed only on a strong colour edge. ---- */
+var sheet8 = makeTileSheet(ts, [propTile7, GREEN7, BROWN7]);
+var p8 = PhotoMap.buildTileProfiles(sheet8.data, sheet8.width, sheet8.height, ts);
+var roles8 = ["grass-fill", "grass-fill", "dirt-fill"];
+var idx8 = MapTiles.buildRoleIndex(roles8, makeDetails(roles8));
+var edgePhoto8 = makePhoto(96, 96, function (x) { return x < 48 ? GREEN7 : BROWN7; });
+var edgeRes8 = PhotoMap.generatePhotoMap({
+  photo: edgePhoto8,
+  profiles: p8,
+  tileSize: ts,
+  roles: roles8,
+  roleIndex: idx8,
+  cellsW: 16,
+  seed: "1",
+  ground: "grass",
+  path: "dirt",
+  layers: "both",
+  blend: "off",
+  cleanUp: "off",
+  jitter: 0
+});
+var flatGreenOk = true;
+for (var ey = 0; ey < edgeRes8.height; ey++) {
+  for (var ex = 0; ex < 7; ex++) {
+    if (edgeRes8.tiles[ey * 16 + ex] !== 1) flatGreenOk = false;
+  }
+}
+check("flat green cells reject the lower-index clear prop tile", flatGreenOk);
+check("a green cell on the strong colour edge may use the restricted prop tile", edgeRes8.tiles[7] === 0);
+check("brown cells still pick the brown path tile", edgeRes8.tiles[8] === 2 && edgeRes8.grid[8] === 1);
+
+/* ---- 9. Clean up swaps a lone stray cell to the majority tile. ---- */
+function dotPhoto() {
+  return makePhoto(96, 96, function (x, yy) {
+    return (x >= 48 && x < 54 && yy >= 48 && yy < 54) ? BROWN7 : GREEN7;
+  });
+}
+function runDot(cleanUp) {
+  return PhotoMap.generatePhotoMap({
+    photo: dotPhoto(),
+    profiles: p7,
+    tileSize: ts,
+    roles: roles7,
+    roleIndex: idx7,
+    cellsW: 16,
+    seed: "1",
+    ground: "grass",
+    path: "dirt",
+    layers: "both",
+    blend: "off",
+    cleanUp: cleanUp,
+    jitter: 0
+  });
+}
+var dotOff = runDot("off");
+var dotLight = runDot("light");
+var dotStrong = runDot("strong");
+check("Clean up Off keeps the lone brown path dot", dotOff.width === 16 && dotOff.grid[8 * 16 + 8] === 1 && dotOff.tiles[8 * 16 + 8] === 4);
+check("Clean up Light swaps the lone dot to the ground tile", dotLight.grid[8 * 16 + 8] === 0 && (dotLight.tiles[8 * 16 + 8] === 0 || dotLight.tiles[8 * 16 + 8] === 1));
+check("Clean up Strong swaps the lone dot too", dotStrong.grid[8 * 16 + 8] === 0);
+var offVariants = 0, lightVariants = 0;
+for (var di = 0; di < dotOff.tiles.length; di++) {
+  if (dotOff.tiles[di] === 1) offVariants++;
+  if (dotLight.tiles[di] === 1) lightVariants++;
+}
+check("Clean up Off adds no ground variants", offVariants === 0);
+check("Clean up Light adds a few ground variants in flat ground", lightVariants > 0 && lightVariants < dotLight.tiles.length / 2);
+var noRestrictedLight = true;
+for (var li = 0; li < dotLight.tiles.length; li++) {
+  if (p7[dotLight.tiles[li]].restricted) noRestrictedLight = false;
+}
+check("clean up never keeps a clear or dark restricted tile in the field", noRestrictedLight);
 
 if (fail) {
   console.log(fail + " check(s) failed.");

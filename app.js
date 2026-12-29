@@ -1003,6 +1003,7 @@
   var photoWInput = document.getElementById("photo-w");
   var photoLayersSelect = document.getElementById("photo-layers");
   var photoBlendSelect = document.getElementById("photo-blend");
+  var photoCleanSelect = document.getElementById("photo-cleanup");
   var photoJitterInput = document.getElementById("photo-jitter");
   var photoMessage = document.getElementById("photo-message");
   var photoHint = document.getElementById("photo-size-hint");
@@ -1249,6 +1250,11 @@
   photoBlendSelect.addEventListener("change", function () {
     if (photoIsActive()) renderMaps();
   });
+  if (photoCleanSelect) {
+    photoCleanSelect.addEventListener("change", function () {
+      if (photoIsActive()) renderMaps();
+    });
+  }
   photoJitterInput.addEventListener("input", function () {
     var v = parseFloat(photoJitterInput.value);
     var ok = isFinite(v) && v >= 0 && v <= 100;
@@ -1420,6 +1426,7 @@
       if (photoMode) {
         var layers = photoLayersSelect.value === "ground" ? "ground" : "both";
         var blend = photoBlendSelect.value === "off" ? "off" : photoBlendSelect.value === "light" ? "light" : "strong";
+        var cleanUp = photoCleanSelect ? (photoCleanSelect.value === "off" ? "off" : photoCleanSelect.value === "strong" ? "strong" : "light") : "light";
         var jitterV = parseFloat(photoJitterInput.value);
         if (!isFinite(jitterV)) jitterV = 0;
         jitterV = Math.max(0, Math.min(100, jitterV));
@@ -1437,6 +1444,7 @@
           path: pathGround,
           layers: layers,
           blend: blend,
+          cleanUp: cleanUp,
           jitter: jitterV
         });
         map = pRes.map;

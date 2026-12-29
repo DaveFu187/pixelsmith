@@ -105,7 +105,7 @@
 
         <section class="photo-panel" id="photo-panel" hidden>
           <h3 class="photo-title">From photo</h3>
-          <p class="photo-help">Drop a photo of a place. PixelSmith picks tiles whose colours match each part of the photo. The photo is scaled to the Cells wide number, and the height follows the photo shape.</p>
+          <p class="photo-help">Drop a photo of a place. PixelSmith snaps the photo colours to the tileset colours and picks matching tiles. The photo is scaled to the Cells wide number, and the height follows the photo shape.</p>
           <div class="dropzone photo-drop" id="photo-drop" tabindex="0" role="button" aria-label="Drop a photo or click to choose a file">
             <input type="file" id="photo-input" accept="image/*" hidden>
             <span class="dropzone-icon" aria-hidden="true">+</span>
@@ -140,11 +140,24 @@
                 <option value="strong" selected>Strong</option>
               </select>
             </div>
+            <div class="field">
+              <label for="photo-cleanup">Clean up</label>
+              <select id="photo-cleanup">
+                <option value="off">Off</option>
+                <option value="light" selected>Light</option>
+                <option value="strong">Strong</option>
+              </select>
+            </div>
             <div class="field field-num">
               <label for="photo-jitter">Jitter (%)</label>
               <input id="photo-jitter" type="number" min="0" max="100" step="5" value="20">
             </div>
           </div>
+          <p class="photo-note photo-defs">
+            <span><strong>Blend:</strong> puts edge tiles on the joins between ground and path.</span>
+            <span><strong>Clean up:</strong> swaps stray tiles to the tiles most neighbours use, then adds a few ground variants in flat areas.</span>
+            <span><strong>Jitter:</strong> adds seeded random offset to tile scores, so close colours can swap.</span>
+          </p>
           <p class="photo-note">Seed and Reroll change the photo tile mix too. Brush and Box select work on the photo map.</p>
         </section>
 
