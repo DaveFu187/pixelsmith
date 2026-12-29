@@ -5,7 +5,9 @@
   var MapGen = window.PixelSmithMap;
   var Sort = window.PixelSmithSort;
   var MapTiles = window.PixelSmithMapTiles;
+  var MapEdit = window.PixelSmithMapEdit;
   var TileExport = window.PixelSmithTileExport;
+  var PhotoMap = window.PixelSmithPhotoMap;
 
   var state = {
     image: null,
@@ -20,9 +22,14 @@
     sheetSrc: null,   // Uint32Array view of the sheet pixels
     sheetHash: 0,
     brush: { tool: "dirt", size: 1 },
+    mapTool: "brush", // "brush" paints tiles, "box" drags a selection box
     sort: null,       // { key, ts, roles, selected, els }
     runs: [],         // { seed, map, canvas, panel }
-    runCount: 0
+    runCount: 0,
+    photo: null,      // { img, data, width, height, name }
+    photoActive: false,
+    tileProfiles: null,
+    tileProfilesKey: ""
   };
 
   /* ---------- Tabs ---------- */
@@ -30,7 +37,9 @@
   var tabs = document.querySelectorAll(".tab");
   var panels = {
     map: document.getElementById("panel-map"),
-    sprite: document.getElementById("panel-sprite")
+    sprite: document.getElementById("panel-sprite"),
+    cut: document.getElementById("panel-cut"),
+    tilemaker: document.getElementById("panel-tilemaker")
   };
 
   tabs.forEach(function (tab) {
@@ -878,7 +887,13 @@
   var mapNote = document.getElementById("map-note");
   var editNote = document.getElementById("edit-note");
   var brushSizeSelect = document.getElementById("brush-size");
-  var toolButtons = document.querySelectorAll(".tool-btn");
+  var toolButtons = document.querySelectorAll(".brush-tools .tool-btn[data-tool]");
+  var mapToolButtons = document.querySelectorAll("[data-maptool]");
+  var boxNote = document.getElementById("box-note");
+  var boxRotateCwBtn = document.getElementById("box-rotate-cw");
+  var boxRotateCcwBtn = document.getElementById("box-rotate-ccw");
+  var boxFlipHBtn = document.getElementById("box-flip-h");
+  var boxFlipVBtn = document.getElementById("box-flip-v");
   var MAX_UNDO = 50;
 
   toolButtons.forEach(function (btn) {
@@ -889,12 +904,30 @@
         b.classList.toggle("is-active", on);
         b.setAttribute("aria-pressed", on ? "true" : "false");
       });
+      setMapTool("brush");
+    });
+  });
+  mapToolButtons.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      setMapTool(btn.getAttribute("data-maptool"));
     });
   });
   brushSizeSelect.addEventListener("change", function () {
     var n = parseInt(brushSizeSelect.value, 10);
     state.brush.size = n === 2 || n === 4 ? n : 1;
   });
+
+  function setMapTool(name) {
+    state.mapTool = name === "box" ? "box" : "brush";
+    mapToolButtons.forEach(function (b) {
+      var on = b.getAttribute("data-maptool") === state.mapTool;
+      b.classList.toggle("is-active", on);
+      b.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+    state.runs.forEach(function (run) {
+      if (run.canvas) run.canvas.classList.toggle("is-box-tool", state.mapTool === "box");
+    });
+  }
 
   function randomSeed() {
     var s;
@@ -958,6 +991,222 @@
     renderMaps();
   });
 
+  /* ---------- Photo to map controls ---------- */
+
+  var photoBtn = document.getElementById("photo-toggle");
+  var photoPanel = document.getElementById("photo-panel");
+  var photoDrop = document.getElementById("photo-drop");
+  var photoInput = document.getElementById("photo-input");
+  var photoPreview = document.getElementById("photo-preview");
+  var photoSide = document.getElementById("photo-side");
+  var photoMeta = document.getElementById("photo-meta");
+  var photoWInput = document.getElementById("photo-w");
+  var photoLayersSelect = document.getElementById("photo-layers");
+  var photoBlendSelect = document.getElementById("photo-blend");
+  var photoJitterInput = document.getElementById("photo-jitter");
+  var photoMessage = document.getElementById("photo-message");
+  var photoHint = document.getElementById("photo-size-hint");
+
+  function photoMaxSide() {
+    return PhotoMap && PhotoMap.MAX_SIDE ? PhotoMap.MAX_SIDE : 200;
+  }
+
+  function defaultPhotoWidth() {
+    if (!state.photo || !state.tileSize) return 50;
+    return Math.max(1, Math.min(photoMaxSide(), Math.round(state.photo.width / state.tileSize)));
+  }
+
+  function readPhotoWidth() {
+    var v = parseInt(photoWInput.value, 10);
+    if (!isFinite(v) || v < 1 || v > photoMaxSide()) return null;
+    return v;
+  }
+
+  function photoIsActive() {
+    return !!(state.photo && state.photoActive && !photoPanel.hidden && PhotoMap);
+  }
+
+  function updatePhotoHint() {
+    if (!state.photo) {
+      photoHint.textContent = "-";
+      return;
+    }
+    var cw = readPhotoWidth();
+    if (cw === null) {
+      photoHint.textContent = "-";
+      return;
+    }
+    var size = PhotoMap.cellGrid(state.photo.width, state.photo.height, state.tileSize, cw);
+    photoHint.textContent = size.cols + " x " + size.rows + " tiles";
+  }
+
+  function drawPhotoPreview() {
+    var p = state.photo;
+    if (!p || !photoPreview) return;
+    var maxW = 150, maxH = 150;
+    var scale = Math.min(maxW / p.width, maxH / p.height, 1);
+    var cw = Math.max(1, Math.round(p.width * scale));
+    var ch = Math.max(1, Math.round(p.height * scale));
+    photoPreview.width = cw;
+    photoPreview.height = ch;
+    photoMeta.textContent = p.width + " x " + p.height + " px";
+    try {
+      var ctx = photoPreview.getContext("2d");
+      ctx.imageSmoothingEnabled = scale < 1;
+      ctx.clearRect(0, 0, cw, ch);
+      ctx.drawImage(p.img, 0, 0, cw, ch);
+    } catch (err) { /* preview only */ }
+  }
+
+  function loadPhotoFile(file) {
+    if (!file || !file.type || file.type.indexOf("image/") !== 0) {
+      setMessage(photoMessage, "That file is not an image. Drop a photo or a picture file.", "error");
+      return;
+    }
+    if (!state.image || !state.sort || !state.tileSize) {
+      setMessage(photoMessage, "Load a tileset first, then drop a photo.", "error");
+      return;
+    }
+    var url = URL.createObjectURL(file);
+    var img = new Image();
+    img.onload = function () {
+      URL.revokeObjectURL(url);
+      if (!img.naturalWidth || !img.naturalHeight) {
+        setMessage(photoMessage, "Could not read the photo size.", "error");
+        return;
+      }
+      if (img.naturalWidth > 4096 || img.naturalHeight > 4096) {
+        setMessage(photoMessage, "This photo is too big. Use a photo no bigger than 4096 x 4096 pixels.", "error");
+        return;
+      }
+      var imageData;
+      try {
+        imageData = readPixels(img);
+      } catch (err) {
+        setMessage(photoMessage, "Could not read the photo pixels. The browser blocked it.", "error");
+        return;
+      }
+      state.photo = {
+        img: img,
+        data: imageData,
+        width: img.naturalWidth,
+        height: img.naturalHeight,
+        name: file.name || "photo"
+      };
+      state.photoActive = true;
+      photoPanel.hidden = false;
+      photoBtn.classList.add("is-active");
+      photoBtn.setAttribute("aria-expanded", "true");
+      photoSide.hidden = false;
+      widthInput.disabled = true;
+      heightInput.disabled = true;
+      photoWInput.value = String(defaultPhotoWidth());
+      photoWInput.classList.remove("is-invalid");
+      drawPhotoPreview();
+      updatePhotoHint();
+      setMessage(photoMessage, "Photo loaded: " + state.photo.width + " x " + state.photo.height + " px. Map: " + photoHint.textContent + ".", "ok");
+      setMessage(mapMessage, "");
+      renderMaps();
+    };
+    img.onerror = function () {
+      URL.revokeObjectURL(url);
+      setMessage(photoMessage, "Could not open that photo.", "error");
+    };
+    img.src = url;
+  }
+
+  photoBtn.addEventListener("click", function () {
+    var opening = photoPanel.hidden;
+    var wasActive = state.photoActive;
+    photoPanel.hidden = !opening;
+    photoBtn.classList.toggle("is-active", opening);
+    photoBtn.setAttribute("aria-expanded", opening ? "true" : "false");
+    if (opening) {
+      state.photoActive = !!state.photo;
+      photoSide.hidden = !state.photo;
+      widthInput.disabled = state.photoActive;
+      heightInput.disabled = state.photoActive;
+      if (state.photo) updatePhotoHint();
+      if (state.photoActive) renderMaps();
+    } else {
+      state.photoActive = false;
+      photoSide.hidden = true;
+      widthInput.disabled = false;
+      heightInput.disabled = false;
+      if (wasActive) renderMaps();
+    }
+  });
+
+  photoDrop.addEventListener("click", function () { photoInput.click(); });
+  photoDrop.addEventListener("keydown", function (e) {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      photoInput.click();
+    }
+  });
+  photoInput.addEventListener("change", function () {
+    if (photoInput.files && photoInput.files[0]) loadPhotoFile(photoInput.files[0]);
+    photoInput.value = "";
+  });
+  ["dragenter", "dragover"].forEach(function (type) {
+    photoDrop.addEventListener(type, function (e) {
+      e.preventDefault();
+      photoDrop.classList.add("is-drag");
+    });
+  });
+  ["dragleave", "dragend"].forEach(function (type) {
+    photoDrop.addEventListener(type, function () {
+      photoDrop.classList.remove("is-drag");
+    });
+  });
+  photoDrop.addEventListener("drop", function (e) {
+    e.preventDefault();
+    e.stopPropagation();
+    photoDrop.classList.remove("is-drag");
+    var file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (file) loadPhotoFile(file);
+  });
+
+  photoWInput.addEventListener("input", function () {
+    var ok = readPhotoWidth() !== null;
+    photoWInput.classList.toggle("is-invalid", !ok);
+    if (ok) {
+      updatePhotoHint();
+      if (photoMessage.classList.contains("is-error")) setMessage(photoMessage, "");
+      if (photoIsActive()) renderMaps();
+    } else {
+      setMessage(photoMessage, "Cells wide must be a whole number from 1 to " + photoMaxSide() + ".", "error");
+    }
+  });
+  photoWInput.addEventListener("change", function () {
+    var v = readPhotoWidth();
+    if (v === null) v = defaultPhotoWidth();
+    photoWInput.value = String(v);
+    photoWInput.classList.remove("is-invalid");
+    updatePhotoHint();
+    if (photoIsActive()) renderMaps();
+  });
+  photoLayersSelect.addEventListener("change", function () {
+    if (photoIsActive()) renderMaps();
+  });
+  photoBlendSelect.addEventListener("change", function () {
+    if (photoIsActive()) renderMaps();
+  });
+  photoJitterInput.addEventListener("input", function () {
+    var v = parseFloat(photoJitterInput.value);
+    var ok = isFinite(v) && v >= 0 && v <= 100;
+    photoJitterInput.classList.toggle("is-invalid", !ok);
+    if (ok && photoIsActive()) renderMaps();
+  });
+  photoJitterInput.addEventListener("change", function () {
+    var v = parseFloat(photoJitterInput.value);
+    if (!isFinite(v)) v = 0;
+    v = Math.max(0, Math.min(100, v));
+    photoJitterInput.value = String(v);
+    photoJitterInput.classList.remove("is-invalid");
+    if (photoIsActive()) renderMaps();
+  });
+
   /* ---------- Map render ---------- */
 
   var pendingFrame = 0;
@@ -981,17 +1230,40 @@
     var seed = seedInput.value.trim();
     if (!seed) seed = "1";
 
-    var w = readWidth(widthInput);
-    var h = readWidth(heightInput);
-    if (w === null || h === null) {
-      setMessage(mapMessage, "Width and height must be whole numbers from " + MapGen.MIN_SIDE + " to " + MapGen.MAX_SIDE + ".", "error");
-      return;
+    var photoMode = photoIsActive();
+    var w, h;
+    if (photoMode) {
+      var cellsW = readPhotoWidth();
+      if (cellsW === null) {
+        setMessage(mapMessage, "Cells wide must be a whole number from 1 to " + photoMaxSide() + ".", "error");
+        return;
+      }
+      var photoSize = PhotoMap.cellGrid(state.photo.width, state.photo.height, ts, cellsW);
+      w = photoSize.cols;
+      h = photoSize.rows;
+      updatePhotoHint();
+    } else {
+      w = readWidth(widthInput);
+      h = readWidth(heightInput);
+      if (w === null || h === null) {
+        setMessage(mapMessage, "Width and height must be whole numbers from " + MapGen.MIN_SIDE + " to " + MapGen.MAX_SIDE + ".", "error");
+        return;
+      }
     }
 
     var runCount = parseInt(runsSelect.value, 10) || 1;
     var roleIndex = MapTiles.buildRoleIndex(state.sort.roles, state.sort.autoDetails);
     var ground = groundSelect.value === "dirt" ? "dirt" : "grass";
     var pathGround = pathSelect.value === "grass" ? "grass" : "dirt";
+    var photoProfiles = null;
+    if (photoMode) {
+      var pkey = state.sheet.width + "x" + state.sheet.height + ":" + ts + ":" + state.sheetHash;
+      if (!state.tileProfiles || state.tileProfilesKey !== pkey) {
+        state.tileProfiles = PhotoMap.buildTileProfiles(state.sheet.data, state.sheet.width, state.sheet.height, ts);
+        state.tileProfilesKey = pkey;
+      }
+      photoProfiles = state.tileProfiles;
+    }
     var noteSeen = {};
     var noteList = [];
     setMessage(mapMessage, "");
@@ -1051,9 +1323,16 @@
 
         var wrap = document.createElement("div");
         wrap.className = "run-canvas-wrap";
+        var canvasBox = document.createElement("div");
+        canvasBox.className = "run-canvas-box";
         var canvas = document.createElement("canvas");
-        canvas.setAttribute("aria-label", "Map for run " + (i + 1) + ". Drag to paint.");
-        wrap.appendChild(canvas);
+        canvas.setAttribute("aria-label", "Map for run " + (i + 1) + ". Drag to paint with the brush, or drag a box with Box select.");
+        canvasBox.appendChild(canvas);
+        var selBox = document.createElement("div");
+        selBox.className = "map-selection";
+        selBox.hidden = true;
+        canvasBox.appendChild(selBox);
+        wrap.appendChild(canvasBox);
 
         panel.appendChild(head);
         panel.appendChild(wrap);
@@ -1062,13 +1341,16 @@
         var run = {
           seed: "", map: null, canvas: canvas, panel: panel, seedLabel: seedLabel,
           editedTag: editedTag, undoBtn: undoBtn, redoBtn: redoBtn, exportBtn: exportBtn,
-          roleIndex: null, opts: null, tiles: null, grid: null,
+          selBox: selBox, sel: null, drag: null,
+          roleIndex: null, opts: null, tiles: null, grid: null, flips: null,
           imageData: null, pixels: null, stroke: null, undoStack: [], redoStack: []
         };
         bindRunClick(undoBtn, run, undoRun);
         bindRunClick(redoBtn, run, redoRun);
         bindRunClick(exportBtn, run, exportRun);
         attachRunBrush(run);
+        attachRunBox(run);
+        canvas.classList.toggle("is-box-tool", state.mapTool === "box");
         state.runs.push(run);
       }
       state.runCount = runCount;
@@ -1077,9 +1359,41 @@
     for (var r = 0; r < runCount; r++) {
       var run = state.runs[r];
       var runSeed = runCount === 1 ? seed : seed + "-" + (r + 1);
-      var map = MapGen.generateMap(runSeed, w, h);
-      var choice = MapTiles.chooseCells(map, roleIndex, { ground: ground, path: pathGround });
-      choice.notes.forEach(function (note) {
+      var map, tiles, isPath, notes;
+      if (photoMode) {
+        var layers = photoLayersSelect.value === "ground" ? "ground" : "both";
+        var blend = photoBlendSelect.value === "off" ? "off" : photoBlendSelect.value === "light" ? "light" : "strong";
+        var jitterV = parseFloat(photoJitterInput.value);
+        if (!isFinite(jitterV)) jitterV = 0;
+        jitterV = Math.max(0, Math.min(100, jitterV));
+        var pRes = PhotoMap.generatePhotoMap({
+          photo: state.photo.data,
+          photoWidth: state.photo.width,
+          photoHeight: state.photo.height,
+          profiles: photoProfiles,
+          tileSize: ts,
+          roles: state.sort.roles,
+          roleIndex: roleIndex,
+          cellsW: w,
+          seed: runSeed,
+          ground: ground,
+          path: pathGround,
+          layers: layers,
+          blend: blend,
+          jitter: jitterV
+        });
+        map = pRes.map;
+        tiles = pRes.tiles;
+        isPath = pRes.grid;
+        notes = pRes.notes;
+      } else {
+        map = MapGen.generateMap(runSeed, w, h);
+        var choice = MapTiles.chooseCells(map, roleIndex, { ground: ground, path: pathGround });
+        tiles = choice.tiles;
+        isPath = choice.isPath;
+        notes = choice.notes;
+      }
+      notes.forEach(function (note) {
         if (!noteSeen[note]) {
           noteSeen[note] = true;
           noteList.push(note);
@@ -1087,13 +1401,18 @@
       });
       run.seed = runSeed;
       run.map = map;
-      run.tiles = choice.tiles;
-      run.grid = choice.isPath;
+      run.tiles = tiles;
+      run.grid = isPath;
+      run.flips = new Uint8Array(w * h);
       run.roleIndex = roleIndex;
       run.opts = { ground: ground, path: pathGround };
       run.undoStack = [];
       run.redoStack = [];
       run.stroke = null;
+      run.sel = null;
+      run.drag = null;
+      if (run.selBox) run.selBox.hidden = true;
+      updateBoxNote();
       run.seedLabel.textContent = runCount === 1 ? "" : "seed " + runSeed;
       drawMapCanvas(run, ts, cols, state.sheet, state.sheetW);
       updateRunHead(run);
@@ -1148,6 +1467,7 @@
         imageHeight: state.sheet.height,
         tiles: run.tiles,
         roles: state.sort.roles,
+        flips: run.flips,
         ground: run.opts.ground,
         pngBytes: state.fileBytes
       });
@@ -1166,8 +1486,8 @@
   function updateEditNote() {
     var edited = state.runs.some(function (run) { return run.undoStack && run.undoStack.length > 0; });
     editNote.textContent = edited
-      ? "Edited. Brush fixes live only on this seed. A new seed or Reroll starts a fresh map, and coming back to this seed gives the plain seed map."
-      : "Brush fixes live only on this seed. A new seed or Reroll starts a fresh map, and the old seed comes back plain.";
+      ? "Edited. Brush and box fixes live only on this seed. A new seed or Reroll starts a fresh map, and coming back to this seed gives the plain seed map."
+      : "Brush and box fixes live only on this seed. A new seed or Reroll starts a fresh map, and the old seed comes back plain.";
     editNote.classList.toggle("is-edited", edited);
   }
 
@@ -1242,7 +1562,9 @@
     affected.forEach(function (k) {
       var x = k % w, y = Math.floor(k / w);
       var t = MapTiles.chooseCellAt(run.grid, w, h, x, y, run.roleIndex, run.opts);
-      if (t !== run.tiles[k]) {
+      var hadFlip = run.flips && run.flips[k];
+      if (hadFlip) run.flips[k] = 0; // a re-blended cell is drawn as the sheet tile
+      if (t !== run.tiles[k] || hadFlip) {
         run.tiles[k] = t;
         repaint.push(k);
         if (x < minX) minX = x;
@@ -1307,12 +1629,13 @@
 
   function attachRunBrush(run) {
     run.canvas.addEventListener("pointerdown", function (e) {
+      if (state.mapTool === "box") return;
       if (e.pointerType === "mouse" && e.button !== 0) return;
       if (!run.grid || !run.tiles || !run.pixels) return;
       var cell = cellFromRunEvent(run, e, false);
       if (!cell) return;
       e.preventDefault();
-      run.stroke = { cells: [], before: {}, after: {}, last: cell };
+      run.stroke = { type: "stroke", cells: [], before: {}, after: {}, last: cell };
       try { run.canvas.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
       paintLine(run, cell, cell);
     });
@@ -1356,20 +1679,42 @@
     if (changed) reblend(run, affected);
   }
 
+  function mapAdapter(run) {
+    return {
+      width: run.map.width,
+      height: run.map.height,
+      grid: run.grid,
+      tiles: run.tiles,
+      flips: run.flips
+    };
+  }
+
+  /* Put back a box edit snapshot ("before" for undo, "after" for redo). */
+  function restoreBoxEntry(run, entry, which) {
+    var snap = which === "before" ? entry.before : entry.after;
+    MapEdit.restoreRect(mapAdapter(run), snap);
+    run.sel = which === "before" ? entry.boxBefore : entry.boxAfter;
+    drawMapCanvas(run, state.tileSize, state.cols, state.sheet, state.sheetW);
+    updateSelectionUI(run);
+    updateBoxNote();
+  }
+
   function undoRun(run) {
     if (!run.undoStack.length) return;
-    var stroke = run.undoStack.pop();
-    applyStroke(run, stroke, stroke.before);
-    run.redoStack.push(stroke);
+    var entry = run.undoStack.pop();
+    if (entry.type === "box") restoreBoxEntry(run, entry, "before");
+    else applyStroke(run, entry, entry.before);
+    run.redoStack.push(entry);
     updateRunHead(run);
     updateEditNote();
   }
 
   function redoRun(run) {
     if (!run.redoStack.length) return;
-    var stroke = run.redoStack.pop();
-    applyStroke(run, stroke, stroke.after);
-    run.undoStack.push(stroke);
+    var entry = run.redoStack.pop();
+    if (entry.type === "box") restoreBoxEntry(run, entry, "after");
+    else applyStroke(run, entry, entry.after);
+    run.undoStack.push(entry);
     updateRunHead(run);
     updateEditNote();
   }
@@ -1382,6 +1727,7 @@
   function drawMapCanvas(run, ts, sheetCols, sheet, sheetW) {
     var map = run.map;
     var tiles = run.tiles;
+    var flips = run.flips;
     var w = map.width;
     var h = map.height;
     var outW = w * ts;
@@ -1401,10 +1747,25 @@
     var src = sheetSrc32();
     var tileCount = sheetCols * Math.floor(sheet.height / ts);
 
+    // For each dest pixel in a turned tile, the source pixel offset in the sheet.
+    var orient = {};
+    function orientOffsets(code) {
+      if (orient[code]) return orient[code];
+      var pm = MapEdit.pixelMap(code, ts);
+      var srcForDest = new Int32Array(ts * ts);
+      for (var p = 0; p < ts * ts; p++) {
+        var sy = Math.floor(p / ts), sx = p - sy * ts;
+        srcForDest[pm[p]] = sy * sheetW + sx;
+      }
+      orient[code] = srcForDest;
+      return srcForDest;
+    }
+
     // Write the map image row by row, so the output buffer is filled in order.
     // This is the fastest of the copy orders tried at 100 x 60 with 32 px tiles.
     var sxs = new Int32Array(w);
     var sys = new Int32Array(w);
+    var ors = new Uint8Array(w);
     for (var y = 0; y < h; y++) {
       var row = y * w;
       for (var cx = 0; cx < w; cx++) {
@@ -1412,13 +1773,22 @@
         if (idx < 0 || idx >= tileCount) idx = 0;
         sxs[cx] = (idx % sheetCols) * ts;
         sys[cx] = Math.floor(idx / sheetCols) * ts;
+        ors[cx] = flips ? flips[row + cx] : 0;
       }
       for (var ty = 0; ty < ts; ty++) {
         var drow = (y * ts + ty) * outW;
         for (var x = 0; x < w; x++) {
-          var s = (sys[x] + ty) * sheetW + sxs[x];
-          var d = drow + x * ts;
-          for (var tx = 0; tx < ts; tx++) dst[d + tx] = src[s + tx];
+          var dBase = drow + x * ts;
+          var sBase = (sys[x] + ty) * sheetW + sxs[x];
+          if (!ors[x]) {
+            for (var tx = 0; tx < ts; tx++) dst[dBase + tx] = src[sBase + tx];
+          } else {
+            var off = orientOffsets(ors[x]);
+            var tBase = sys[x] * sheetW + sxs[x];
+            var dRow = dBase;
+            var sRow = ty * ts;
+            for (var tx = 0; tx < ts; tx++) dst[dRow + tx] = src[tBase + off[sRow + tx]];
+          }
         }
       }
     }
@@ -1452,6 +1822,127 @@
       }
     });
   }
+
+  /* ---------- Box select, rotate and flip on the map ---------- */
+
+  function currentBoxRun() {
+    for (var i = 0; i < state.runs.length; i++) {
+      if (state.runs[i].sel) return state.runs[i];
+    }
+    return null;
+  }
+
+  function clearOtherSelections(keep) {
+    state.runs.forEach(function (run) {
+      if (run === keep) return;
+      run.sel = null;
+      run.drag = null;
+      updateSelectionUI(run);
+    });
+  }
+
+  function updateSelectionUI(run) {
+    if (!run.selBox) return;
+    if (!run.sel || !run.map) {
+      run.selBox.hidden = true;
+      return;
+    }
+    var w = run.map.width, h = run.map.height;
+    run.selBox.hidden = false;
+    run.selBox.style.left = (run.sel.x / w * 100) + "%";
+    run.selBox.style.top = (run.sel.y / h * 100) + "%";
+    run.selBox.style.width = (run.sel.w / w * 100) + "%";
+    run.selBox.style.height = (run.sel.h / h * 100) + "%";
+  }
+
+  function updateBoxNote() {
+    var run = currentBoxRun();
+    if (!run) {
+      boxNote.textContent = "";
+      boxNote.classList.remove("is-error", "is-ok");
+      return;
+    }
+    setMessage(boxNote, "Selected box: " + run.sel.w + " x " + run.sel.h + " tiles at x " + run.sel.x + ", y " + run.sel.y + ".");
+  }
+
+  function setRunSelection(run, sel) {
+    run.sel = sel;
+    updateSelectionUI(run);
+    updateBoxNote();
+  }
+
+  function attachRunBox(run) {
+    run.canvas.addEventListener("pointerdown", function (e) {
+      if (state.mapTool !== "box") return;
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      if (!run.grid || !run.tiles || !run.map) return;
+      var cell = cellFromRunEvent(run, e, false);
+      if (!cell) return;
+      e.preventDefault();
+      clearOtherSelections(run);
+      run.stroke = null;
+      run.drag = { anchor: cell };
+      setRunSelection(run, { x: cell.cx, y: cell.cy, w: 1, h: 1 });
+      try { run.canvas.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+    });
+    run.canvas.addEventListener("pointermove", function (e) {
+      if (!run.drag) return;
+      var cell = cellFromRunEvent(run, e, true);
+      if (!cell) return;
+      var ax = run.drag.anchor.cx, ay = run.drag.anchor.cy;
+      setRunSelection(run, {
+        x: Math.min(ax, cell.cx),
+        y: Math.min(ay, cell.cy),
+        w: Math.abs(ax - cell.cx) + 1,
+        h: Math.abs(ay - cell.cy) + 1
+      });
+    });
+    function endDrag() {
+      if (!run.drag) return;
+      run.drag = null;
+    }
+    run.canvas.addEventListener("pointerup", endDrag);
+    run.canvas.addEventListener("pointercancel", endDrag);
+  }
+
+  function runBoxAction(kind, doneText) {
+    var run = currentBoxRun();
+    if (!run) {
+      setMessage(boxNote, "Select a box first: pick Box select, then drag on a map.", "error");
+      return;
+    }
+    if (!MapEdit) {
+      setMessage(boxNote, "Box edits are not ready. Reload the page.", "error");
+      return;
+    }
+    var res = MapEdit.applyBoxEdit(mapAdapter(run), kind, run.sel);
+    if (!res.ok) {
+      setMessage(boxNote, res.error, "error");
+      return;
+    }
+    run.undoStack.push(res.op);
+    if (run.undoStack.length > MAX_UNDO) run.undoStack.shift();
+    run.redoStack = [];
+    run.sel = res.op.boxAfter;
+    drawMapCanvas(run, state.tileSize, state.cols, state.sheet, state.sheetW);
+    updateSelectionUI(run);
+    updateRunHead(run);
+    updateEditNote();
+    setMessage(boxNote, doneText + " Selected box: " + run.sel.w + " x " + run.sel.h + " tiles at x " + run.sel.x + ", y " + run.sel.y + ".", "ok");
+  }
+
+  boxRotateCwBtn.addEventListener("click", function () {
+    runBoxAction("rotate-cw", "Turned the box 90 degrees clockwise.");
+  });
+  boxRotateCcwBtn.addEventListener("click", function () {
+    runBoxAction("rotate-ccw", "Turned the box 90 degrees anticlockwise.");
+  });
+  boxFlipHBtn.addEventListener("click", function () {
+    runBoxAction("flip-h", "Flipped the box left-right.");
+  });
+  boxFlipVBtn.addEventListener("click", function () {
+    runBoxAction("flip-v", "Flipped the box up-down.");
+  });
 
   /* ---------- Sprite tab (spriteui.js) ---------- */
 

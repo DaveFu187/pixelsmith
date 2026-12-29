@@ -7,6 +7,8 @@
   "use strict";
 
   var Core = window.PixelSmithSpriteCore;
+  var Anim = window.PixelSmithSpriteAnim;
+  var Convert = window.PixelSmithSpriteConvert;
   var deps = { detectTileSize: null, fallbackTileSize: null };
 
   var el = {};
@@ -32,7 +34,27 @@
     findInfo: null,   // last "Find on all frames" run: { radius, threshold, results: [...] }
     palette: [],      // most common sheet colours: [{ r, g, b }]
     color: { r: 255, g: 255, b: 255 },
+    targetPalette: [], // colours for Recolour sheet: [{ r, g, b }]
+    recolorBefore: null, // sheet pixels just before the last recolour (preview "Before")
+    outlineColor: { r: 0, g: 0, b: 0 }, // colour used by the Outline buttons
+    shadowColor: { r: 0, g: 0, b: 0 }, // colour used by the Shadow button
     redo: []          // ops taken back by undo, ready to redo
+  };
+
+  /* Preview panel state. This view only reads the sheet pixels. */
+  var anim = {
+    fw: 16,
+    fh: 16,
+    cols: 1,
+    rows: 1,
+    sequence: [],
+    key: "",
+    pos: 0,
+    fps: 8,
+    playing: false,
+    timer: null,
+    bgMode: "checker",
+    bgColor: { r: 128, g: 128, b: 128 }
   };
 
   function setMessage(text, kind) {
@@ -41,6 +63,14 @@
     el.msg.classList.remove("is-error", "is-ok");
     if (kind === "error") el.msg.classList.add("is-error");
     if (kind === "ok") el.msg.classList.add("is-ok");
+  }
+
+  function setRecolorNote(text, kind) {
+    if (!el.rNote) return;
+    el.rNote.textContent = text || "";
+    el.rNote.classList.remove("is-error", "is-ok");
+    if (kind === "error") el.rNote.classList.add("is-error");
+    if (kind === "ok") el.rNote.classList.add("is-ok");
   }
 
   /* ---------- load ---------- */
@@ -92,6 +122,11 @@
       state.copyBox = null;
       state.drag = null;
       state.pastePos = { x: 0, y: 0 };
+      state.recolorBefore = null;
+      state.outlineColor = Core.defaultOutlineColor(state.pixels);
+      if (el.outlineHex) el.outlineHex.value = hexOf(state.outlineColor);
+      state.shadowColor = { r: 0, g: 0, b: 0 };
+      if (el.shadowHex) el.shadowHex.value = "#000000";
       buildPalette();
 
       // Guess the frame grid with the same tile size detector the Map tab uses.
@@ -111,6 +146,8 @@
       setMessage("Loaded " + state.fileName + " (" + state.sheetW + " x " + state.sheetH + " px). Frame grid " + how + ": " + guess + " px. Change the numbers and press Apply grid if it is wrong.", "ok");
       applyGrid(false);
       setTool("select");
+      renderRecolorPreview();
+      renderConvert();
     };
     img.onerror = function () {
       URL.revokeObjectURL(url);
@@ -159,6 +196,7 @@
     el.px.value = "0";
     el.py.value = "0";
     state.pastePos = { x: 0, y: 0 };
+    syncAnimGridFromSheet();
 
     var note = "Sheet " + W + " x " + H + " px: " + cols + " columns x " + rows + " rows = " + state.frames + " frames of " + fw + " x " + fh + " px.";
     if ((W % fw !== 0) || (H % fh !== 0)) {
@@ -250,6 +288,350 @@
     }
     setColor(c);
     setMessage("Pencil colour set to " + hexOf(c) + ".", "ok");
+  }
+
+  /* ---------- sheet recolour to a target palette ---------- */
+
+  function renderTargetPalette() {
+    if (!el.rPalette) return;
+    el.rPalette.innerHTML = "";
+    if (!state.targetPalette.length) {
+      var empty = document.createElement("span");
+      empty.className = "sf-empty";
+      empty.textContent = "No target colours yet.";
+      el.rPalette.appendChild(empty);
+      return;
+    }
+    state.targetPalette.forEach(function (c) {
+      var sw = document.createElement("span");
+      sw.className = "sf-swatch";
+      sw.style.background = hexOf(c);
+      sw.title = hexOf(c);
+      sw.setAttribute("aria-label", "Palette colour " + hexOf(c));
+      el.rPalette.appendChild(sw);
+    });
+  }
+
+  function loadPaletteFile(file) {
+    if (!file || !file.type || file.type.indexOf("image/") !== 0) {
+      setRecolorNote("That file is not an image. Drop a palette .png file.", "error");
+      return;
+    }
+    var url = URL.createObjectURL(file);
+    var img = new Image();
+    img.onload = function () {
+      URL.revokeObjectURL(url);
+      if (!img.naturalWidth || !img.naturalHeight) {
+        setRecolorNote("Could not read the palette image size.", "error");
+        return;
+      }
+      var imageData;
+      try {
+        imageData = readPixels(img);
+      } catch (err) {
+        setRecolorNote("Could not read the palette image pixels. The browser blocked it.", "error");
+        return;
+      }
+      var cols = Core.colorsFromImage(imageData.data, 256);
+      if (!cols.length) {
+        setRecolorNote("No opaque colours were found in that palette image.", "error");
+        return;
+      }
+      state.targetPalette = cols;
+      renderTargetPalette();
+      renderRecolorPreview();
+      renderConvert();
+      setRecolorNote("Read " + cols.length + " " + (cols.length === 1 ? "colour" : "colours") + " from the palette image.", "ok");
+    };
+    img.onerror = function () {
+      URL.revokeObjectURL(url);
+      setRecolorNote("Could not open that palette image.", "error");
+    };
+    img.src = url;
+  }
+
+  function addTargetColor() {
+    var c = parseHex(el.rHex.value);
+    if (!c) {
+      setRecolorNote("Enter a colour as #rgb or #rrggbb, for example #ffcc00.", "error");
+      return;
+    }
+    var hex = hexOf(c);
+    var already = state.targetPalette.some(function (x) { return hexOf(x) === hex; });
+    if (already) {
+      setRecolorNote(hex + " is already in the target palette.", "");
+      return;
+    }
+    state.targetPalette.push(c);
+    renderTargetPalette();
+    renderRecolorPreview();
+    renderConvert();
+    setRecolorNote("Added " + hex + " to the target palette (" + state.targetPalette.length + " " + (state.targetPalette.length === 1 ? "colour" : "colours") + ").", "ok");
+  }
+
+  function drawScaledPreview(canvas, data) {
+    if (!canvas) return;
+    var W = state.sheetW, H = state.sheetH;
+    var z = Math.floor(Math.min(280 / W, 180 / H));
+    if (z < 1) z = 1;
+    if (z > 4) z = 4;
+    canvas.width = W * z;
+    canvas.height = H * z;
+    var ctx = canvas.getContext("2d");
+    var img = ctx.createImageData(W * z, H * z);
+    var out = img.data;
+    for (var y = 0; y < H; y++) {
+      for (var x = 0; x < W; x++) {
+        var si = (y * W + x) * 4;
+        for (var dy = 0; dy < z; dy++) {
+          for (var dx = 0; dx < z; dx++) {
+            var di = ((y * z + dy) * W * z + (x * z + dx)) * 4;
+            out[di] = data[si];
+            out[di + 1] = data[si + 1];
+            out[di + 2] = data[si + 2];
+            out[di + 3] = data[si + 3];
+          }
+        }
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+
+  function renderRecolorPreview() {
+    if (!el.rBefore || !el.rAfter) return;
+    if (!state.loaded) {
+      el.rBefore.hidden = true;
+      el.rAfter.hidden = true;
+      el.rEmpty.hidden = false;
+      return;
+    }
+    drawScaledPreview(el.rBefore, state.recolorBefore || state.pixels);
+    el.rBefore.hidden = false;
+    var after = null;
+    if (state.targetPalette.length) {
+      try {
+        after = (el.rRamp && el.rRamp.checked) ? Core.recolorRamp(state.pixels, state.targetPalette) : Core.recolorNearest(state.pixels, state.targetPalette);
+      } catch (err) {
+        after = null;
+      }
+    }
+    if (after) {
+      drawScaledPreview(el.rAfter, after);
+      el.rAfter.hidden = false;
+      el.rEmpty.hidden = true;
+    } else {
+      el.rAfter.hidden = true;
+      el.rEmpty.hidden = false;
+    }
+  }
+
+  function runRecolor() {
+    if (!state.loaded) {
+      setRecolorNote("Load a sheet first.", "error");
+      return;
+    }
+    if (!state.targetPalette.length) {
+      setRecolorNote("Add palette colours first: drop a palette image or add a hex colour.", "error");
+      return;
+    }
+    var ramp = !!(el.rRamp && el.rRamp.checked);
+    var before = Core.copyPixels(state.pixels);
+    var result;
+    try {
+      result = ramp ? Core.recolorRamp(state.pixels, state.targetPalette) : Core.recolorNearest(state.pixels, state.targetPalette);
+    } catch (err) {
+      setRecolorNote("Recolour failed: " + (err && err.message ? err.message : "unknown error") + ".", "error");
+      return;
+    }
+    var saved = [{ frame: 0, rect: Core.saveRect(state.pixels, state.sheetW, state.sheetH, 0, 0, state.sheetW, state.sheetH) }];
+    var after = [{ frame: 0, rect: Core.saveRect(result, state.sheetW, state.sheetH, 0, 0, state.sheetW, state.sheetH) }];
+    state.pixels = result;
+    state.recolorBefore = before;
+    state.findInfo = null;
+    var frames = [];
+    for (var i = 0; i < state.frames; i++) frames.push(i);
+    pushOp({ kind: "recolor", frames: frames, saved: saved, after: after, patch: null, ramp: ramp });
+    setRecolorNote("Recoloured the sheet to " + state.targetPalette.length + " palette " + (state.targetPalette.length === 1 ? "colour" : "colours") + " (" + (ramp ? "ramp mode" : "nearest mode") + "). One undo puts the old sheet back.", "ok");
+    renderAll();
+    renderRecolorPreview();
+  }
+
+  /* ---------- 1 pixel outline on frames or the whole sheet ---------- */
+
+  function onOutlineHexChange() {
+    var c = parseHex(el.outlineHex.value);
+    if (!c) {
+      setMessage("Enter outline colour as #rgb or #rrggbb, for example #000000.", "error");
+      el.outlineHex.value = hexOf(state.outlineColor);
+      return;
+    }
+    state.outlineColor = c;
+    el.outlineHex.value = hexOf(c);
+  }
+
+  /*
+   * Press Outline outside/inside. Selected frames are outlined when there are
+   * any; with no frame selected the whole sheet is outlined.
+   */
+  function outlineFrames(mode) {
+    if (!state.loaded) {
+      setMessage("Load a sheet first.", "error");
+      return;
+    }
+    var c = parseHex(el.outlineHex.value);
+    if (!c) {
+      setMessage("Enter outline colour as #rgb or #rrggbb, for example #000000.", "error");
+      el.outlineHex.value = hexOf(state.outlineColor);
+      return;
+    }
+    state.outlineColor = c;
+    el.outlineHex.value = hexOf(c);
+    var strength = el.outlineStrength && el.outlineStrength.value === "soft" ? 128 : 255;
+
+    var frames = state.selected.slice().filter(function (f) { return f >= 0 && f < state.frames; });
+    var wholeSheet = false;
+    if (!frames.length) {
+      wholeSheet = true;
+      for (var i = 0; i < state.frames; i++) frames.push(i);
+    }
+    if (!frames.length) {
+      setMessage("There are no frames to outline.", "error");
+      return;
+    }
+
+    var saved = frames.map(function (f) {
+      var r = frameRect(f);
+      return { frame: f, rect: Core.saveRect(state.pixels, state.sheetW, state.sheetH, r.x, r.y, r.w, r.h) };
+    });
+    var written = 0;
+    frames.forEach(function (f) {
+      var r = frameRect(f);
+      written += Core.outlineFrame(state.pixels, state.sheetW, state.sheetH, r, mode, state.outlineColor, strength);
+    });
+    if (!written) {
+      setMessage("No outline pixels were " + (mode === "inside" ? "covered" : "added") + ". There is no empty pixel next to the shape inside the frame border.", "");
+      renderAll();
+      renderRecolorPreview();
+      return;
+    }
+    var after = frames.map(function (f) {
+      var r = frameRect(f);
+      return { frame: f, rect: Core.saveRect(state.pixels, state.sheetW, state.sheetH, r.x, r.y, r.w, r.h) };
+    });
+    pushOp({
+      kind: mode === "inside" ? "outline-inside" : "outline-outside",
+      frames: frames,
+      saved: saved,
+      after: after,
+      patch: null
+    });
+    state.findInfo = null;
+    var what = wholeSheet
+      ? "the whole sheet (" + frames.length + (frames.length === 1 ? " frame" : " frames") + ")"
+      : frames.length === 1 ? "frame " + (frames[0] + 1) : frames.length + " frames";
+    setMessage("Outlined " + what + " " + (mode === "inside" ? "inside" : "outside") + " (" + (strength === 255 ? "full opaque" : "partly see-through") + "). One undo takes the outline back.", "ok");
+    renderAll();
+    renderRecolorPreview();
+  }
+
+  /* ---------- soft drop shadow on frames or the whole sheet ---------- */
+
+  function onShadowHexChange() {
+    var c = parseHex(el.shadowHex.value);
+    if (!c) {
+      setMessage("Enter shadow colour as #rgb or #rrggbb, for example #000000.", "error");
+      el.shadowHex.value = hexOf(state.shadowColor);
+      return;
+    }
+    state.shadowColor = c;
+    el.shadowHex.value = hexOf(c);
+  }
+
+  /*
+   * Press Add shadow. Selected frames get the shadow when there are any;
+   * with no frame selected the whole sheet does. One press is one undo step.
+   * The shadow is built from each frame's own shape, squashed flat and moved
+   * down by the offset. It is only painted on empty pixels. In the last frame
+   * row it may go below the frame into extra sheet rows; elsewhere it clips.
+   */
+  function shadowFrames() {
+    if (!state.loaded) {
+      setMessage("Load a sheet first.", "error");
+      return;
+    }
+    var c = parseHex(el.shadowHex.value);
+    if (!c) {
+      setMessage("Enter shadow colour as #rgb or #rrggbb, for example #000000.", "error");
+      el.shadowHex.value = hexOf(state.shadowColor);
+      return;
+    }
+    state.shadowColor = c;
+    el.shadowHex.value = hexOf(c);
+    var offset = toInt(el.shadowOffset.value, 0, 32, 2);
+    el.shadowOffset.value = String(offset);
+    var see = parseInt(el.shadowSeethrough.value, 10);
+    if (see !== 25 && see !== 40 && see !== 60) see = 40;
+    var alpha = Math.round(255 * (1 - see / 100));
+    var blur = toInt(el.shadowBlur.value, 1, 2, 1);
+    el.shadowBlur.value = String(blur);
+
+    var frames = state.selected.slice().filter(function (f) { return f >= 0 && f < state.frames; });
+    var wholeSheet = false;
+    if (!frames.length) {
+      wholeSheet = true;
+      for (var i = 0; i < state.frames; i++) frames.push(i);
+    }
+    if (!frames.length) {
+      setMessage("There are no frames to add a shadow to.", "error");
+      return;
+    }
+
+    // Extra sheet rows below the last frame row are the only room below a frame.
+    var areas = frames.map(function (f) {
+      var r = frameRect(f);
+      var row = Math.floor(f / state.cols);
+      var below = row === state.rows - 1 ? Math.max(0, state.sheetH - (r.y + r.h)) : 0;
+      var h = Math.min(state.sheetH - r.y, r.h + below);
+      return { frame: f, below: below, rect: { x: r.x, y: r.y, w: r.w, h: h } };
+    });
+    var saved = areas.map(function (a) {
+      return { frame: a.frame, rect: Core.saveRect(state.pixels, state.sheetW, state.sheetH, a.rect.x, a.rect.y, a.rect.w, a.rect.h) };
+    });
+
+    var written = 0, clippedFrames = [];
+    frames.forEach(function (f, idx) {
+      var r = frameRect(f);
+      var res = Core.shadowFrame(state.pixels, state.sheetW, state.sheetH, r, state.shadowColor, alpha, offset, blur, areas[idx].below);
+      written += res.written;
+      if (res.clipped) clippedFrames.push(f);
+    });
+    if (!written) {
+      setMessage("No shadow pixels were added. The target frames have no solid pixels or no empty pixels under the shape.", "");
+      renderAll();
+      renderRecolorPreview();
+      return;
+    }
+
+    var after = areas.map(function (a) {
+      return { frame: a.frame, rect: Core.saveRect(state.pixels, state.sheetW, state.sheetH, a.rect.x, a.rect.y, a.rect.w, a.rect.h) };
+    });
+    pushOp({ kind: "shadow", frames: frames, saved: saved, after: after, patch: null });
+    state.findInfo = null;
+
+    var what = wholeSheet
+      ? "the whole sheet (" + frames.length + (frames.length === 1 ? " frame" : " frames") + ")"
+      : frames.length === 1 ? "frame " + (frames[0] + 1) : frames.length + " frames";
+    var msg = "Added shadow to " + what + " (" + see + "% see-through, " + blur + " px soft edge, " + offset + " px below the shape).";
+    if (clippedFrames.length) {
+      var clipWhat = clippedFrames.length === frames.length
+        ? (frames.length === 1 ? "frame " + (frames[0] + 1) : "all " + frames.length + " frames")
+        : clippedFrames.map(function (f) { return "frame " + (f + 1); }).join(", ");
+      msg += " Shadow was clipped at the bottom of " + clipWhat + " because there is no room below the frame.";
+    }
+    msg += " One undo takes the shadow back.";
+    setMessage(msg, clippedFrames.length ? "" : "ok");
+    renderAll();
+    renderRecolorPreview();
   }
 
   /* ---------- onion skin and drawing on the sheet ---------- */
@@ -418,7 +800,10 @@
     if (!state.loaded) return;
     el.preview.innerHTML = "";
     var patched = {};
-    state.ops.forEach(function (op) { op.frames.forEach(function (f) { patched[f] = true; }); });
+    state.ops.forEach(function (op) {
+      if (op.kind === "recolor" || op.kind === "shadow") return;
+      op.frames.forEach(function (f) { patched[f] = true; });
+    });
     var scores = {};
     var weak = {};
     if (state.findInfo) {
@@ -521,6 +906,7 @@
     renderSelectionNote();
     renderToolNote();
     renderButtons();
+    renderAnim();
   }
 
   function setTool(name) {
@@ -945,23 +1331,34 @@
     var what = op.frames.length === 1 ? "frame " + (op.frames[0] + 1) : op.frames.length + " frames";
     if (op.kind === "draw" || op.kind === "erase") return "the last draw on " + what;
     if (op.kind === "flip-h" || op.kind === "flip-v") return "the last flip on " + what;
+    if (op.kind === "recolor") return "the sheet recolour";
+    if (op.kind === "newsheet") return "the new sheet";
+    if (op.kind === "outline-outside" || op.kind === "outline-inside") return "the last outline on " + what;
+    if (op.kind === "shadow") return "the last shadow on " + what;
     return "the last patch on " + what;
   }
 
   function undoLast() {
     if (!state.ops.length) return;
     var op = state.ops.pop();
-    restoreOp(op);
-    if (op.kind === "find") state.findInfo = null;
+    if (op.kind === "newsheet") {
+      applySheetSnapshot(op.prev);
+    } else {
+      restoreOp(op);
+      if (op.kind === "find") state.findInfo = null;
+    }
     state.redo.push(op);
     setMessage("Undid " + describeOp(op) + ".", "ok");
     renderAll();
+    renderRecolorPreview();
   }
 
   function redoLast() {
     if (!state.redo.length) return;
     var op = state.redo.pop();
-    if (typeof op.kind === "string" && (op.kind === "draw" || op.kind === "erase" || op.kind === "flip-h" || op.kind === "flip-v")) {
+    if (op.kind === "newsheet") {
+      applySheetSnapshot(op.next);
+    } else if (typeof op.kind === "string" && (op.kind === "draw" || op.kind === "erase" || op.kind === "flip-h" || op.kind === "flip-v" || op.kind === "recolor" || op.kind === "outline-outside" || op.kind === "outline-inside" || op.kind === "shadow")) {
       op.after.forEach(function (s) { Core.restoreRect(state.pixels, state.sheetW, state.sheetH, s.rect); });
     } else {
       stampOp(op);
@@ -969,6 +1366,7 @@
     state.ops.push(op);
     setMessage("Redid " + describeOp(op) + ".", "ok");
     renderAll();
+    renderRecolorPreview();
   }
 
   /* ---------- export ---------- */
@@ -995,6 +1393,605 @@
     document.body.removeChild(a);
     setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
     setMessage("Exported " + name + " (" + state.sheetW + " x " + state.sheetH + " px, same size and layout as the original).", "ok");
+  }
+
+  /* ---------- animation preview (view only, no sheet changes) ---------- */
+
+  function syncAnimGridFromSheet() {
+    if (!el.animFw || !Anim) return;
+    stopAnimTimer();
+    anim.fw = state.fw;
+    anim.fh = state.fh;
+    anim.cols = state.cols;
+    anim.rows = state.rows;
+    el.animFw.value = String(state.fw);
+    el.animFh.value = String(state.fh);
+    el.animCols.value = String(state.cols);
+    el.animRows.value = String(state.rows);
+    anim.key = "";
+    anim.pos = 0;
+  }
+
+  function applyAnimGridInputs() {
+    if (!state.loaded || !el.animFw || !Anim) return;
+    anim.fw = toInt(el.animFw.value, 1, 512, anim.fw || 16);
+    anim.fh = toInt(el.animFh.value, 1, 512, anim.fh || 16);
+    anim.cols = toInt(el.animCols.value, 1, 64, anim.cols || 1);
+    anim.rows = toInt(el.animRows.value, 1, 64, anim.rows || 1);
+    if (anim.cols * anim.rows > 512) anim.rows = Math.max(1, Math.floor(512 / anim.cols));
+    el.animFw.value = String(anim.fw);
+    el.animFh.value = String(anim.fh);
+    el.animCols.value = String(anim.cols);
+    el.animRows.value = String(anim.rows);
+    anim.key = "";
+    anim.pos = 0;
+    renderAnim();
+  }
+
+  function stopAnimTimer() {
+    if (anim.timer) { clearInterval(anim.timer); anim.timer = null; }
+    anim.playing = false;
+    if (el.animPlay) el.animPlay.textContent = "Play";
+  }
+
+  function animTick() {
+    if (!anim.sequence.length) return;
+    anim.pos = (anim.pos + 1) % anim.sequence.length;
+    drawAnimFrame();
+  }
+
+  function startAnimTimer() {
+    stopAnimTimer();
+    if (!anim.sequence || anim.sequence.length < 2) return;
+    anim.playing = true;
+    if (el.animPlay) el.animPlay.textContent = "Pause";
+    anim.timer = setInterval(animTick, Math.max(16, 1000 / anim.fps));
+  }
+
+  function toggleAnim() {
+    if (!state.loaded) return;
+    if (anim.playing) stopAnimTimer();
+    else startAnimTimer();
+  }
+
+  function onAnimFpsChange() {
+    if (!el.animFps) return;
+    var v = parseInt(el.animFps.value, 10);
+    if (!isFinite(v)) v = 8;
+    v = Math.max(1, Math.min(60, v));
+    anim.fps = v;
+    el.animFps.value = String(v);
+    if (anim.playing) {
+      if (anim.timer) clearInterval(anim.timer);
+      anim.timer = setInterval(animTick, Math.max(16, 1000 / anim.fps));
+    }
+    if (state.loaded) renderAnim();
+  }
+
+  function onAnimScrub() {
+    if (!anim.sequence.length) return;
+    var p = parseInt(el.animScrub.value, 10);
+    if (!isFinite(p)) p = 0;
+    anim.pos = Math.max(0, Math.min(anim.sequence.length - 1, p));
+    stopAnimTimer();
+    drawAnimFrame();
+  }
+
+  function onAnimBgChange() {
+    anim.bgMode = el.animBg && el.animBg.value === "flat" ? "flat" : "checker";
+    if (el.animBgColor) {
+      var c = parseHex(el.animBgColor.value);
+      if (c) anim.bgColor = c;
+    }
+    if (state.loaded) renderAnim();
+  }
+
+  function paintFrame(canvas, fr, scale) {
+    var outW = fr.w * scale, outH = fr.h * scale;
+    canvas.width = outW;
+    canvas.height = outH;
+    var ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    var img = ctx.createImageData(outW, outH);
+    if (!img || !img.data) return;
+    var out = img.data;
+    var px = state.pixels, W = state.sheetW, H = state.sheetH;
+    var flat = anim.bgColor;
+    var flatOn = anim.bgMode === "flat";
+    for (var oy = 0; oy < outH; oy++) {
+      var sy = fr.y + Math.floor(oy / scale);
+      for (var ox = 0; ox < outW; ox++) {
+        var sx = fr.x + Math.floor(ox / scale);
+        var sr = 0, sg = 0, sb = 0, sa = 0;
+        if (sx >= 0 && sy >= 0 && sx < W && sy < H) {
+          var si = (sy * W + sx) * 4;
+          sr = px[si]; sg = px[si + 1]; sb = px[si + 2]; sa = px[si + 3];
+        }
+        var br, bg, bb;
+        if (flatOn) { br = flat.r; bg = flat.g; bb = flat.b; }
+        else if (((Math.floor(ox / 8) + Math.floor(oy / 8)) & 1) === 0) { br = 204; bg = 208; bb = 214; }
+        else { br = 148; bg = 154; bb = 164; }
+        var di = (oy * outW + ox) * 4;
+        if (sa === 255) { out[di] = sr; out[di + 1] = sg; out[di + 2] = sb; }
+        else if (sa === 0) { out[di] = br; out[di + 1] = bg; out[di + 2] = bb; }
+        else {
+          var inv = 255 - sa;
+          out[di] = Math.round((sr * sa + br * inv) / 255);
+          out[di + 1] = Math.round((sg * sa + bg * inv) / 255);
+          out[di + 2] = Math.round((sb * sa + bb * inv) / 255);
+        }
+        out[di + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+
+  function buildAnimStrip() {
+    if (!el.animStrip) return;
+    el.animStrip.innerHTML = "";
+    var total = anim.cols * anim.rows;
+    var s = Math.max(1, Math.min(4, Math.floor(64 / Math.max(anim.fw, anim.fh))));
+    for (var i = 0; i < total; i++) {
+      var fr = Anim.frameRect(i, anim.cols, anim.rows, anim.fw, anim.fh);
+      if (!fr) continue;
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "sf-anim-frame";
+      btn.setAttribute("data-frame", String(i));
+      btn.title = "Frame " + (i + 1) + " (row " + (fr.row + 1) + ", column " + (fr.col + 1) + ")";
+      var c = document.createElement("canvas");
+      paintFrame(c, fr, s);
+      var label = document.createElement("span");
+      label.textContent = String(i + 1);
+      btn.appendChild(c);
+      btn.appendChild(label);
+      btn.addEventListener("click", function () {
+        var fi = parseInt(this.getAttribute("data-frame"), 10);
+        var at = anim.sequence.indexOf(fi);
+        if (at < 0) return;
+        stopAnimTimer();
+        anim.pos = at;
+        drawAnimFrame();
+      });
+      el.animStrip.appendChild(btn);
+    }
+  }
+
+  function drawAnimFrame() {
+    if (!state.loaded || !Anim || !el.animMain || !anim.sequence.length) return;
+    var fr = Anim.frameRect(anim.sequence[anim.pos], anim.cols, anim.rows, anim.fw, anim.fh);
+    if (!fr) return;
+    var z = Math.max(1, state.zoom || 1);
+    paintFrame(el.animMain, fr, z);
+    if (el.animScrub) el.animScrub.value = String(anim.pos);
+    if (el.animFrameLabel) {
+      el.animFrameLabel.textContent = "Frame " + (anim.pos + 1) + " of " + anim.sequence.length +
+        " (sheet frame " + (fr.index + 1) + ")";
+    }
+    if (el.animStrip) {
+      Array.prototype.forEach.call(el.animStrip.children, function (btn) {
+        var fi = parseInt(btn.getAttribute("data-frame"), 10);
+        var at = anim.sequence.indexOf(fi);
+        btn.classList.toggle("is-current", at === anim.pos);
+        btn.classList.toggle("is-outside", at < 0);
+      });
+    }
+  }
+
+  function renderAnim() {
+    if (!state.loaded || !Anim || !el.animMain) return;
+    var mode = el.animRange ? el.animRange.value : "all";
+    var seq = Anim.frameSequence(anim.cols, anim.rows, mode, state.selected);
+    var key = anim.fw + "x" + anim.fh + ":" + anim.cols + "x" + anim.rows + ":" + mode + ":" + seq.join(",");
+    if (key !== anim.key) {
+      anim.key = key;
+      anim.pos = 0;
+    }
+    anim.sequence = seq;
+    if (!seq.length) {
+      anim.pos = 0;
+      stopAnimTimer();
+      if (el.animStrip) el.animStrip.innerHTML = "";
+      if (el.animFrameLabel) el.animFrameLabel.textContent = "No frames";
+      if (el.animNote) el.animNote.textContent = "The preview grid has no frames. Set frame width, height, columns and rows.";
+      if (el.animScrub) { el.animScrub.max = "0"; el.animScrub.value = "0"; el.animScrub.disabled = true; }
+      if (el.animPlay) el.animPlay.disabled = true;
+      el.animMain.width = 0;
+      el.animMain.height = 0;
+      return;
+    }
+    if (anim.pos >= seq.length) anim.pos = 0;
+    if (seq.length < 2) stopAnimTimer();
+
+    if (el.animScrub) {
+      el.animScrub.max = String(seq.length - 1);
+      el.animScrub.value = String(anim.pos);
+      el.animScrub.disabled = seq.length < 2;
+    }
+    if (el.animPlay) el.animPlay.disabled = seq.length < 2;
+
+    var total = anim.cols * anim.rows;
+    var hasSel = state.selected.some(function (f) { return f >= 0 && f < total; });
+    var note;
+    if (mode === "row") {
+      if (hasSel) {
+        var row = Math.floor(seq[0] / anim.cols);
+        note = "Playing row " + (row + 1) + " (frames " + (seq[0] + 1) + "-" + (seq[seq.length - 1] + 1) +
+          ") on a loop at " + anim.fps + " fps";
+      } else {
+        note = "No frame selected, so all " + seq.length + " frames play in order on a loop at " + anim.fps + " fps";
+      }
+    } else {
+      note = "Playing all " + seq.length + " frames in order on a loop at " + anim.fps + " fps";
+    }
+    note += "; background: " + (anim.bgMode === "checker" ? "checkerboard" : "flat colour") +
+      ". The big frame uses the sheet scale (" + (state.zoom || 1) + "x) with no smoothing.";
+    if (el.animNote) el.animNote.textContent = note;
+
+    buildAnimStrip();
+    drawAnimFrame();
+  }
+
+  /* ---------- photo or sketch to pixel sprite ---------- */
+
+  var conv = {
+    loaded: false,
+    fileName: "",
+    width: 0,
+    height: 0,
+    pixels: null,
+    pickBg: false,
+    result: null
+  };
+
+  function setConvMessage(text, kind) {
+    if (!el.psMsg) return;
+    el.psMsg.textContent = text || "";
+    el.psMsg.classList.remove("is-error", "is-ok");
+    if (kind === "error") el.psMsg.classList.add("is-error");
+    if (kind === "ok") el.psMsg.classList.add("is-ok");
+  }
+
+  function convPalette() {
+    if (state.targetPalette.length) return { palette: state.targetPalette, source: "the recolour palette" };
+    if (state.loaded && state.palette.length) return { palette: state.palette, source: "the sheet colours" };
+    return { palette: Convert ? Convert.DEFAULT_PALETTE : [], source: "the built-in palette (no recolour palette or sheet colours yet)" };
+  }
+
+  function convSettings() {
+    var width = toInt(el.psWidth.value, 16, 128, 32);
+    el.psWidth.value = String(width);
+    var contrast = toInt(el.psContrast.value, -100, 100, 0);
+    var tol = toInt(el.psTol.value, 0, 128, 40);
+    if (el.psContrastVal) el.psContrastVal.textContent = (contrast > 0 ? "+" : "") + contrast;
+    if (el.psTolVal) el.psTolVal.textContent = String(tol);
+    return {
+      outWidth: width,
+      mode: el.psMode.value === "sketch" ? "sketch" : "photo",
+      contrast: contrast,
+      removeBg: !!(el.psRembg && el.psRembg.checked),
+      bgColor: parseHex(el.psBgColor.value) || { r: 255, g: 255, b: 255 },
+      bgTolerance: tol,
+      outline: !!(el.psOutline && el.psOutline.checked)
+    };
+  }
+
+  /* Draw pixels on a canvas with nearest neighbour (no smoothing), at the given target size. */
+  function drawNearest(canvas, data, w, h, tw, th, bgMode) {
+    if (!canvas) return;
+    canvas.width = tw;
+    canvas.height = th;
+    var ctx = canvas.getContext("2d");
+    if (!ctx) return;
+    var img = ctx.createImageData(tw, th);
+    if (!img || !img.data) return;
+    var out = img.data;
+    for (var y = 0; y < th; y++) {
+      var sy = Math.min(h - 1, Math.floor(y * h / th));
+      for (var x = 0; x < tw; x++) {
+        var sx = Math.min(w - 1, Math.floor(x * w / tw));
+        var si = (sy * w + sx) * 4;
+        var sr = data[si], sg = data[si + 1], sb = data[si + 2], sa = data[si + 3];
+        var br, bg, bb;
+        if (bgMode === "grass") { br = 88; bg = 160; bb = 72; }
+        else if (((Math.floor(x / 8) + Math.floor(y / 8)) & 1) === 0) { br = 204; bg = 208; bb = 214; }
+        else { br = 148; bg = 154; bb = 164; }
+        var di = (y * tw + x) * 4;
+        if (sa === 255) { out[di] = sr; out[di + 1] = sg; out[di + 2] = sb; }
+        else if (sa === 0) { out[di] = br; out[di + 1] = bg; out[di + 2] = bb; }
+        else {
+          var inv = 255 - sa;
+          out[di] = Math.round((sr * sa + br * inv) / 255);
+          out[di + 1] = Math.round((sg * sa + bg * inv) / 255);
+          out[di + 2] = Math.round((sb * sa + bb * inv) / 255);
+        }
+        out[di + 3] = 255;
+      }
+    }
+    ctx.putImageData(img, 0, 0);
+  }
+
+  function renderConvert() {
+    if (!el.psSource || !el.psPreviews) return;
+    var s = convSettings();
+    el.psSource.classList.toggle("is-pick", !!(conv.pickBg && conv.loaded));
+    if (el.psPick) {
+      el.psPick.classList.toggle("is-active", !!conv.pickBg);
+      el.psPick.setAttribute("aria-pressed", conv.pickBg ? "true" : "false");
+    }
+    if (!conv.loaded || !Convert) {
+      conv.result = null;
+      el.psPreviews.hidden = true;
+      el.psEmpty.hidden = false;
+      el.psEmpty.textContent = "Drop a picture to see it beside the pixel sprite.";
+      el.psMeta.textContent = "";
+      el.psSend.disabled = true;
+      el.psDownload.disabled = true;
+      return;
+    }
+    var palInfo = convPalette();
+    var res;
+    try {
+      res = Convert.convert({
+        data: conv.pixels, width: conv.width, height: conv.height,
+        outWidth: s.outWidth, mode: s.mode, palette: palInfo.palette,
+        contrast: s.contrast, removeBg: s.removeBg, bgColor: s.bgColor, bgTolerance: s.bgTolerance,
+        outline: s.outline
+      });
+    } catch (err) {
+      conv.result = null;
+      el.psPreviews.hidden = true;
+      el.psEmpty.hidden = false;
+      el.psEmpty.textContent = "Could not make the sprite: " + (err && err.message ? err.message : "unknown error") + ".";
+      el.psMeta.textContent = "";
+      el.psSend.disabled = true;
+      el.psDownload.disabled = true;
+      return;
+    }
+    conv.result = res;
+    el.psPreviews.hidden = false;
+    el.psEmpty.hidden = true;
+    el.psSend.disabled = false;
+    el.psDownload.disabled = false;
+
+    // Picture preview: whole-number scale when small, nearest fit when big.
+    var sw = conv.width, sh = conv.height;
+    var srcMax = Math.max(sw, sh), srcTW, srcTH;
+    if (srcMax <= 280) {
+      var zs = Math.max(1, Math.floor(280 / srcMax));
+      srcTW = sw * zs; srcTH = sh * zs;
+    } else {
+      var sf = 280 / srcMax;
+      srcTW = Math.max(1, Math.round(sw * sf));
+      srcTH = Math.max(1, Math.round(sh * sf));
+    }
+    drawNearest(el.psSource, conv.pixels, sw, sh, srcTW, srcTH, "checker");
+
+    // Sprite preview: always a whole-number pixel scale.
+    var rw = res.width, rh = res.height;
+    var rmax = Math.max(rw, rh);
+    var z = Math.max(1, Math.min(16, Math.floor(256 / rmax)));
+    drawNearest(el.psSprite, res.pixels, rw, rh, rw * z, rh * z, "checker");
+
+    // Small copy on a grass green background.
+    var gmax = Math.max(rw, rh), gtW, gtH;
+    if (gmax <= 96) {
+      var gz = Math.max(1, Math.floor(96 / gmax));
+      gtW = rw * gz; gtH = rh * gz;
+    } else {
+      var gf = 96 / gmax;
+      gtW = Math.max(1, Math.round(rw * gf));
+      gtH = Math.max(1, Math.round(rh * gf));
+    }
+    drawNearest(el.psGrass, res.pixels, rw, rh, gtW, gtH, "grass");
+
+    var note = "Sprite " + rw + " x " + rh + " px from a " + sw + " x " + sh + " px picture. Mode: " +
+      (res.mode === "sketch" ? "Sketch" : "Photo") + ". Palette: " + palInfo.source + " (" + palInfo.palette.length + " " +
+      (palInfo.palette.length === 1 ? "colour" : "colours") + ").";
+    if (s.removeBg) note += " Background near " + hexOf(s.bgColor) + " is cleared (colour range " + s.bgTolerance + ").";
+    if (s.outline) note += " 1 px outline added.";
+    note += " Pixel converter only: detail smaller than the sprite cannot be drawn.";
+    el.psMeta.textContent = note;
+  }
+
+  function loadConvertFile(file) {
+    if (!file || !file.type || file.type.indexOf("image/") !== 0) {
+      setConvMessage("That file is not an image. Drop a photo or sketch picture file.", "error");
+      return;
+    }
+    var url = URL.createObjectURL(file);
+    var img = new Image();
+    img.onload = function () {
+      URL.revokeObjectURL(url);
+      if (!img.naturalWidth || !img.naturalHeight) { setConvMessage("Could not read the picture size.", "error"); return; }
+      if (img.naturalWidth > 8192 || img.naturalHeight > 8192) { setConvMessage("This picture is too big. Use one no bigger than 8192 x 8192.", "error"); return; }
+      var imageData;
+      try {
+        imageData = readPixels(img);
+      } catch (err) {
+        setConvMessage("Could not read the picture pixels. The browser blocked it.", "error");
+        return;
+      }
+      conv.loaded = true;
+      conv.fileName = file.name || "picture.png";
+      conv.width = img.naturalWidth;
+      conv.height = img.naturalHeight;
+      conv.pixels = new Uint8ClampedArray(imageData.data);
+      conv.pickBg = false;
+      renderConvert();
+      setConvMessage("Loaded " + conv.fileName + " (" + conv.width + " x " + conv.height + " px). This is a pixel converter, not an AI model: it shrinks the picture, snaps colours to the palette and cleans up, and cannot invent detail.", "ok");
+    };
+    img.onerror = function () {
+      URL.revokeObjectURL(url);
+      setConvMessage("Could not open that picture.", "error");
+    };
+    img.src = url;
+  }
+
+  function onConvertPickClick() {
+    if (!conv.loaded) { setConvMessage("Drop a picture first.", "error"); return; }
+    conv.pickBg = !conv.pickBg;
+    renderConvert();
+    if (conv.pickBg) setConvMessage("Click the picture to pick the background colour. Pixels near that colour are cleared.", "");
+    else setConvMessage("Background colour picking is off.", "");
+  }
+
+  function onConvertSourceClick(e) {
+    if (!conv.loaded || !conv.pickBg) return;
+    var rect = el.psSource.getBoundingClientRect();
+    if (!rect.width || !rect.height) return;
+    var fx = (e.clientX - rect.left) / rect.width;
+    var fy = (e.clientY - rect.top) / rect.height;
+    var x = Math.max(0, Math.min(conv.width - 1, Math.floor(fx * conv.width)));
+    var y = Math.max(0, Math.min(conv.height - 1, Math.floor(fy * conv.height)));
+    var c = Convert.sampleColor(conv.pixels, conv.width, conv.height, x, y);
+    if (!c) return;
+    el.psBgColor.value = hexOf(c);
+    if (el.psRembg) el.psRembg.checked = true;
+    conv.pickBg = false;
+    renderConvert();
+    setConvMessage("Picked " + hexOf(c) + " from the picture at x " + x + ", y " + y + ". Pixels near that colour are cleared.", "ok");
+  }
+
+  function sendConvertToSprite() {
+    if (!conv.result) { setConvMessage("Drop a picture first.", "error"); return; }
+    var res = conv.result;
+    var base = (conv.fileName || "picture").replace(/\.[^.]+$/, "") || "picture";
+    var name = base + "-sprite.png";
+    loadNewSheet(res.pixels, res.width, res.height, name, "Sent the " + res.width + " x " + res.height + " px sprite to the Sprite sheet. The sheet tools work on it. One undo puts the old sheet back.");
+    var tab = document.getElementById("tab-sprite");
+    if (tab) tab.click();
+  }
+
+  function downloadConvert() {
+    if (!conv.result) return;
+    var res = conv.result, png;
+    try {
+      png = Core.formatPng(res.pixels, res.width, res.height);
+    } catch (err) {
+      setConvMessage("Download failed: " + (err && err.message ? err.message : "unknown error") + ".", "error");
+      return;
+    }
+    var base = (conv.fileName || "picture").replace(/\.[^.]+$/, "") || "picture";
+    var name = base + "-sprite.png";
+    var blob = new Blob([png], { type: "image/png" });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    a.style.display = "none";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
+    setConvMessage("Downloaded " + name + " (" + res.width + " x " + res.height + " px, transparent background where clear).", "ok");
+  }
+
+  /* ---------- new sheet from the converter (one undo step on the Sprite tab) ---------- */
+
+  function sheetSnapshot() {
+    return {
+      loaded: state.loaded,
+      fileName: state.fileName,
+      sheetW: state.sheetW,
+      sheetH: state.sheetH,
+      pixels: state.pixels ? new Uint8ClampedArray(state.pixels) : null,
+      fw: state.fw,
+      fh: state.fh,
+      cols: state.cols,
+      targetPalette: state.targetPalette.map(function (c) { return { r: c.r, g: c.g, b: c.b }; }),
+      recolorBefore: state.recolorBefore ? new Uint8ClampedArray(state.recolorBefore) : null,
+      outlineColor: { r: state.outlineColor.r, g: state.outlineColor.g, b: state.outlineColor.b },
+      shadowColor: { r: state.shadowColor.r, g: state.shadowColor.g, b: state.shadowColor.b },
+      ops: state.ops.slice(),
+      redo: state.redo.slice()
+    };
+  }
+
+  function applySheetSnapshot(s) {
+    state.loaded = s.loaded;
+    state.fileName = s.fileName;
+    state.sheetW = s.sheetW;
+    state.sheetH = s.sheetH;
+    state.pixels = s.pixels ? new Uint8ClampedArray(s.pixels) : null;
+    state.selected = [];
+    state.patch = null;
+    state.findInfo = null;
+    state.copyBox = null;
+    state.drag = null;
+    state.pastePos = { x: 0, y: 0 };
+    state.ops = s.ops.slice();
+    state.redo = s.redo.slice();
+    state.targetPalette = s.targetPalette.map(function (c) { return { r: c.r, g: c.g, b: c.b }; });
+    state.recolorBefore = s.recolorBefore ? new Uint8ClampedArray(s.recolorBefore) : null;
+    state.outlineColor = { r: s.outlineColor.r, g: s.outlineColor.g, b: s.outlineColor.b };
+    state.shadowColor = { r: s.shadowColor.r, g: s.shadowColor.g, b: s.shadowColor.b };
+    if (el.outlineHex) el.outlineHex.value = hexOf(state.outlineColor);
+    if (el.shadowHex) el.shadowHex.value = hexOf(state.shadowColor);
+    renderTargetPalette();
+    if (state.loaded) {
+      el.section.hidden = false;
+      el.fw.value = String(s.fw);
+      el.fh.value = String(s.fh);
+      el.cols.value = String(s.cols);
+      buildPalette();
+      applyGrid(false);
+      setTool("select");
+      renderRecolorPreview();
+      renderAll();
+    } else {
+      state.frames = 0;
+      state.fw = 16;
+      state.fh = 16;
+      state.cols = 1;
+      state.rows = 1;
+      state.palette = [];
+      renderPalette();
+      el.section.hidden = true;
+      el.preview.innerHTML = "";
+      if (el.canvas) { el.canvas.width = 0; el.canvas.height = 0; }
+      stopAnimTimer();
+      if (el.animStrip) el.animStrip.innerHTML = "";
+      renderRecolorPreview();
+      renderButtons();
+    }
+    renderConvert();
+  }
+
+  /* Put a new one-frame sheet in the Sprite tab. One undo step puts the old sheet back. */
+  function loadNewSheet(pixels, w, h, name, message) {
+    var prev = sheetSnapshot();
+    state.loaded = true;
+    state.fileName = name;
+    state.sheetW = w;
+    state.sheetH = h;
+    state.pixels = new Uint8ClampedArray(pixels);
+    state.selected = [];
+    state.patch = null;
+    state.findInfo = null;
+    state.copyBox = null;
+    state.drag = null;
+    state.pastePos = { x: 0, y: 0 };
+    state.recolorBefore = null;
+    state.ops = [];
+    state.redo = [];
+    state.outlineColor = Core.defaultOutlineColor(state.pixels);
+    if (el.outlineHex) el.outlineHex.value = hexOf(state.outlineColor);
+    state.shadowColor = { r: 0, g: 0, b: 0 };
+    if (el.shadowHex) el.shadowHex.value = "#000000";
+    buildPalette();
+    el.section.hidden = false;
+    el.fw.value = String(w);
+    el.fh.value = String(h);
+    el.cols.value = "1";
+    applyGrid(false);
+    var next = sheetSnapshot();
+    pushOp({ kind: "newsheet", frames: [], saved: [], patch: null, prev: prev, next: next });
+    setTool("select");
+    setMessage(message, "ok");
+    renderRecolorPreview();
+    renderAll();
+    renderConvert();
   }
 
   /* ---------- keyboard nudge ---------- */
@@ -1052,6 +2049,62 @@
     el.palette = document.getElementById("sf-palette");
     el.hex = document.getElementById("sf-hex");
     el.brush = document.getElementById("sf-brush");
+    el.rDrop = document.getElementById("sf-recolor-drop");
+    el.rFile = document.getElementById("sf-recolor-file");
+    el.rHex = document.getElementById("sf-recolor-hex");
+    el.rAdd = document.getElementById("sf-recolor-add");
+    el.rPalette = document.getElementById("sf-recolor-palette");
+    el.rRun = document.getElementById("sf-recolor-run");
+    el.rRamp = document.getElementById("sf-recolor-ramp");
+    el.rNote = document.getElementById("sf-recolor-note");
+    el.rBefore = document.getElementById("sf-recolor-before");
+    el.rAfter = document.getElementById("sf-recolor-after");
+    el.rEmpty = document.getElementById("sf-recolor-empty");
+    el.outlineHex = document.getElementById("sf-outline-hex");
+    el.outlineStrength = document.getElementById("sf-outline-strength");
+    el.outlineOutside = document.getElementById("sf-outline-outside");
+    el.outlineInside = document.getElementById("sf-outline-inside");
+    el.shadowHex = document.getElementById("sf-shadow-hex");
+    el.shadowOffset = document.getElementById("sf-shadow-offset");
+    el.shadowSeethrough = document.getElementById("sf-shadow-seethrough");
+    el.shadowBlur = document.getElementById("sf-shadow-blur");
+    el.shadowAdd = document.getElementById("sf-shadow-add");
+    el.animFw = document.getElementById("sf-anim-fw");
+    el.animFh = document.getElementById("sf-anim-fh");
+    el.animCols = document.getElementById("sf-anim-cols");
+    el.animRows = document.getElementById("sf-anim-rows");
+    el.animUseGrid = document.getElementById("sf-anim-use-grid");
+    el.animRange = document.getElementById("sf-anim-range");
+    el.animFps = document.getElementById("sf-anim-fps");
+    el.animPlay = document.getElementById("sf-anim-play");
+    el.animBg = document.getElementById("sf-anim-bg");
+    el.animBgColor = document.getElementById("sf-anim-bg-color");
+    el.animScrub = document.getElementById("sf-anim-scrub");
+    el.animFrameLabel = document.getElementById("sf-anim-frame-label");
+    el.animNote = document.getElementById("sf-anim-note");
+    el.animMain = document.getElementById("sf-anim-main");
+    el.animStrip = document.getElementById("sf-anim-strip");
+    el.psDrop = document.getElementById("ps-drop");
+    el.psInput = document.getElementById("ps-input");
+    el.psMsg = document.getElementById("ps-message");
+    el.psWidth = document.getElementById("ps-width");
+    el.psMode = document.getElementById("ps-mode");
+    el.psContrast = document.getElementById("ps-contrast");
+    el.psContrastVal = document.getElementById("ps-contrast-val");
+    el.psRembg = document.getElementById("ps-rembg");
+    el.psBgColor = document.getElementById("ps-bg-color");
+    el.psPick = document.getElementById("ps-pick");
+    el.psTol = document.getElementById("ps-tol");
+    el.psTolVal = document.getElementById("ps-tol-val");
+    el.psOutline = document.getElementById("ps-outline");
+    el.psMeta = document.getElementById("ps-meta");
+    el.psEmpty = document.getElementById("ps-empty");
+    el.psPreviews = document.getElementById("ps-previews");
+    el.psSource = document.getElementById("ps-source");
+    el.psSprite = document.getElementById("ps-sprite");
+    el.psGrass = document.getElementById("ps-grass");
+    el.psSend = document.getElementById("ps-send");
+    el.psDownload = document.getElementById("ps-download");
     if (!el.msg || !el.canvas) return;
 
     el.dropzone.addEventListener("click", function () { el.fileInput.click(); });
@@ -1109,6 +2162,121 @@
       });
     }
     if (el.brush) el.brush.addEventListener("change", function () { renderToolNote(); });
+
+    if (el.rDrop && el.rFile) {
+      el.rDrop.addEventListener("click", function () { el.rFile.click(); });
+      el.rDrop.addEventListener("keydown", function (e) {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); el.rFile.click(); }
+      });
+      ["dragenter", "dragover"].forEach(function (type) {
+        el.rDrop.addEventListener(type, function (e) { e.preventDefault(); el.rDrop.classList.add("is-drag"); });
+      });
+      ["dragleave", "dragend"].forEach(function (type) {
+        el.rDrop.addEventListener(type, function () { el.rDrop.classList.remove("is-drag"); });
+      });
+      el.rDrop.addEventListener("drop", function (e) {
+        e.preventDefault();
+        el.rDrop.classList.remove("is-drag");
+        var file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (file) loadPaletteFile(file);
+      });
+      el.rFile.addEventListener("change", function () {
+        if (el.rFile.files && el.rFile.files[0]) loadPaletteFile(el.rFile.files[0]);
+        el.rFile.value = "";
+      });
+    }
+    if (el.rAdd && el.rHex) {
+      el.rAdd.addEventListener("click", addTargetColor);
+      el.rHex.addEventListener("keydown", function (e) {
+        if (e.key === "Enter") { e.preventDefault(); addTargetColor(); }
+      });
+    }
+    if (el.rRamp) el.rRamp.addEventListener("change", function () { renderRecolorPreview(); });
+    if (el.rRun) el.rRun.addEventListener("click", runRecolor);
+    if (el.outlineHex) {
+      el.outlineHex.value = hexOf(state.outlineColor);
+      el.outlineHex.addEventListener("change", onOutlineHexChange);
+      el.outlineHex.addEventListener("keydown", function (e) {
+        if (e.key === "Enter") { e.preventDefault(); onOutlineHexChange(); }
+      });
+    }
+    if (el.outlineOutside) el.outlineOutside.addEventListener("click", function () { outlineFrames("outside"); });
+    if (el.outlineInside) el.outlineInside.addEventListener("click", function () { outlineFrames("inside"); });
+    if (el.shadowHex) {
+      el.shadowHex.addEventListener("change", onShadowHexChange);
+      el.shadowHex.addEventListener("keydown", function (e) {
+        if (e.key === "Enter") { e.preventDefault(); onShadowHexChange(); }
+      });
+    }
+    if (el.shadowAdd) el.shadowAdd.addEventListener("click", shadowFrames);
+    if (el.animFw) {
+      [el.animFw, el.animFh, el.animCols, el.animRows].forEach(function (input) {
+        input.addEventListener("change", applyAnimGridInputs);
+      });
+      if (el.animUseGrid) {
+        el.animUseGrid.addEventListener("click", function () {
+          if (!state.loaded) return;
+          syncAnimGridFromSheet();
+          renderAnim();
+        });
+      }
+      if (el.animRange) el.animRange.addEventListener("change", renderAnim);
+      if (el.animFps) {
+        el.animFps.value = "8";
+        el.animFps.addEventListener("change", onAnimFpsChange);
+      }
+      if (el.animPlay) el.animPlay.addEventListener("click", toggleAnim);
+      if (el.animScrub) el.animScrub.addEventListener("input", onAnimScrub);
+      if (el.animBg) el.animBg.addEventListener("change", onAnimBgChange);
+      if (el.animBgColor) {
+        el.animBgColor.addEventListener("input", onAnimBgChange);
+        el.animBgColor.addEventListener("change", onAnimBgChange);
+      }
+    }
+    if (el.psDrop && el.psInput) {
+      el.psDrop.addEventListener("click", function () { el.psInput.click(); });
+      el.psDrop.addEventListener("keydown", function (e) {
+        if (e.key === "Enter" || e.key === " ") { e.preventDefault(); el.psInput.click(); }
+      });
+      el.psInput.addEventListener("change", function () {
+        if (el.psInput.files && el.psInput.files[0]) loadConvertFile(el.psInput.files[0]);
+        el.psInput.value = "";
+      });
+      ["dragenter", "dragover"].forEach(function (type) {
+        el.psDrop.addEventListener(type, function (e) { e.preventDefault(); el.psDrop.classList.add("is-drag"); });
+      });
+      ["dragleave", "dragend"].forEach(function (type) {
+        el.psDrop.addEventListener(type, function () { el.psDrop.classList.remove("is-drag"); });
+      });
+      el.psDrop.addEventListener("drop", function (e) {
+        e.preventDefault();
+        el.psDrop.classList.remove("is-drag");
+        var file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+        if (file) loadConvertFile(file);
+      });
+    }
+    if (el.psWidth) {
+      el.psWidth.addEventListener("change", renderConvert);
+      el.psWidth.addEventListener("keydown", function (e) {
+        if (e.key === "Enter") { e.preventDefault(); renderConvert(); }
+      });
+    }
+    [el.psMode, el.psRembg, el.psBgColor, el.psOutline].forEach(function (inp) {
+      if (!inp) return;
+      inp.addEventListener("change", renderConvert);
+      if (inp.type === "color") inp.addEventListener("input", renderConvert);
+    });
+    [el.psContrast, el.psTol].forEach(function (inp) {
+      if (inp) inp.addEventListener("input", renderConvert);
+    });
+    if (el.psPick) el.psPick.addEventListener("click", onConvertPickClick);
+    if (el.psSource) el.psSource.addEventListener("click", onConvertSourceClick);
+    if (el.psSend) el.psSend.addEventListener("click", sendConvertToSprite);
+    if (el.psDownload) el.psDownload.addEventListener("click", downloadConvert);
+
+    renderTargetPalette();
+    renderRecolorPreview();
+    renderConvert();
     el.exportBtn.addEventListener("click", exportPng);
     el.applyAll.addEventListener("click", applyToWholeSheet);
     el.findAll.addEventListener("click", findOnAllFrames);

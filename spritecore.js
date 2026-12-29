@@ -497,6 +497,443 @@
     return out;
   }
 
+  /* ---- recolour a sheet to a palette ---- */
+
+  function normPalette(palette) {
+    var out = [], seen = {};
+    if (!palette) return out;
+    for (var i = 0; i < palette.length; i++) {
+      var c = palette[i];
+      if (!c) continue;
+      var r = clampByte(Number(c.r) || 0), g = clampByte(Number(c.g) || 0), b = clampByte(Number(c.b) || 0);
+      var key = (r << 16) | (g << 8) | b;
+      if (seen[key]) continue;
+      seen[key] = true;
+      out.push({ r: r, g: g, b: b });
+    }
+    return out;
+  }
+
+  /* Unique opaque colours of a small palette image, in image order. */
+  function colorsFromImage(data, max) {
+    var limit = max || 256;
+    var out = [], seen = {};
+    for (var i = 0; i + 3 < data.length; i += 4) {
+      if (data[i + 3] < 128) continue;
+      var key = (data[i] << 16) | (data[i + 1] << 8) | data[i + 2];
+      if (seen[key]) continue;
+      seen[key] = true;
+      out.push({ r: data[i], g: data[i + 1], b: data[i + 2] });
+      if (out.length >= limit) break;
+    }
+    return out;
+  }
+
+  function nearestColor(r, g, b, pal) {
+    var best = pal[0], bestD = Infinity;
+    for (var i = 0; i < pal.length; i++) {
+      var dr = r - pal[i].r, dg = g - pal[i].g, db = b - pal[i].b;
+      var d = dr * dr + dg * dg + db * db;
+      if (d < bestD) { bestD = d; best = pal[i]; }
+    }
+    return best;
+  }
+
+  /* Plain recolour: every non-transparent pixel goes to the nearest palette colour. */
+  function recolorNearest(data, palette) {
+    var pal = normPalette(palette);
+    var out = new Uint8ClampedArray(data);
+    if (!pal.length) return out;
+    var cache = {};
+    for (var i = 0; i < data.length; i += 4) {
+      var a = data[i + 3];
+      if (a === 0) {
+        out[i] = 0; out[i + 1] = 0; out[i + 2] = 0; out[i + 3] = 0;
+        continue;
+      }
+      var r = data[i], g = data[i + 1], b = data[i + 2];
+      var key = (r << 16) | (g << 8) | b;
+      var c = cache[key];
+      if (!c) { c = nearestColor(r, g, b, pal); cache[key] = c; }
+      out[i] = c.r; out[i + 1] = c.g; out[i + 2] = c.b;
+      out[i + 3] = a;
+    }
+    return out;
+  }
+
+  /* ---- ramp (shade) recolour ---- */
+
+  var RAMP_HUE_GAP = 45; // colours whose hues differ by more than this start a new ramp
+
+  function colorKey(c) { return (c.r << 16) | (c.g << 8) | c.b; }
+  function lumOf(c) { return 0.299 * c.r + 0.587 * c.g + 0.114 * c.b; }
+
+  function rgbToHsl(r, g, b) {
+    var max = Math.max(r, g, b), min = Math.min(r, g, b);
+    var d = max - min;
+    var h = 0;
+    if (d !== 0) {
+      if (max === r) h = ((g - b) / d + (g < b ? 6 : 0));
+      else if (max === g) h = ((b - r) / d + 2);
+      else h = ((r - g) / d + 4);
+      h *= 60;
+    }
+    var s = max === 0 ? 0 : d / max;
+    return { h: h, s: s, l: (max + min) / 510, chroma: d };
+  }
+
+  function sortByLum(colors) {
+    return colors.slice().sort(function (a, b) {
+      var d = lumOf(a) - lumOf(b);
+      if (d !== 0) return d;
+      return colorKey(a) - colorKey(b);
+    });
+  }
+
+  function circularMeanHue(hues) {
+    var sx = 0, sy = 0;
+    for (var i = 0; i < hues.length; i++) {
+      var rad = hues[i] * Math.PI / 180;
+      sx += Math.cos(rad); sy += Math.sin(rad);
+    }
+    var deg = Math.atan2(sy, sx) * 180 / Math.PI;
+    return deg < 0 ? deg + 360 : deg;
+  }
+
+  /*
+   * Group colours into colour-family ramps. Near-grey colours make one neutral
+   * ramp (hue -1). Other colours are sorted by hue; hues more than 45 degrees
+   * apart start a new ramp. Each ramp is sorted dark to light.
+   */
+  function buildRamps(colors) {
+    var neutral = [], chromatic = [];
+    for (var i = 0; i < colors.length; i++) {
+      var c = colors[i];
+      var hsl = rgbToHsl(c.r, c.g, c.b);
+      if (hsl.chroma < 24 || hsl.s < 0.15) neutral.push(c);
+      else chromatic.push({ c: c, h: hsl.h });
+    }
+    var ramps = [];
+    if (neutral.length) ramps.push({ hue: -1, colors: sortByLum(neutral) });
+    if (chromatic.length) {
+      chromatic.sort(function (a, b) { return a.h - b.h || colorKey(a.c) - colorKey(b.c); });
+      var n = chromatic.length;
+      var start = 0;
+      if (n > 1) {
+        var maxGap = -1;
+        for (var k = 0; k < n; k++) {
+          var nextH = chromatic[(k + 1) % n].h + (k === n - 1 ? 360 : 0);
+          var gap = nextH - chromatic[k].h;
+          if (gap > maxGap) { maxGap = gap; start = (k + 1) % n; }
+        }
+      }
+      var items = [];
+      for (var m = 0; m < n; m++) {
+        var idx = (start + m) % n;
+        items.push({ c: chromatic[idx].c, h: chromatic[idx].h + (idx < start ? 360 : 0), rawH: chromatic[idx].h });
+      }
+      var groups = [], cur = [];
+      for (var t = 0; t < items.length; t++) {
+        if (t > 0 && items[t].h - items[t - 1].h > RAMP_HUE_GAP) { groups.push(cur); cur = []; }
+        cur.push(items[t]);
+      }
+      if (cur.length) groups.push(cur);
+      for (var g = 0; g < groups.length; g++) {
+        var grp = groups[g];
+        ramps.push({
+          hue: circularMeanHue(grp.map(function (x) { return x.rawH; })),
+          colors: sortByLum(grp.map(function (x) { return x.c; }))
+        });
+      }
+    }
+    ramps.sort(function (a, b) {
+      if (a.hue !== b.hue) return a.hue - b.hue;
+      return lumOf(a.colors[0] || { r: 0, g: 0, b: 0 }) - lumOf(b.colors[0] || { r: 0, g: 0, b: 0 });
+    });
+    return ramps;
+  }
+
+  /*
+   * Ramp recolour: build ramps for the sheet colours and for the palette,
+   * pair the ramps in hue order, then map each shade step to the matching
+   * step of its palette ramp. Light sheet steps go to light palette steps,
+   * dark to dark. A ramp with one sheet colour takes the palette step with the
+   * nearest brightness.
+   */
+  function recolorRamp(data, palette) {
+    var pal = normPalette(palette);
+    var out = new Uint8ClampedArray(data);
+    if (!pal.length) return out;
+
+    var sheetColors = [], seen = {};
+    for (var i = 0; i < data.length; i += 4) {
+      if (data[i + 3] === 0) continue;
+      var key = (data[i] << 16) | (data[i + 1] << 8) | data[i + 2];
+      if (seen[key]) continue;
+      seen[key] = true;
+      sheetColors.push({ r: data[i], g: data[i + 1], b: data[i + 2] });
+    }
+    if (!sheetColors.length) return out;
+
+    var sheetRamps = buildRamps(sheetColors);
+    var palRamps = buildRamps(pal);
+    var map = {};
+    for (var s = 0; s < sheetRamps.length; s++) {
+      var sc = sheetRamps[s].colors;
+      var pi = Math.min(palRamps.length - 1, Math.floor(s * palRamps.length / sheetRamps.length));
+      var pc = palRamps[pi].colors;
+      for (var j = 0; j < sc.length; j++) {
+        var target;
+        if (sc.length === 1) {
+          var best = pc[0], bestD = Infinity;
+          for (var m = 0; m < pc.length; m++) {
+            var d = Math.abs(lumOf(pc[m]) - lumOf(sc[j]));
+            if (d < bestD) { bestD = d; best = pc[m]; }
+          }
+          target = best;
+        } else {
+          var ti = Math.round(j * (pc.length - 1) / (sc.length - 1));
+          target = pc[ti];
+        }
+        map[colorKey(sc[j])] = target;
+      }
+    }
+
+    for (var p = 0; p < data.length; p += 4) {
+      var a = data[p + 3];
+      if (a === 0) {
+        out[p] = 0; out[p + 1] = 0; out[p + 2] = 0; out[p + 3] = 0;
+        continue;
+      }
+      var pk = (data[p] << 16) | (data[p + 1] << 8) | data[p + 2];
+      var tc = map[pk] || nearestColor(data[p], data[p + 1], data[p + 2], pal);
+      out[p] = tc.r; out[p + 1] = tc.g; out[p + 2] = tc.b;
+      out[p + 3] = a;
+    }
+    return out;
+  }
+
+  /* ---- 1 pixel sprite outline ---- */
+
+  /*
+   * Default outline colour: a dark version (25% brightness) of the average
+   * opaque colour of the sheet. Pure black when the sheet has no opaque pixel.
+   */
+  function defaultOutlineColor(data) {
+    var r = 0, g = 0, b = 0, n = 0;
+    for (var i = 0; i + 3 < data.length; i += 4) {
+      if (data[i + 3] === 0) continue;
+      r += data[i]; g += data[i + 1]; b += data[i + 2];
+      n++;
+    }
+    if (!n) return { r: 0, g: 0, b: 0 };
+    return {
+      r: clampByte(r / n * 0.25),
+      g: clampByte(g / n * 0.25),
+      b: clampByte(b / n * 0.25)
+    };
+  }
+
+  /*
+   * Draw a 1 pixel outline inside one frame rectangle.
+   * mode: "outside" adds outline pixels in empty space next to the shape
+   *       (the shape itself does not change);
+   *       "inside" covers the outermost shape pixels that touch empty space.
+   * color: { r, g, b }; alpha: 0..255 outline alpha (255 opaque, 128 soft).
+   *
+   * A shape pixel is any pixel with alpha > 0. Fully transparent pixels stay
+   * clear unless an outside outline is placed on them.
+   *
+   * Frame border rule: if the shape touches a frame side, that side is cut off.
+   * No outline pixel is placed on that border side (outside mode), and shape
+   * pixels on that border side are left alone (inside mode).
+   *
+   * Returns the number of pixels written. Works in place on data.
+   */
+  function outlineFrame(data, sheetW, sheetH, rect, mode, color, alpha) {
+    var x0 = Math.max(0, rect.x | 0), y0 = Math.max(0, rect.y | 0);
+    var x1 = Math.min(sheetW, (rect.x | 0) + (rect.w | 0));
+    var y1 = Math.min(sheetH, (rect.y | 0) + (rect.h | 0));
+    var fw = x1 - x0, fh = y1 - y0;
+    if (fw <= 0 || fh <= 0) return 0;
+    if (mode !== "inside") mode = "outside";
+    var cr = clampByte(color && color.r !== undefined ? color.r : 0);
+    var cg = clampByte(color && color.g !== undefined ? color.g : 0);
+    var cb = clampByte(color && color.b !== undefined ? color.b : 0);
+    var ca = clampByte(alpha === undefined ? 255 : alpha);
+
+    // Read the old shape first, so newly added outline pixels are not used as shape.
+    var shape = new Uint8Array(fw * fh);
+    var lx, ly, i;
+    for (ly = 0; ly < fh; ly++) {
+      for (lx = 0; lx < fw; lx++) {
+        i = ((y0 + ly) * sheetW + (x0 + lx)) * 4;
+        shape[ly * fw + lx] = data[i + 3] > 0 ? 1 : 0;
+      }
+    }
+
+    // Which frame sides does the shape touch? Those sides are cut off.
+    var touchTop = false, touchBottom = false, touchLeft = false, touchRight = false;
+    for (lx = 0; lx < fw; lx++) {
+      if (shape[lx]) touchTop = true;
+      if (shape[(fh - 1) * fw + lx]) touchBottom = true;
+    }
+    for (ly = 0; ly < fh; ly++) {
+      if (shape[ly * fw]) touchLeft = true;
+      if (shape[ly * fw + fw - 1]) touchRight = true;
+    }
+
+    var written = 0;
+    for (ly = 0; ly < fh; ly++) {
+      for (lx = 0; lx < fw; lx++) {
+        var here = shape[ly * fw + lx];
+        var edge = false;
+        if (mode === "outside") {
+          if (here) continue;
+          if (lx > 0 && shape[ly * fw + lx - 1]) edge = true;
+          if (lx < fw - 1 && shape[ly * fw + lx + 1]) edge = true;
+          if (ly > 0 && shape[(ly - 1) * fw + lx]) edge = true;
+          if (ly < fh - 1 && shape[(ly + 1) * fw + lx]) edge = true;
+          if (!edge) continue;
+          // No outline along a frame border where the shape is cut off.
+          if (lx === 0 && touchLeft) continue;
+          if (lx === fw - 1 && touchRight) continue;
+          if (ly === 0 && touchTop) continue;
+          if (ly === fh - 1 && touchBottom) continue;
+        } else {
+          if (!here) continue;
+          if (lx > 0 && !shape[ly * fw + lx - 1]) edge = true;
+          if (lx < fw - 1 && !shape[ly * fw + lx + 1]) edge = true;
+          if (ly > 0 && !shape[(ly - 1) * fw + lx]) edge = true;
+          if (ly < fh - 1 && !shape[(ly + 1) * fw + lx]) edge = true;
+          if (!edge) continue;
+          // Shape pixels on the frame border are cut off; leave them alone.
+          if (lx === 0 && touchLeft) continue;
+          if (lx === fw - 1 && touchRight) continue;
+          if (ly === 0 && touchTop) continue;
+          if (ly === fh - 1 && touchBottom) continue;
+        }
+        var di = ((y0 + ly) * sheetW + (x0 + lx)) * 4;
+        data[di] = cr;
+        data[di + 1] = cg;
+        data[di + 2] = cb;
+        data[di + 3] = ca;
+        written++;
+      }
+    }
+    return written;
+  }
+
+  /*
+   * Add a drop shadow inside / below one frame rectangle, built from the
+   * frame's own shape.
+   *
+   * color: { r, g, b }; alpha: 0..255 base shadow alpha.
+   * offset: how many pixels the shadow sits below the shape (default 2).
+   * blur: 1 or 2 pixels of soft edge on the shadow (default 1).
+   * below: extra sheet rows allowed below the frame (0 when the next frame
+   *        row starts there). The shadow is clipped to the sheet and to
+   *        rect.x .. rect.x + rect.w - 1 horizontally.
+   *
+   * Shape: every pixel with alpha > 0 in the frame. The silhouette is squashed
+   * vertically to one quarter of its height (rounded, at least 1 px), anchored
+   * at the feet (the lowest shape pixel) and moved down by offset. Horizontal
+   * positions stay the same. Shadow pixels are only written where the frame
+   * pixel is fully transparent (alpha 0), so the sprite is never painted over.
+   * Soft edge: outside the solid shadow, alpha falls off linearly over blur
+   * pixels: factor = (blur + 1 - d) / (blur + 1) for Chebyshev distance d.
+   *
+   * Returns { written, clipped }. clipped is true when a visible shadow pixel
+   * would fall below the allowed bottom (frame bottom + below, clipped to the
+   * sheet) and was left out. Works in place on data.
+   */
+  function shadowFrame(data, sheetW, sheetH, rect, color, alpha, offset, blur, below) {
+    var x0 = Math.max(0, rect.x | 0), y0 = Math.max(0, rect.y | 0);
+    var x1 = Math.min(sheetW, (rect.x | 0) + (rect.w | 0));
+    var y1 = Math.min(sheetH, (rect.y | 0) + (rect.h | 0));
+    var fw = x1 - x0, fh = y1 - y0;
+    if (fw <= 0 || fh <= 0) return { written: 0, clipped: false };
+    offset = Math.max(0, Math.floor(Number(offset) || 0));
+    blur = Math.floor(Number(blur) || 0);
+    if (blur < 0) blur = 0;
+    if (blur > 8) blur = 8;
+    below = Math.max(0, Math.floor(Number(below) || 0));
+    var cr = clampByte(color && color.r !== undefined ? color.r : 0);
+    var cg = clampByte(color && color.g !== undefined ? color.g : 0);
+    var cb = clampByte(color && color.b !== undefined ? color.b : 0);
+    var ca = clampByte(alpha === undefined ? 153 : alpha);
+
+    // Find the solid shape bounds inside the frame (local coords).
+    var minX = fw, maxX = -1, minY = fh, maxY = -1;
+    for (var ly = 0; ly < fh; ly++) {
+      for (var lx = 0; lx < fw; lx++) {
+        var si = ((y0 + ly) * sheetW + x0 + lx) * 4;
+        if (data[si + 3] === 0) continue;
+        if (lx < minX) minX = lx;
+        if (lx > maxX) maxX = lx;
+        if (ly < minY) minY = ly;
+        if (ly > maxY) maxY = ly;
+      }
+    }
+    if (maxX < 0) return { written: 0, clipped: false };
+
+    // Squash the whole silhouette flat, anchored at the feet, then offset down.
+    var shapeH = maxY - minY + 1;
+    var bandH = Math.max(1, Math.round(shapeH * 0.25));
+    var bandTop = maxY + offset - bandH + 1;
+    var bandBottom = maxY + offset;
+    var allowedH = Math.min(sheetH - y0, fh + below);
+    if (allowedH < 1) allowedH = 1;
+    var maskH = Math.max(allowedH, bandBottom + 1);
+    var mask = new Uint8Array(fw * maskH);
+    for (ly = minY; ly <= maxY; ly++) {
+      var rel = ly - minY;
+      var sy = bandTop + Math.min(bandH - 1, Math.floor(rel * bandH / shapeH));
+      if (sy < 0) sy = 0;
+      for (lx = minX; lx <= maxX; lx++) {
+        var pix = ((y0 + ly) * sheetW + x0 + lx) * 4;
+        if (data[pix + 3] !== 0) mask[sy * fw + lx] = 1;
+      }
+    }
+
+    var written = 0, clipped = false;
+    var yStart = Math.max(0, bandTop - blur);
+    var yEnd = bandBottom + blur;
+    for (sy = yStart; sy <= yEnd; sy++) {
+      for (lx = 0; lx < fw; lx++) {
+        var best = blur + 1;
+        for (var dy = -blur; dy <= blur; dy++) {
+          var my = sy + dy;
+          if (my < 0 || my >= maskH) continue;
+          var ady = dy < 0 ? -dy : dy;
+          if (ady >= best) continue;
+          for (var dx = -blur; dx <= blur; dx++) {
+            var mx = lx + dx;
+            if (mx < 0 || mx >= fw) continue;
+            if (!mask[my * fw + mx]) continue;
+            var adx = dx < 0 ? -dx : dx;
+            var d = adx > ady ? adx : ady;
+            if (d < best) best = d;
+          }
+        }
+        if (best > blur) continue;
+        var a = best === 0 ? ca : Math.round(ca * (blur + 1 - best) / (blur + 1));
+        if (a < 1) continue;
+        if (sy >= allowedH) { clipped = true; continue; }
+        var sheetY = y0 + sy, sheetX = x0 + lx;
+        if (sheetY < 0 || sheetY >= sheetH || sheetX < 0 || sheetX >= sheetW) { clipped = true; continue; }
+        var di = (sheetY * sheetW + sheetX) * 4;
+        if (data[di + 3] !== 0) continue; // never paint over the sprite or any solid pixel
+        data[di] = cr;
+        data[di + 1] = cg;
+        data[di + 2] = cb;
+        data[di + 3] = a;
+        written++;
+      }
+    }
+    return { written: written, clipped: clipped };
+  }
+
   var api = {
     crc32: crc32,
     adler32: adler32,
@@ -513,6 +950,13 @@
     findBestSpots: findBestSpots,
     copyPatch: copyPatch,
     flipRect: flipRect,
+    colorsFromImage: colorsFromImage,
+    recolorNearest: recolorNearest,
+    recolorRamp: recolorRamp,
+    buildRamps: buildRamps,
+    defaultOutlineColor: defaultOutlineColor,
+    outlineFrame: outlineFrame,
+    shadowFrame: shadowFrame,
     stampPatch: stampPatch,
     saveRect: saveRect,
     restoreRect: restoreRect,

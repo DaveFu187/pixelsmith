@@ -33,10 +33,25 @@
   }
 
   /*
+   * Tiled flip bits for an orientation code (mapedit.js uses the same 3 bits:
+   * 1 = left-right, 2 = up-down, 4 = diagonal). Tiled does the diagonal flip
+   * first, then horizontal, then vertical, which is also what mapedit.js does.
+   */
+  function orientationFlags(code) {
+    var bits = 0;
+    if (code & 1) bits |= 0x80000000;
+    if (code & 2) bits |= 0x40000000;
+    if (code & 4) bits |= 0x20000000;
+    return bits >>> 0;
+  }
+
+  /*
    * Put every cell's tile on one of the two layers.
    * gid = tile index + firstgid (firstgid is always 1 here), 0 = empty cell.
+   * When flips is given, the cell's Tiled flip bits are ORed into the gid.
+   * The layer choice uses the plain tile index, without the flip bits.
    */
-  function splitLayers(tiles, roles, width, height, ground) {
+  function splitLayers(tiles, roles, width, height, ground, flips) {
     var n = width * height;
     var groundLayer = new Array(n);
     var pathLayer = new Array(n);
@@ -44,6 +59,7 @@
       var tileIndex = tiles[i];
       var role = String(roles[tileIndex] || "");
       var gid = tileIndex + 1;
+      if (flips && flips[i]) gid = (gid | orientationFlags(flips[i])) >>> 0;
       if (role.indexOf(ground + "-") === 0) {
         groundLayer[i] = gid;
         pathLayer[i] = 0;
@@ -67,7 +83,7 @@
 
   function makeTmx(opts) {
     var w = opts.width, h = opts.height, ts = opts.tileSize;
-    var split = splitLayers(opts.tiles, opts.roles, w, h, opts.ground === "dirt" ? "dirt" : "grass");
+    var split = splitLayers(opts.tiles, opts.roles, w, h, opts.ground === "dirt" ? "dirt" : "grass", opts.flips);
     var tsxName = opts.tsxName || "tileset.tsx";
     var groundName = opts.groundLayerName || "Ground";
     var pathName = opts.pathLayerName || "Paths";
@@ -204,7 +220,7 @@
 
   /*
    * opts: { seed, width, height, tileSize, tileCount, columns, imageWidth,
-   *         imageHeight, tiles, roles, ground, pngBytes }
+   *         imageHeight, tiles, roles, flips, ground, pngBytes }
    */
   function buildExport(opts) {
     var tmxName = "map.tmx";
@@ -218,6 +234,7 @@
       tileSize: opts.tileSize,
       tiles: opts.tiles,
       roles: opts.roles,
+      flips: opts.flips,
       ground: opts.ground,
       tsxName: tsxName
     });
@@ -245,6 +262,7 @@
 
   var api = {
     xmlEscape: xmlEscape,
+    orientationFlags: orientationFlags,
     splitLayers: splitLayers,
     makeTmx: makeTmx,
     makeTsx: makeTsx,

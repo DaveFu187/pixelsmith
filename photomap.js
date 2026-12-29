@@ -1,0 +1,567 @@
+/*
+ * PixelSmith photo to map. No DOM here, so Node can test it alone.
+ *
+ * It turns a photo into a map grid and tile choices:
+ *  1. Cut the photo into a cell grid. The cell count comes from the chosen
+ *     cells wide and the photo shape (a 1600 x 960 photo at 32 px and 50
+ *     cells wide makes a 50 x 30 map).
+ *  2. Find up to two main colours in each photo cell and in each tile.
+ *  3. Score every tile with plain RGB distance. The score averages two
+ *     directions: each photo colour to its nearest tile colour, and each
+ *     tile colour to its nearest photo colour. The weights are the share of
+ *     pixels in each main colour, so busy cells care most about their two
+ *     biggest colours.
+ *  4. Skip tiles with mostly clear pixels (props and cut-out edge tiles) and
+ *     edge/corner role tiles on flat ground. They are only allowed when the
+ *     cell is near a colour edge or on a dark line.
+ *  5. Use the seed and jitter amount to add a small random offset to the
+ *     scores, so close tiles can swap and a new seed can pick a new mix.
+ *  6. Run the same blended edge pass as seed maps on the joins (edge tiles
+ *     on straight joins; corners too for "strong"), using MapTiles.
+ */
+(function (root) {
+  "use strict";
+
+  var MapTiles = root.PixelSmithMapTiles ||
+    (typeof require === "function" ? require("./maptiles.js") : null);
+
+  var ALPHA_CUT = 128;       // pixels below this alpha count as clear
+  var CLEAR_PROP = 0.5;      // half clear or more = prop / cut-out edge tile
+  var EDGE_DIFF = 70;        // RGB distance between neighbours that counts as an edge
+  var DARK_LUM = 85;         // average cell brightness under this = dark line
+  var DARK_FRAC = 0.2;       // or this share of very dark pixels
+  var DARK_PIXEL = 60;       // pixel brightness under this counts as very dark
+  var SECOND_SHARE = 0.12;   // second main colour must hold this share of pixels
+  var TOL = 64;              // RGB distance that counts as the same colour family
+  var TOL2 = TOL * TOL;
+  var JITTER_SCALE = 150;    // 100% jitter can add up to this much RGB distance
+  var SAMPLE_MAX = 28;       // samples per side for large photo cells
+  var MAX_SIDE = 200;        // same map side limit as the seed maps
+
+  function clamp(n, lo, hi) {
+    if (n < lo) return lo;
+    if (n > hi) return hi;
+    return n;
+  }
+
+  function hashSeed(str) {
+    str = String(str);
+    var h = 2166136261 >>> 0;
+    for (var i = 0; i < str.length; i++) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+  }
+
+  function mulberry32(a) {
+    return function () {
+      a |= 0;
+      a = (a + 0x6D2B79F5) | 0;
+      var t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function rgbDist(a, b) {
+    var dr = a.r - b.r, dg = a.g - b.g, db = a.b - b.b;
+    return Math.sqrt(dr * dr + dg * dg + db * db);
+  }
+
+  /*
+   * Cell count for a photo and a chosen cells wide.
+   * The height follows the photo shape. A missing or bad cells wide value
+   * falls back to one cell per tileset tile across the photo.
+   */
+  function cellGrid(photoW, photoH, tileSize, cellsW) {
+    photoW = Math.max(1, Math.floor(photoW) || 1);
+    photoH = Math.max(1, Math.floor(photoH) || 1);
+    tileSize = tileSize > 0 ? tileSize : 32;
+    var n = Number(cellsW);
+    var cols;
+    if (!isFinite(n) || n < 1) {
+      cols = Math.round(photoW / tileSize);
+    } else {
+      cols = Math.round(n);
+    }
+    cols = clamp(cols, 1, MAX_SIDE);
+    var rows = Math.round(cols * photoH / photoW);
+    rows = clamp(rows, 1, MAX_SIDE);
+    return { cols: cols, rows: rows };
+  }
+
+  function samplePixels(data, stride, x0, y0, rw, rh, step) {
+    var rs = [], gs = [], bs = [];
+    var lumSum = 0, dark = 0;
+    var y, x, i, r, g, b, lum;
+    for (y = y0; y < y0 + rh; y += step) {
+      for (x = x0; x < x0 + rw; x += step) {
+        i = (y * stride + x) * 4;
+        if (data[i + 3] < ALPHA_CUT) continue;
+        r = data[i];
+        g = data[i + 1];
+        b = data[i + 2];
+        rs.push(r);
+        gs.push(g);
+        bs.push(b);
+        lum = 0.299 * r + 0.587 * g + 0.114 * b;
+        lumSum += lum;
+        if (lum < DARK_PIXEL) dark++;
+      }
+    }
+    return { rs: rs, gs: gs, bs: bs, lumSum: lumSum, dark: dark, n: rs.length };
+  }
+
+  function binCentre(key) {
+    return {
+      r: ((key >> 8) & 15) * 16 + 8,
+      g: ((key >> 4) & 15) * 16 + 8,
+      b: (key & 15) * 16 + 8
+    };
+  }
+
+  /*
+   * Up to two main colours from sampled opaque pixels.
+   * Weight is the share of pixels in that colour family, normalised over
+   * the families that are kept.
+   */
+  function analyseSamples(s) {
+    var n = s.n;
+    if (!n) {
+      return { colours: [], lum: 0, darkFrac: 0, opaque: 0 };
+    }
+    var bins = {};
+    var i, key, r, g, b, bin, k;
+    for (i = 0; i < n; i++) {
+      r = s.rs[i]; g = s.gs[i]; b = s.bs[i];
+      key = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4);
+      bin = bins[key];
+      if (!bin) {
+        bin = { key: key, n: 0 };
+        bins[key] = bin;
+      }
+      bin.n++;
+    }
+
+    function gather(key, skip) {
+      var c = binCentre(key);
+      var cr = c.r, cg = c.g, cb = c.b;
+      var sr = 0, sg = 0, sb = 0, count = 0;
+      for (var j = 0; j < n; j++) {
+        var pr = s.rs[j], pg = s.gs[j], pb = s.bs[j];
+        if (skip) {
+          var er = pr - skip.r, eg = pg - skip.g, eb = pb - skip.b;
+          if (er * er + eg * eg + eb * eb <= TOL2) continue;
+        }
+        var dr = pr - cr, dg = pg - cg, db = pb - cb;
+        if (dr * dr + dg * dg + db * db > TOL2) continue;
+        sr += pr; sg += pg; sb += pb; count++;
+      }
+      if (!count) return null;
+      return {
+        r: Math.round(sr / count),
+        g: Math.round(sg / count),
+        b: Math.round(sb / count),
+        count: count
+      };
+    }
+
+    var top = null;
+    for (k in bins) {
+      if (!Object.prototype.hasOwnProperty.call(bins, k)) continue;
+      bin = bins[k];
+      if (!top || bin.n > top.n || (bin.n === top.n && bin.key < top.key)) top = bin;
+    }
+    var first = gather(top.key, null);
+    if (!first) {
+      // All samples fell outside the top bin's tolerance: use their mean.
+      var sr = 0, sg = 0, sb = 0;
+      for (i = 0; i < n; i++) { sr += s.rs[i]; sg += s.gs[i]; sb += s.bs[i]; }
+      first = { r: Math.round(sr / n), g: Math.round(sg / n), b: Math.round(sb / n), count: n };
+    }
+
+    var second = null;
+    var remBins = {};
+    for (i = 0; i < n; i++) {
+      if (rgbDist({ r: s.rs[i], g: s.gs[i], b: s.bs[i] }, first) <= TOL) continue;
+      r = s.rs[i]; g = s.gs[i]; b = s.bs[i];
+      key = ((r >> 4) << 8) | ((g >> 4) << 4) | (b >> 4);
+      bin = remBins[key];
+      if (!bin) {
+        bin = { key: key, n: 0 };
+        remBins[key] = bin;
+      }
+      bin.n++;
+    }
+    var top2 = null;
+    for (k in remBins) {
+      if (!Object.prototype.hasOwnProperty.call(remBins, k)) continue;
+      bin = remBins[k];
+      if (!top2 || bin.n > top2.n || (bin.n === top2.n && bin.key < top2.key)) top2 = bin;
+    }
+    if (top2) {
+      second = gather(top2.key, first);
+      if (second && second.count < n * SECOND_SHARE) second = null;
+    }
+
+    var colours = [];
+    var total = first.count + (second ? second.count : 0);
+    if (second && second.count > first.count) {
+      var tmp = first;
+      first = second;
+      second = tmp;
+    }
+    colours.push({ r: first.r, g: first.g, b: first.b, w: first.count / total });
+    if (second) {
+      colours.push({ r: second.r, g: second.g, b: second.b, w: second.count / total });
+    }
+
+    return {
+      colours: colours,
+      lum: s.lumSum / n,
+      darkFrac: s.dark / n,
+      opaque: n
+    };
+  }
+
+  /*
+   * Read every full tile from a sheet. The pixel part does not depend on the
+   * sort roles; generatePhotoMap applies the roles separately.
+   */
+  function buildTileProfiles(data, sheetW, sheetH, tileSize) {
+    tileSize = Math.floor(tileSize) || 32;
+    var cols = Math.floor(sheetW / tileSize);
+    var rows = Math.floor(sheetH / tileSize);
+    var profiles = [];
+    var cy, cx;
+    for (cy = 0; cy < rows; cy++) {
+      for (cx = 0; cx < cols; cx++) {
+        var s = samplePixels(data, sheetW, cx * tileSize, cy * tileSize, tileSize, tileSize, 1);
+        var total = tileSize * tileSize;
+        var clearFraction = (total - s.n) / total;
+        var info = analyseSamples(s);
+        profiles.push({
+          index: profiles.length,
+          cols: cols,
+          rows: rows,
+          clearFraction: clearFraction,
+          hasOpaque: s.n > 0,
+          colours: info.colours,
+          lum: info.lum,
+          darkFrac: info.darkFrac
+        });
+      }
+    }
+    return profiles;
+  }
+
+  function nearestDist(colour, list) {
+    var best = Infinity;
+    for (var i = 0; i < list.length; i++) {
+      var d = rgbDist(colour, list[i]);
+      if (d < best) best = d;
+    }
+    return best;
+  }
+
+  /*
+   * Simple RGB colour score: smaller is closer.
+   * Weighted average of photo main colours to the tile, and tile main
+   * colours back to the photo.
+   */
+  function scoreColours(photoColours, tileColours) {
+    if (!photoColours.length || !tileColours.length) return 1e9;
+    var i, sum = 0, wsum = 0;
+    for (i = 0; i < photoColours.length; i++) {
+      sum += photoColours[i].w * nearestDist(photoColours[i], tileColours);
+      wsum += photoColours[i].w;
+    }
+    var photoSide = wsum ? sum / wsum : 0;
+    sum = 0;
+    wsum = 0;
+    for (i = 0; i < tileColours.length; i++) {
+      sum += tileColours[i].w * nearestDist(tileColours[i], photoColours);
+      wsum += tileColours[i].w;
+    }
+    var tileSide = wsum ? sum / wsum : 0;
+    return 0.5 * photoSide + 0.5 * tileSide;
+  }
+
+  /* Neighbour mask and shape, the same cases MapTiles uses. */
+  var N = 1, E = 2, S = 4, W = 8;
+
+  function boundaryMask(grid, w, h, x, y) {
+    var cell = y * w + x;
+    var isP = grid[cell] === 1;
+    var mask = 0;
+    if (y > 0 && (grid[cell - w] === 1) !== isP) mask |= N;
+    if (x < w - 1 && (grid[cell + 1] === 1) !== isP) mask |= E;
+    if (y < h - 1 && (grid[cell + w] === 1) !== isP) mask |= S;
+    if (x > 0 && (grid[cell - 1] === 1) !== isP) mask |= W;
+    return mask;
+  }
+
+  function shapeForMask(mask) {
+    if (!mask) return "fill";
+    var count = 0;
+    if (mask & N) count++;
+    if (mask & E) count++;
+    if (mask & S) count++;
+    if (mask & W) count++;
+    if (count === 1) return "edge";
+    if (count === 2) {
+      if (mask === (N | S) || mask === (E | W)) return "edge";
+      return "corner";
+    }
+    if (count === 3) return "corner";
+    if (count === 4) return "corner";
+    return "fill";
+  }
+
+  /*
+   * Build the photo map.
+   * opts:
+   *   photo: { data, width, height } (ImageData or a plain object like it)
+   *   profiles: result of buildTileProfiles
+   *   roles: role per tile index (state.sort.roles)
+   *   roleIndex: result of MapTiles.buildRoleIndex
+   *   tileSize, cellsW, seed
+   *   ground ("grass" | "dirt"), path ("grass" | "dirt")
+   *   layers ("both" | "ground")
+   *   blend ("off" | "light" | "strong")
+   *   jitter (0 to 100)
+   * Returns { width, height, map, grid, tiles, notes }.
+   */
+  function generatePhotoMap(opts) {
+    opts = opts || {};
+    if (!opts.photo || !opts.photo.data) throw new Error("Photo pixels are missing.");
+    if (!opts.profiles) throw new Error("Tile profiles are missing.");
+
+    var photo = opts.photo;
+    var data = photo.data;
+    var pw = opts.photoWidth || photo.width;
+    var ph = opts.photoHeight || photo.height;
+    var tileSize = opts.tileSize > 0 ? opts.tileSize : 32;
+    var size = cellGrid(pw, ph, tileSize, opts.cellsW);
+    var w = size.cols, h = size.rows;
+    var n = w * h;
+    var x, y, cell;
+
+    var ground = opts.ground === "dirt" ? "dirt" : "grass";
+    var pathGround = opts.path === "grass" ? "grass" : "dirt";
+    var layersBoth = opts.layers !== "ground";
+    var seedText = opts.seed === undefined || opts.seed === null ? "" : String(opts.seed);
+    var jitter = Number(opts.jitter);
+    if (!isFinite(jitter)) jitter = 0;
+    jitter = clamp(jitter, 0, 100);
+    var blend = opts.blend === "off" ? "off" : opts.blend === "light" ? "light" : "strong";
+    var roles = opts.roles || null;
+    var hasRoles = !!(roles && roles.length);
+    var notes = [];
+    var noteSeen = {};
+
+    function addNote(text) {
+      if (noteSeen[text]) return;
+      noteSeen[text] = true;
+      notes.push(text);
+    }
+
+    /* 1. Main colours, brightness and dark share for every photo cell. */
+    var cells = new Array(n);
+    for (y = 0; y < h; y++) {
+      for (x = 0; x < w; x++) {
+        var x0 = Math.floor(x * pw / w);
+        var x1 = Math.floor((x + 1) * pw / w);
+        var y0 = Math.floor(y * ph / h);
+        var y1 = Math.floor((y + 1) * ph / h);
+        if (x1 <= x0) x1 = x0 + 1;
+        if (y1 <= y0) y1 = y0 + 1;
+        x0 = clamp(x0, 0, pw - 1);
+        y0 = clamp(y0, 0, ph - 1);
+        x1 = clamp(x1, x0 + 1, pw);
+        y1 = clamp(y1, y0 + 1, ph);
+        var rw = x1 - x0, rh = y1 - y0;
+        var step = Math.max(1, Math.floor(Math.min(rw, rh) / SAMPLE_MAX));
+        var sampled = samplePixels(data, pw, x0, y0, rw, rh, step);
+        var info = analyseSamples(sampled);
+        cells[y * w + x] = {
+          colours: info.colours,
+          lum: info.lum,
+          darkFrac: info.darkFrac,
+          nearEdge: false,
+          dark: info.lum < DARK_LUM || info.darkFrac >= DARK_FRAC
+        };
+      }
+    }
+
+    /* 2. Mark photo cells next to a clear colour edge. */
+    for (y = 0; y < h; y++) {
+      for (x = 0; x < w; x++) {
+        cell = y * w + x;
+        var ownCol = cells[cell].colours[0];
+        if (!ownCol) continue;
+        var near = false;
+        var self = cells[cell];
+        function checkNeighbour(nx, ny) {
+          if (near) return;
+          if (nx < 0 || nx >= w || ny < 0 || ny >= h) return;
+          var otherCol = cells[ny * w + nx].colours[0];
+          if (otherCol && rgbDist(ownCol, otherCol) >= EDGE_DIFF) near = true;
+        }
+        checkNeighbour(x - 1, y);
+        checkNeighbour(x + 1, y);
+        checkNeighbour(x, y - 1);
+        checkNeighbour(x, y + 1);
+        self.nearEdge = near;
+      }
+    }
+
+    /* 3. Tiles that this layer choice may use. */
+    var baseAllowed = [];
+    var i, p, role, parts, shape, isEdgeRole, isGroundRole, isPathRole;
+    for (i = 0; i < opts.profiles.length; i++) {
+      p = opts.profiles[i];
+      if (!p.hasOpaque) continue;
+      role = hasRoles ? String(roles[p.index] || "") : "";
+      if (hasRoles) {
+        parts = role.split("-");
+        shape = parts[1] || "";
+        isGroundRole = role.indexOf(ground + "-") === 0;
+        isPathRole = role.indexOf(pathGround + "-") === 0;
+        if (!isGroundRole && !(layersBoth && isPathRole)) continue;
+        isEdgeRole = shape === "edge" || shape === "corner";
+      } else {
+        isEdgeRole = false;
+      }
+      baseAllowed.push({
+        tileIndex: p.index,
+        profile: p,
+        role: role,
+        edgeRole: isEdgeRole
+      });
+    }
+    if (!baseAllowed.length) {
+      // Odd tilesets with no matching roles still get a map, not a crash.
+      for (i = 0; i < opts.profiles.length; i++) {
+        p = opts.profiles[i];
+        if (!p.hasOpaque) continue;
+        baseAllowed.push({ tileIndex: p.index, profile: p, role: "", edgeRole: false });
+      }
+      addNote("No " + ground + (layersBoth ? " or " + pathGround : "") + " tiles with pixels were found, so the photo map uses other sheet tiles.");
+    }
+    if (!baseAllowed.length) {
+      addNote("No tiles with pixels were found in the tileset.");
+    }
+
+    /* 4. Pick the closest tile for every cell, with prop/edge limits and jitter. */
+    var tiles = new Int32Array(n);
+    var noiseRange = (jitter / 100) * JITTER_SCALE;
+    var usedFallback = false;
+    for (y = 0; y < h; y++) {
+      for (x = 0; x < w; x++) {
+        cell = y * w + x;
+        var cinfo = cells[cell];
+        var allowSpecial = cinfo.nearEdge || cinfo.dark;
+        var cand = [];
+        for (i = 0; i < baseAllowed.length; i++) {
+          var b = baseAllowed[i];
+          if (!allowSpecial) {
+            if (b.edgeRole || b.profile.clearFraction >= CLEAR_PROP) continue;
+          }
+          cand.push(b);
+        }
+        if (!cand.length) {
+          cand = baseAllowed;
+          usedFallback = true;
+        }
+        if (!cand.length) {
+          tiles[cell] = 0;
+          continue;
+        }
+        if (!cinfo.colours.length) {
+          tiles[cell] = cand[0].tileIndex;
+          continue;
+        }
+        var rng = mulberry32(hashSeed(seedText + "|" + cell + "|" + x + "," + y));
+        var bestTile = cand[0].tileIndex;
+        var bestScore = Infinity;
+        for (i = 0; i < cand.length; i++) {
+          var sc = scoreColours(cinfo.colours, cand[i].profile.colours);
+          if (noiseRange > 0) sc += rng() * noiseRange;
+          if (sc < bestScore - 1e-9 ||
+              (Math.abs(sc - bestScore) <= 1e-9 && cand[i].tileIndex < bestTile)) {
+            bestScore = sc;
+            bestTile = cand[i].tileIndex;
+          }
+        }
+        tiles[cell] = bestTile;
+      }
+    }
+    if (usedFallback) {
+      addNote("The tileset has no plain fill tiles for some cells, so those flat cells use the closest edge or prop tile.");
+    }
+
+    /* 5. Grid: 0 = ground layer, 1 = path layer, from the picked tile roles. */
+    var grid = new Uint8Array(n);
+    for (i = 0; i < n; i++) {
+      if (hasRoles && String(roles[tiles[i]] || "").indexOf(pathGround + "-") === 0) {
+        grid[i] = 1;
+      }
+    }
+
+    /* 6. Blended edge pass on joins, using MapTiles like seed maps do. */
+    if (blend !== "off" && MapTiles && opts.roleIndex) {
+      for (y = 0; y < h; y++) {
+        for (x = 0; x < w; x++) {
+          cell = y * w + x;
+          var mask = boundaryMask(grid, w, h, x, y);
+          if (!mask) continue;
+          var wantShape = shapeForMask(mask);
+          if (blend === "light" && wantShape !== "edge") continue;
+          var ownGround = grid[cell] === 1 ? pathGround : ground;
+          var rep = MapTiles.chooseCellAt(grid, w, h, x, y, opts.roleIndex, { ground: ground, path: pathGround });
+          var repRole = hasRoles ? String(roles[rep] || "") : "";
+          var hasShape = !hasRoles || repRole.indexOf(ownGround + "-" + wantShape) === 0;
+          if (hasShape) {
+            tiles[cell] = rep;
+          } else {
+            addNote("No " + ownGround + " " + wantShape + " tiles in the sort, so photo tiles stay on the join.");
+          }
+        }
+      }
+    }
+
+    var map = {
+      seed: seedText,
+      width: w,
+      height: h,
+      grid: grid,
+      photo: true,
+      photoWidth: pw,
+      photoHeight: ph
+    };
+    return {
+      width: w,
+      height: h,
+      cols: w,
+      rows: h,
+      map: map,
+      grid: grid,
+      tiles: tiles,
+      notes: notes
+    };
+  }
+
+  var api = {
+    MAX_SIDE: MAX_SIDE,
+    cellGrid: cellGrid,
+    buildTileProfiles: buildTileProfiles,
+    generatePhotoMap: generatePhotoMap,
+    scoreColours: scoreColours,
+    rgbDist: rgbDist
+  };
+
+  root.PixelSmithPhotoMap = api;
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+})(typeof window !== "undefined" ? window : globalThis);

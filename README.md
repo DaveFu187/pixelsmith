@@ -3,7 +3,7 @@
 PixelSmith is a small pixel art tool for 2D top-down games.
 It runs as a plain web page. No install. No internet needed.
 
-Current state: step 13. The Map tab works (tileset loader, seeded map generator, tile sorter, labeling window, blended map drawing, brush fix, Tiled export). The Sprite tab has the manual part swap, the one-press whole-sheet apply, colour matching, a compressed PNG export, the part finder (Find on all frames), a draw mode (pencil, eraser, colour picker, brush 1 or 2 px), frame flip left-right and up-down, onion skin, and undo/redo. A small command line tool (`cli.js`) runs the map and sort core without a browser.
+Current state: step 22. The Map tab works (tileset loader, seeded map generator, photo to map, tile sorter, labeling window, blended map drawing, brush fix, box select with rotate and flip, Tiled export). The Sprite tab has the manual part swap, the one-press whole-sheet apply, colour matching, a compressed PNG export, the part finder (Find on all frames), a draw mode (pencil, eraser, colour picker, brush 1 or 2 px), frame flip left-right and up-down, onion skin, undo/redo, whole-sheet recolour to a palette (nearest colour or ramp/shade mode), a 1 pixel outline (outside or inside, full or partly see-through), an animation preview (play, pause, scrub, speed, tiled strip, checker or flat background), a soft drop shadow made from the sprite shape, and a Photo to sprite panel that turns a photo or pen sketch into a small pixel sprite in the palette (a pixel converter, no AI model). The Cut & Pack tab cuts loose PNGs into pieces and packs many small PNGs into one sheet with a JSON index. The Tile Maker tab makes 3 to 6 seamless edge variants of one square tile. A small command line tool (`cli.js`) runs the map and sort core without a browser.
 
 ## How to open it in a browser
 
@@ -47,6 +47,31 @@ The map now uses the sort: the ground uses grass fill tiles, the paths use dirt 
 - Single-tile dots are cleaned first: a lone path tile becomes ground, and a ground tile with path on all 4 sides becomes path. This keeps the map free of single-tile holes and stray specks.
 - If a shape group is empty (for example no corner tiles found or labeled), those spots use the fill tile and a small note under the map controls says so.
 
+### From photo
+
+In the Map controls, next to **Reroll**, press **From photo**. A photo panel opens with a drop box. Drop a photo or picture there, or click the box and pick a file. The photo shows small beside the map.
+
+The photo is read as cells using the same tile size as the tileset. With 32 px tiles, a 1600 x 960 photo makes a 50 x 30 map. **Cells wide** starts at one cell per tileset tile across the photo; type another number to make the map narrower or wider, and the height follows the photo shape. Map sides are 1 to 200 cells, and photos can be up to 4096 x 4096 px.
+
+Settings in the photo panel:
+
+- **Cells wide**: the map width in cells. The height keeps the photo shape.
+- **Layers**: **Ground + Paths** uses tiles from both layers (so paths and ground can both appear), or **Ground only** uses only the Ground layer tiles.
+- **Blend**: **Off** keeps the colour-picked tiles, **Light** puts edge tiles on straight joins, and **Strong** also puts corner tiles on joins, the same edge pass seed maps use.
+- **Jitter (%)**: 0 to 100. Jitter adds a small seeded random offset to each tile score so close tiles can swap and the map does not look too regular. At 0 a tie picks the first tile in the sheet. The default is 20.
+- **Seed** and **Reroll** work on the photo map too. A new seed reshuffles the jitter, so the same photo can get a different tile mix.
+
+How the colours are scored, in plain words:
+
+- For each photo cell, PixelSmith finds up to two main colours and how much of the cell each one covers.
+- For each tile, it finds up to two main colours the same way.
+- It measures plain RGB distance: the square root of the red difference squared, plus the green difference squared, plus the blue difference squared. Smaller means the colours are closer.
+- The score looks both ways: each photo colour is matched to its nearest tile colour, and each tile colour is matched to its nearest photo colour. Each side is a weighted average using the share of pixels in each main colour, then the two sides are averaged. This means a busy cell is judged mostly by its two biggest colours, and a tiny speck does not decide the tile.
+- A tile that is mostly clear pixels (a prop or a cut-out edge tile), and an edge or corner role tile, is skipped on flat ground. It is only allowed when the cell is near a colour edge or on a dark line.
+- After that, the blend pass runs on the joins between ground and path cells, like the seed maps.
+
+The photo map is a normal run map: brush, box select, rotate/flip, undo/redo and Tiled export all work on it. Press **From photo** again to close the panel and go back to the seed maps.
+
 ### Brush fix
 
 Under the map controls there is a brush row:
@@ -58,12 +83,28 @@ Drag on any run map to paint. A fast drag paints a straight line between the cel
 
 - Painting changes the cell under the brush, then only re-blends the painted cells and their 4 neighbours. The rest of the map is not rebuilt. Only the changed part of the map image is uploaded to the canvas.
 - A single painted tile stays. The single-tile cleanup runs only when a seed map is first made, not on brush edits.
-- Each brush stroke is one undo step: one press, the drag, and the release. **Undo** and **Redo** sit in each run panel head and keep 50 strokes. Undoing all strokes puts the map back to the plain seed map and clears the "edited" tag.
+- Each brush stroke is one undo step: one press, the drag, and the release. **Undo** and **Redo** sit in each run panel head and keep 50 steps (brush strokes and box turns/flips together). Undoing all steps puts the map back to the plain seed map and clears the "edited" tag.
 - An **edited** tag shows in the run head after a fix. The line under the maps says the fixes live only on this seed: a new seed or **Reroll** starts a fresh map without asking, and coming back to the old seed gives the plain seed map.
+
+### Box select, rotate and flip
+
+Below the brush row there is a **Map tool** picker with **Brush** and **Box select**. Pick **Box select**, then drag on a run map to mark a box of tiles. A yellow box outline shows the selection, and the line under the controls gives its size and top-left spot.
+
+Four buttons act on the selected box only:
+
+- **Rotate 90 CW** and **Rotate 90 CCW**: turn the tile grid and the tiles together. A 3 wide 2 tall box becomes 2 wide 3 tall at the same top-left corner.
+- **Flip left-right** and **Flip up-down**: mirror the tiles and their places inside the box.
+
+How the box works:
+
+- The map generator does not run again. Only the cells in the new box are changed; every cell outside it stays the same.
+- A turn keeps the box at the same top-left corner. If the turned box would stick out past the right or bottom edge of the map, the turn is refused with a message and nothing changes.
+- Each rotate or flip is one undo step. **Undo** also puts the old box size back; **Redo** applies the turn or flip again. A new box action clears the redo list, the same as a brush stroke.
+- The tiles are turned with the Tiled flip flags, not redrawn in the sheet. Each turned cell keeps its plain tile id in the box layers and gets the Tiled bits for horizontal (0x80000000), vertical (0x40000000) and diagonal (0x20000000) flips. For example, 90 degrees clockwise is diagonal + vertical, and 90 degrees anticlockwise is diagonal + horizontal. The order is the Tiled order: diagonal flip first, then horizontal, then vertical. This keeps `tileset.png` a byte copy of the uploaded sheet and is the normal Tiled way to store turned tiles. The canvas draws the same turns on screen.
 
 ### Export to Tiled
 
-Each run panel has an **Export** button. It exports that run (painted fixes included) as one `.zip` download. With several runs, press the Export button of the run you want. No server is used.
+Each run panel has an **Export** button. It exports that run (painted and box fixes included) as one `.zip` download. With several runs, press the Export button of the run you want. No server is used.
 
 The zip holds three files:
 
@@ -71,7 +112,7 @@ The zip holds three files:
 - `tileset.tsx` - external tileset, `firstgid` 1, pointing at `tileset.png`. It always lists the full tileset image (all tiles, all columns), also when tiles have labels.
 - `tileset.png` - a byte copy of the uploaded tileset PNG.
 
-Tile ids: gid = sheet tile index + 1 (the sheet is counted left to right, top to bottom). The layer names, map size, tile size, ground and path choices come from the current map. The map carries a `seed` property. Edits are in the exported file; undo history and sort labels are not.
+Tile ids: gid = sheet tile index + 1 (the sheet is counted left to right, top to bottom). A turned or flipped cell has the Tiled flip flags in the top bits of its gid (see **Box select, rotate and flip** above); the layer is still chosen by the plain tile index, so grass ground stays on **Ground** and path tiles stay on **Paths**. The layer names, map size, tile size, ground and path choices come from the current map. The map carries a `seed` property. Edits are in the exported file; undo history and sort labels are not.
 
 ## Label tiles
 
@@ -147,8 +188,134 @@ Load a sprite sheet `.png` in the Sprite tab. PixelSmith guesses the frame grid 
 - **Patched frames**: a preview strip under the sheet shows every frame that carries a paste, with the colours shown on the sheet. After a find it also lists weak frames that were left alone. The strip updates on paste, nudge, colour-match change and undo.
 - **Export PNG**: downloads `<sheet name>-patched.png` at the same pixel size and frame layout as the original sheet. The image data is deflate compressed (a small LZ77 + fixed Huffman writer inside the app), so files stay small. If compression would make a very noisy image bigger, the stored form is used, so the file is never bigger than uncompressed. The writer works offline.
 
+### Recolour the whole sheet (Palette)
+
+In the Sprite tab, the **Palette** row recolours the whole sheet to colours you choose. It works on the Sprite sheet only; the Map tab is not changed.
+
+- **Palette image**: drop a small palette `.png` (a strip of colour squares) on the drop box, or click it to pick a file. PixelSmith reads each opaque colour once, in image order, and replaces the target palette with those colours.
+- **Palette colour (hex)**: type a colour as `#rgb` or `#rrggbb`, then press **Add colour** or Enter. The colour is added to the target palette. Duplicate colours are refused.
+- **Target palette**: the chosen colours show as swatches.
+- **Recolour sheet**: maps every pixel that is not fully transparent to a palette colour. The alpha value of every pixel is kept as it was. Fully transparent pixels stay clear (`0, 0, 0, 0`).
+- **Ramp (shade) mode** checkbox:
+  - Off: plain nearest colour. Each pixel takes the palette colour with the shortest straight RGB distance. Ties pick the first palette colour.
+  - On: ramp (shade) mode. The sheet colours are grouped into colour-family ramps (near-grey colours make one neutral ramp; other colours are grouped by hue within 45 degrees), each ramp sorted dark to light. The palette colours are grouped the same way. Sheet ramps and palette ramps are sorted by hue and paired in that order. Each ramp step maps to the matching step of its palette ramp, so dark stays dark and light stays light. A ramp with one sheet colour takes the palette step nearest in brightness.
+- The line under the buttons in the page gives the short version: plain maps each pixel to the nearest palette colour; ramp groups the sheet colours into dark-to-light ramps and maps each shade step to the matching step of the palette ramp.
+- **Before / After preview**: the Before thumbnail shows the sheet as it was before the last recolour. The After thumbnail shows what the current sheet would become with the current palette and mode. Both update when you add colours or change the mode.
+- **Undo / Redo**: one **Recolour sheet** press is one undo step. Undo puts the whole old sheet back at once.
+- **Export PNG** exports the recoloured sheet (the same export button as before).
+
+### 1 pixel outline
+
+In the Sprite tab, the **Outline** row adds a 1 pixel outline around sprite shapes. It works on the selected frame or frames. When no frame is selected, it works on the whole sheet.
+
+- **Outline colour (hex)**: starts on a dark version of the sheet colours (25% of the average opaque colour; pure black if the sheet has no opaque pixel). Type `#rgb` or `#rrggbb` to pick another colour. A bad value shows an error and keeps the last good colour.
+- **Strength**: **Full (opaque)** uses alpha 255; **Partly see-through** uses alpha 128.
+- **Outline outside**: adds a 1 pixel line in empty pixels next to the shape. The shape pixels do not change.
+- **Outline inside**: draws the line on the shape edge and covers the outermost shape pixels with the outline colour. Inner shape pixels stay as they are.
+- The line in the page explains both modes in one line.
+- A pixel with any alpha above 0 counts as shape. Fully transparent pixels stay clear (`0, 0, 0, 0`) unless an outside outline is placed on them. Empty pixels next to the shape, including holes inside the shape, get the outline; pixels only touching the shape diagonally are not outlined.
+- **Frame border rule**: if the shape touches a frame side, that side is cut off. No outline is drawn on that frame border side in outside mode, and shape pixels on that border side are left alone in inside mode. This keeps frames and tiles joining up. Each frame is handled on its own; no outline crosses into the next frame.
+- One **Outline outside** or **Outline inside** press is one undo step. Undo puts the old pixels back; Redo applies the outline again.
+- **Export PNG** includes the outline.
 
 
+
+
+### Drop shadow
+
+The **Shadow** row is in the Sprite tab, under **Outline**. It builds a soft shadow from each frame's own shape and writes it into the sheet, so later edits and **Export PNG** include it.
+
+- **Shadow colour (hex)**: starts on black `#000000`. Type `#rgb` or `#rrggbb` for another colour. A bad value shows an error and keeps the last good colour.
+- **Below shape (px)**: how far the shadow sits below the feet, 0 to 32, default 2.
+- **See-through**: 25%, 40% (default) or 60%. The shadow alpha is the rest of 100%: 25% see-through gives alpha 191, 40% gives 153, 60% gives 102.
+- **Soft edge (px)**: 1 (default) or 2 pixels of fade on the shadow edge. Solid shadow pixels get the full alpha; outside the shadow the alpha falls off in steps: for blur 1, distance 1 gets half alpha; for blur 2, distance 1 gets two thirds and distance 2 gets one third. Beyond that it is clear.
+- **Shape**: every pixel with alpha above 0 in the frame is part of the silhouette. The whole silhouette is squashed vertically to one quarter of its height (rounded, at least 1 px), anchored at the feet (the lowest shape pixel) and moved down by the offset. Horizontal positions stay the same, so a wide arm still casts a wide shadow. The shadow band is only as tall as that squashed shape.
+- **Never over the sprite**: shadow pixels are only written where the frame pixel is fully transparent (alpha 0). Solid sprite pixels, and any existing solid pixel, keep their exact colour and alpha.
+- **Below the frame**: in the last frame row, if the sheet has extra empty rows below the grid, the shadow may go down into them (up to the bottom of the sheet). In other rows the next frame row starts right below, so there is no room. If a shadow pixel would fall below the allowed bottom it is clipped and the page message says the shadow was clipped at the bottom of the frame or frames because there is no room below the frame.
+- **Targets**: selected frames get the shadow when frames are selected; with no frame selected the whole sheet does, the same way the Outline buttons work. Each frame is handled on its own; shadow pixels never go into another frame's row.
+- **Undo / Redo**: one **Add shadow** press is one undo step. Undo puts back all changed pixels, including any shadow pixels that went into extra sheet rows below the frame. Redo puts the shadow back.
+- The Shadow row hint in the page gives the short version: shadow on empty pixels only, shape squashed flat, offset, soft edge, selected or whole sheet, one undo.
+
+### Animation preview
+
+The **Preview** panel is at the bottom of the Sprite tab, under **Patched frames**. It shows how the frames move without opening another program. It only reads the sheet pixels; it never changes them, and it makes no undo step.
+
+- **Frame grid**: when a sheet loads, or when **Apply grid** is pressed, the preview reads frame width, frame height, columns and rows from the Sprite tab grid. The four boxes in the Preview panel can be typed by hand for a different look. They change only the preview, not the sheet grid. **Use sheet grid** puts the Preview boxes back to the Sprite grid values.
+- **Play range**: **All frames** plays every frame in order, left to right then down (frame 0 to frame count - 1). **Selected frame row** plays the grid row that holds the selected frame, left to right. If several rows are selected, it uses the row of the lowest selected frame. If no frame is selected, it plays all frames in order.
+- **Speed (fps)**: 1 to 60 frames per second, default 8. Bad values are clamped to 1 or 60. The loop uses this speed while playing, and a speed change while playing takes effect at once.
+- **Play / Pause**: loops the chosen frames. **Pause** stops on the current frame.
+- **Scrub bar**: drag or use the arrow keys to step frame by frame. Scrubbing pauses playback. The label shows the loop position and the sheet frame number, for example `Frame 3 of 8 (sheet frame 3)`.
+- **Big moving frame**: drawn at the same whole-number pixel scale as the Sprite sheet view (its zoom). Each sheet pixel is copied as an exact zoom x zoom block with no smoothing, so it stays crisp like the sheet view. It uses the current sheet pixels, so edits from the other Sprite tools show up at once.
+- **Strip**: a small strip under the big frame shows all sheet frames side by side in grid order, with frame numbers. The current frame has a highlighted border. In selected-row mode, frames outside the played row are dimmed. Clicking a frame in the strip jumps the preview to it if it is in the current loop.
+- **Background**: a checkerboard (default) or a flat colour picked in the colour box is drawn behind the frame, so transparent pixels and feet alignment are easy to see. It is drawn behind both the big frame and the strip thumbnails.
+- A line of text under the scrub bar says which row or frames are playing, the speed, the background, and the scale used.
+
+### Photo or sketch to pixel sprite
+
+The **Photo to sprite** panel is at the top of the Sprite tab. It makes a small pixel sprite from a photo or a pen sketch, in your palette. It works without a loaded sprite sheet.
+
+PixelSmith has no AI model. This is a pixel converter: it shrinks the picture, snaps colours to your palette and cleans up. It cannot invent detail. Lines and parts that are smaller than one sprite pixel are lost or merged.
+
+- **Drop a picture**: drop a photo or sketch on the box, or click it to pick a file. Pictures up to 8192 x 8192 px are accepted. The picture and the sprite show side by side, at whole-number pixel scales so they stay sharp, and a small copy of the sprite shows on a grass green background.
+- **Sprite width (px)**: 16 to 128, default 32. The height follows the picture shape: height = round(width x picture height / picture width), at least 1 px.
+- **Read mode: Photo**: each sprite pixel is the average colour of its block of picture pixels (transparent pixels add no colour). Each averaged pixel is then snapped to the nearest palette colour by straight RGB distance.
+- **Read mode: Sketch**: for pen on white paper. Light, near-white pixels count as paper and become transparent. The dark lines are shrunk, then every line pixel takes the darkest palette colour. The background stays clear, so the result works as a sprite.
+- **Palette**: the convert uses the palette from the **Recolour sheet** step when one is loaded, else the **Sheet colours** of a loaded sprite sheet, else a built-in 16 colour palette. The line under the settings says which palette is in use and how many colours it has.
+- **Contrast**: -100 to 100, default 0. It spreads or pulls colours around the picture's own mean brightness. Positive values help a dark sketch (dim paper, dark lines) and a washed-out photo; -100 makes the picture flat middle grey.
+- **Remove background**: tick the box, then pick the colour to clear. Type it in the colour box, or press **Pick from picture** and click the picture to sample that pixel. Every pixel whose straight RGB distance from the colour is **Colour range** (0 to 128, default 40) or less becomes transparent before the shrink. Only the working copy is changed; the source file is not.
+- **Outline (1 px)**: adds the same 1 pixel outside outline as the Outline step. The colour is the dark default outline colour for the new sprite (25% of its average opaque colour). The outline obeys the frame border rule: a side where the shape touches the sprite edge gets no outline.
+- **Send to Sprite tab**: puts the sprite on the Sprite sheet as a new one-frame sheet (the frame is the sprite size) and switches to the Sprite tab, so the other Sprite tools work on it. It is one undo step on the Sprite tab: Undo puts the old sheet back (or returns to no sheet if none was loaded).
+- **Download PNG**: saves `<picture name>-sprite.png` at the sprite pixel size, with a transparent background where pixels were cleared.
+
+It only makes a new sprite. The Map tab, Tile Maker and Cut & Pack are not touched.
+
+## Cut & Pack tab
+
+The **Cut & Pack** tab makes a new clean frame sheet from loose PNGs, or packs many small PNGs into one sheet. It does not change the Map tab or the Sprite tab tools, and it makes a new sheet, so there is no undo.
+
+### Cut sheet
+
+Drop one or more PNGs on **Drop loose PNGs to cut** (or click the box to choose files). Each PNG can hold one picture or many pictures on a transparent background. PixelSmith finds each solid group of pixels (pixels with alpha above 0 that touch by a side or corner), trims it to its own bounding box, and lists how many pieces were found. Pieces from one PNG are named `<file>_1.png`, `<file>_2.png`, and so on, in scan order (top to bottom, then left to right).
+
+### Pack pieces
+
+Drop many small PNGs on **Drop small PNGs to pack**. Each PNG becomes one piece, trimmed to the solid pixels, and keeps its file name in the JSON. The same grid settings apply.
+
+### Grid layout
+
+- **Cell size (px)**: leave it blank to use the biggest piece (the largest width or height of any found piece). Type a number to set a square cell of that size.
+- **Padding (px)**: empty space around the whole sheet. Default 0.
+- **Gap (px)**: empty space between cells. Default 2.
+- **Columns**: leave blank for a roughly square grid (the smallest column count that holds all placed pieces with no more rows than needed); type a number to set the columns. It is capped to the number of placed pieces.
+- **Order**: **Left to right then down** keeps the found order (cut: scan order in the source PNGs; pack: file order). **Biggest first** sorts by piece box area (width x height), largest first; ties keep the found order.
+- Every cell is a square of cell size x cell size pixels, and each piece sits at the top-left of its cell. The sheet is `padding + columns * cell + (columns - 1) * gap` wide and the same rule tall for the rows, with a transparent background.
+- **Too-big pieces**: a piece whose width or height is more than the cell size is skipped and listed in a warning with its name and size. It is never resized. If nothing fits, no sheet is made and the download buttons stay off.
+- **Preview** shows the new sheet. **Download sheet PNG** saves `pixelsmith-sheet.png`. **Download JSON** saves `pixelsmith-sheet.json`.
+
+### JSON index
+
+The JSON file describes the new sheet and lists each placed piece with exactly these fields in each piece: `name`, `x`, `y`, `width`, `height`. `x` and `y` are the piece top-left pixel on the new sheet (the top-left of its cell). `width` and `height` are the trimmed piece size, not the cell size. Other sheet fields are `width`, `height`, `cellSize`, `padding`, `gap`, `columns` and `rows`, and `pieces` is the list. Skipped pieces are not in the JSON.
+
+## Tile Maker tab
+
+The **Tile Maker** tab makes 3 to 6 close variants of one good square tile (grass, dirt, rock, sand, and so on) that still stitch edge to edge. Drop one square PNG; the tile size is read from the picture. The tile must be at least 8 x 8 px. Pick the variant count (3 to 6, default 4).
+
+### How variants keep the edges, and why
+
+Every variant keeps the **outer 2 pixel ring** of the original tile exactly: the left column, right column, top row and bottom row (and the next pixel in from them) are copied byte for byte from the original. Only the inner area changes. Small clump or spot shapes (rounded patches 2 to 8 px across) are picked from one inner spot of the tile and copied to another inner spot, staying inside the ring. Each variant gets 4 to 6 clumps, chosen from a fixed seed made from the tile pixels, so the same tile and count always give the same variants. Retries make sure each variant changes a clear part of the inner area and differs from the other variants.
+
+Because every variant has the same left, right, top and bottom edge pixels as the original, the join of any variant's right edge to any other variant's left edge is the same pair of pixel columns as the original tile's own wrap join. The same is true for the top and bottom edges. So any variant stitches to any other variant with no seam, exactly as well as the original tile stitches to itself.
+
+We picked interior clumps instead of shifting the whole inner area. Copying clumps leaves the original pixels next to the edge ring in place, so no new seam appears just inside the border, and the result looks like new blade clumps or spots rather than a moved copy of the same texture. It also works for dirt, rock and sand because it copies the tile's own texture.
+
+Pixels are only copied, never blended or recoloured, so the palette does not change. No blur and no colour shift is used. Transparent pixels in the inner area may move with a copied clump, but the edge ring alpha stays the same as the original.
+
+### Previews and downloads
+
+- **Original** and **Variants**: the dropped tile and each variant at 32 px preview size (the canvas keeps the real tile pixel size).
+- **Tiled test preview**: a 6 by 4 grid built from the variants at random. To make repeats less obvious, a cell does not pick the same variant as its left or top neighbour when another choice exists.
+- **Download sheet PNG**: saves `pixelsmith-tiles-<size>px-x<count>.png`, for example `pixelsmith-tiles-32px-x4.png`. All variants sit in one row, each `<size> x <size>` px; the sheet is `<size * count> x <size>` px. It has no original tile in the sheet, only the variants. The name gives the tile size and count so it is clear when it is dropped into a tileset.
+- **Download JSON**: saves the matching `pixelsmith-tiles-<size>px-x<count>.json` with `tileSize`, `count`, `columns`, `rows`, `width` and `height`. `count` is the number of variants in the sheet.
 
 ## Use it from the command line (Node)
 
@@ -190,6 +357,60 @@ Run the map tile test:
 
 It tests the 16 neighbour masks, a dirt block, a stepped path, single-tile cleaning, empty-group fallbacks, a 100x60 generated map, and incremental re-blend after painting.
 
+Run the map box edit test:
+
+    node tests/mapedit.test.js
+
+It uses a small hand built 6 x 5 map and checks the rotate and flip moves, the 3 x 2 to 2 x 3 box shape, the edge refusal, undo/redo snapshots, and the Tiled flip flags in the exported zip. It also checks that the Ground and Paths layers stay the same.
+
+Run the photo map test:
+
+    node tests/photomap.test.js
+
+It builds a tiny hand-made photo (flat green left half, blue right half) and a small tileset. It checks the picked tiles match the halves, the cell count from a given width (1600 x 960 at 32 px and 50 cells wide makes 50 x 30), ground-only layers, the blend pass edge tiles, that mostly clear prop tiles stay off flat ground, and that seeds with jitter give different tile choices.
+
+Run the sheet recolour test:
+
+    node tests/recolor.test.js
+
+It uses small hand built pixel sheets and checks the palette image colour reader, the plain nearest colour map (including alpha kept and transparent pixels kept clear), and the ramp map with same-size, different-size and neutral ramps.
+
+Run the outline test:
+
+    node tests/outline.test.js
+
+It uses small hand built sheets and checks the outside and inside outline, the partly see-through strength, holes next to the shape, the frame border rule (shape cut off and shape not cut off), a shape filling the frame, and two frames staying separate.
+
+Run the photo / sketch to sprite test:
+
+    node tests/spriteconvert.test.js
+
+It uses small hand built pictures and checks the block shrink and palette snap (green left half, blue right half), the height from the picture shape, the width limits, the sketch transparent background and darkest palette line colour, the background remover (exact and near colour, subject kept), the contrast slider, the outline option, and the built-in palette fallback.
+
+Run the Cut & Pack test:
+
+    node tests/sheetcut.test.js
+
+It uses small hand built sheets and checks the piece finder (separate blocks, a shape with a missing corner, diagonal pixels joining into one piece, semi-transparent pixels), trimming, the grid layout (auto and set cell size, padding, gap, columns, sheet size), the row and biggest-first orders, skipping pieces that are too big without resizing, and the JSON piece list.
+
+Run the Tile Maker test:
+
+    node tests/tilemaker.test.js
+
+It uses a hand built 32 x 32 grass-like tile and a dirt-like tile. It checks counts 3 to 6, the sheet row layout and JSON, that every variant keeps the edge ring, that every left/right and top/bottom join between any two variants matches the original tile's own wrap join, that no new colour or alpha value appears, that each variant differs clearly from the original and from the other variants, and that bad counts and too-small tiles are refused.
+
+Run the animation preview test:
+
+    node tests/spriteanim.test.js
+
+It checks the frame order for all frames and for a selected frame row (row edges, several selected frames, no selection and bad selection fallback), frame rectangles from a frame grid, and picking the frame under a sheet pixel, including the edges and round-trips for every frame.
+
+Run the drop shadow test:
+
+    node tests/shadow.test.js
+
+It uses a small hand built sprite with a top arm and a bottom foot. It checks the squashed shadow shape (quarter height), the offset below the feet, the colour and transparency, the 1 px and 2 px soft edges, that no sprite pixel is painted over, that only empty pixels change, clipping at the frame bottom, room below the frame, a 2-row sheet where the shadow must not bleed into the next frame row, an empty frame and offset 0.
+
 Run the command line test:
 
     node tests/cli.test.js
@@ -202,14 +423,31 @@ It builds a small tileset, runs `cli.js sort` and `cli.js map`, opens the zips, 
 - `styles.css` - the look.
 - `tilesort.js` - the tile sorter, label boxes and tile size detection (no page code, so it can be tested alone).
 - `mapgen.js` - the seeded map generator (no page code, so it can be tested alone).
+- `photomap.js` - photo to map core: cell grid from the photo shape, main colour scoring, prop/edge limits, seeded jitter and the blended edge pass (no page code, so it can be tested alone).
+- `tests/photomap.test.js` - Node test for the photo to map core.
 - `maptiles.js` - picks the tile for every map cell, with edge and corner blending (no page code, so it can be tested alone).
-- `tileexport.js` - Tiled export: `.tmx`, `.tsx` and `.zip` writer. No DOM, runs in Node too.
-- `spritecore.js` - sprite pixel tools: copy/stamp/save/restore rectangles, frame flip and the PNG writer. No DOM, runs in Node too.
-- `spriteui.js` - Sprite tab: load sheet, frame grid, selection, copy/paste, nudge, undo, preview strip, PNG export.
-- `app.js` - tabs, file load, tile grid, map controls and drawing, brush with undo and redo, export button and download, sort panel.
+- `mapedit.js` - box rotate and flip on a map, with tile turn codes and Tiled flip bits (no page code, so it can be tested alone).
+- `tileexport.js` - Tiled export: `.tmx`, `.tsx` and `.zip` writer, with Tiled flip flags for turned tiles. No DOM, runs in Node too.
+- `spritecore.js` - sprite pixel tools: copy/stamp/save/restore rectangles, frame flip, palette image colour reading, nearest and ramp recolour, 1 pixel outline, soft drop shadow, and the PNG writer. No DOM, runs in Node too.
+- `spriteconvert.js` - photo / sketch to pixel sprite core: block shrink, palette snap, sketch transparent background, contrast, background remover, outline hook and built-in palette (no page code, so it can be tested alone).
+- `spriteui.js` - Sprite tab: load sheet, frame grid, selection, copy/paste, nudge, undo, preview strip, PNG export, palette load and sheet recolour, 1 pixel outline, soft drop shadow, animation preview panel, and the Photo to sprite panel.
+- `spriteanim.js` - animation preview core: frame rectangles, frame pick from a grid, and frame order for all frames or the selected frame row. No DOM, runs in Node too.
+- `sheetcut.js` - Cut & Pack core: piece finder, PNG trimming, grid packer, skip list and JSON index. No DOM, runs in Node too.
+- `sheetcutui.js` - Cut & Pack tab: drop zones, file reading, grid settings, piece count and warnings, preview, PNG and JSON downloads.
+- `tilemaker.js` - Tile Maker core: keeps the outer 2 px ring, copies inner clumps into variants, builds the row sheet and JSON. No DOM, runs in Node too.
+- `tilemakerui.js` - Tile Maker tab: tile drop, count choice, original and variant previews, 6 x 4 random tiled preview, PNG and JSON downloads.
+- `app.js` - tabs, file load, tile grid, map controls and drawing, brush and box select with rotate/flip/undo/redo, export button and download, sort panel.
 - `cli.js` - command line tool (Node only): `sort` and `map` commands, uses the core files.
 - `tests/tilesort.test.js` - Node test for the tile sorter and label boxes.
 - `tests/maptiles.test.js` - Node test for the map tile chooser.
 - `tests/cli.test.js` - Node test for the command line tool.
 - `tests/flip.test.js` - Node test for the frame flip (left-right, up-down, clipping).
+- `tests/mapedit.test.js` - Node test for map box rotate and flip and Tiled flip flags.
+- `tests/recolor.test.js` - Node test for the sheet nearest-colour and ramp recolour.
+- `tests/outline.test.js` - Node test for the 1 pixel outside and inside sprite outline.
+- `tests/spriteconvert.test.js` - Node test for the photo / sketch to pixel sprite shrink, palette snap, sketch background, background remover, contrast and outline.
+- `tests/sheetcut.test.js` - Node test for the Cut & Pack piece finder and grid layout.
+- `tests/tilemaker.test.js` - Node test for the Tile Maker edge rule, count, palette and variant differences.
+- `tests/spriteanim.test.js` - Node test for the animation preview frame order and frame pick from a grid.
+- `tests/shadow.test.js` - Node test for the sprite drop shadow shape, squash, offset, transparency, no paint over the sprite and frame clip.
 - `README.md` - this file.

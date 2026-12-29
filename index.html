@@ -12,6 +12,8 @@
     <nav class="tabs" role="tablist" aria-label="PixelSmith sections">
       <button class="tab is-active" role="tab" aria-selected="true" data-tab="map" id="tab-map">Map</button>
       <button class="tab" role="tab" aria-selected="false" data-tab="sprite" id="tab-sprite">Sprite</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="cut" id="tab-cut">Cut &amp; Pack</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="tilemaker" id="tab-tilemaker">Tile Maker</button>
     </nav>
   </header>
 
@@ -96,7 +98,54 @@
           <div class="field field-btn">
             <button id="reroll" class="btn" type="button">Reroll</button>
           </div>
+          <div class="field field-btn">
+            <button id="photo-toggle" class="btn" type="button" aria-expanded="false" aria-controls="photo-panel">From photo</button>
+          </div>
         </div>
+
+        <section class="photo-panel" id="photo-panel" hidden>
+          <h3 class="photo-title">From photo</h3>
+          <p class="photo-help">Drop a photo of a place. PixelSmith picks tiles whose colours match each part of the photo. The grid uses the tileset's tile size and keeps the photo shape.</p>
+          <div class="dropzone photo-drop" id="photo-drop" tabindex="0" role="button" aria-label="Drop a photo or click to choose a file">
+            <input type="file" id="photo-input" accept="image/*" hidden>
+            <span class="dropzone-icon" aria-hidden="true">+</span>
+            <div class="photo-drop-text">
+              <strong class="dropzone-title">Drop a photo here</strong>
+              <span class="dropzone-sub">or click to choose a file</span>
+            </div>
+          </div>
+          <p class="message" id="photo-message" role="status" aria-live="polite"></p>
+          <div class="controls photo-controls">
+            <div class="field field-num">
+              <label for="photo-w">Cells wide</label>
+              <input id="photo-w" type="number" min="1" max="200" step="1" value="50">
+            </div>
+            <div class="field">
+              <span class="field-label">Map size</span>
+              <span class="photo-size" id="photo-size-hint">-</span>
+            </div>
+            <div class="field">
+              <label for="photo-layers">Layers</label>
+              <select id="photo-layers">
+                <option value="both" selected>Ground + Paths</option>
+                <option value="ground">Ground only</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="photo-blend">Blend</label>
+              <select id="photo-blend">
+                <option value="off">Off</option>
+                <option value="light">Light</option>
+                <option value="strong" selected>Strong</option>
+              </select>
+            </div>
+            <div class="field field-num">
+              <label for="photo-jitter">Jitter (%)</label>
+              <input id="photo-jitter" type="number" min="0" max="100" step="5" value="20">
+            </div>
+          </div>
+          <p class="photo-note">Seed and Reroll change the photo tile mix too. Brush and Box select work on the photo map.</p>
+        </section>
 
         <div class="controls brush-row">
           <div class="field">
@@ -117,9 +166,36 @@
           </div>
         </div>
 
+        <div class="controls brush-row box-row">
+          <div class="field">
+            <span class="field-label">Map tool</span>
+            <div class="brush-tools" role="group" aria-label="Map tool">
+              <button type="button" class="tool-btn is-active" data-maptool="brush" id="maptool-brush" aria-pressed="true">Brush</button>
+              <button type="button" class="tool-btn" data-maptool="box" id="maptool-box" aria-pressed="false">Box select</button>
+            </div>
+          </div>
+          <div class="field">
+            <span class="field-label">Selected box</span>
+            <div class="brush-tools box-tools" role="group" aria-label="Box tools">
+              <button type="button" class="btn btn-small" id="box-rotate-cw">Rotate 90 CW</button>
+              <button type="button" class="btn btn-small" id="box-rotate-ccw">Rotate 90 CCW</button>
+              <button type="button" class="btn btn-small" id="box-flip-h">Flip left-right</button>
+              <button type="button" class="btn btn-small" id="box-flip-v">Flip up-down</button>
+            </div>
+          </div>
+        </div>
+        <p class="message" id="box-note" role="status" aria-live="polite"></p>
+
         <p class="map-note" id="map-note" role="status" aria-live="polite"></p>
         <p class="message" id="map-message" role="status" aria-live="polite"></p>
-        <div class="runs" id="runs-grid"></div>
+        <div class="map-stage">
+          <aside class="photo-side" id="photo-side" hidden>
+            <span class="photo-side-label">Photo</span>
+            <canvas id="photo-preview" aria-label="Photo preview"></canvas>
+            <span class="photo-side-meta" id="photo-meta"></span>
+          </aside>
+          <div class="runs" id="runs-grid"></div>
+        </div>
         <p class="edit-note" id="edit-note"></p>
       </section>
 
@@ -152,6 +228,77 @@
 
     <section class="panel" id="panel-sprite" role="tabpanel" aria-labelledby="tab-sprite" hidden>
       <p class="intro">Drop a sprite sheet <code>.png</code> here. PixelSmith guesses the frame grid. Copy a patch (a new part, for example a face, arm or weapon) from one frame, then paint it on other frames.</p>
+
+      <section class="ps-panel" id="ps-panel" aria-labelledby="ps-title">
+        <h2 class="section-title" id="ps-title">Photo to sprite</h2>
+        <p class="ps-help">Drop a photo or a pen sketch to make a small pixel sprite in your palette. PixelSmith has no AI model. This is a pixel converter: it shrinks the picture, snaps colours to your palette and cleans up. It cannot invent detail.</p>
+        <div class="dropzone ps-drop" id="ps-drop" tabindex="0" role="button" aria-label="Drop a picture or click to choose a file">
+          <input type="file" id="ps-input" accept="image/*" hidden>
+          <span class="dropzone-icon" aria-hidden="true">+</span>
+          <div class="photo-drop-text">
+            <strong class="dropzone-title">Drop a picture here</strong>
+            <span class="dropzone-sub">photo or sketch, or click to choose a file</span>
+          </div>
+        </div>
+        <p class="message" id="ps-message" role="status" aria-live="polite"></p>
+        <div class="controls ps-controls">
+          <div class="field field-num">
+            <label for="ps-width">Sprite width (px, 16 to 128)</label>
+            <input id="ps-width" type="number" min="16" max="128" step="1" value="32">
+          </div>
+          <div class="field">
+            <label for="ps-mode">Read mode</label>
+            <select id="ps-mode">
+              <option value="photo" selected>Photo</option>
+              <option value="sketch">Sketch</option>
+            </select>
+          </div>
+          <div class="field ps-range-field">
+            <label for="ps-contrast">Contrast (<span id="ps-contrast-val">0</span>)</label>
+            <input id="ps-contrast" type="range" min="-100" max="100" step="5" value="0">
+          </div>
+        </div>
+        <div class="controls ps-controls">
+          <label class="sprite-check" for="ps-rembg">
+            <input type="checkbox" id="ps-rembg">
+            <span>Remove background</span>
+          </label>
+          <div class="field field-num">
+            <label for="ps-bg-color">Background colour</label>
+            <input id="ps-bg-color" type="color" value="#ffffff">
+          </div>
+          <div class="field field-btn">
+            <button id="ps-pick" class="btn btn-small" type="button" aria-pressed="false">Pick from picture</button>
+          </div>
+          <div class="field ps-range-field">
+            <label for="ps-tol">Colour range (<span id="ps-tol-val">40</span>)</label>
+            <input id="ps-tol" type="range" min="0" max="128" step="4" value="40">
+          </div>
+          <label class="sprite-check" for="ps-outline">
+            <input type="checkbox" id="ps-outline">
+            <span>Outline (1 px)</span>
+          </label>
+        </div>
+        <p class="ps-note">Photo mode averages blocks of pixels and snaps each pixel to the nearest palette colour. Sketch mode treats near-white paper as transparent, keeps the dark lines and snaps them to the darkest palette colour. Palette: the recolour palette if one is loaded, else the sheet colours, else a built-in 16 colour palette.</p>
+        <p class="tile-note" id="ps-meta"></p>
+        <div class="ps-empty" id="ps-empty">Drop a picture to see it beside the pixel sprite.</div>
+        <div class="ps-previews" id="ps-previews" hidden>
+          <div class="ps-pane">
+            <span class="ps-pane-label">Picture</span>
+            <canvas id="ps-source" aria-label="Dropped picture"></canvas>
+          </div>
+          <div class="ps-pane">
+            <span class="ps-pane-label">Pixel sprite</span>
+            <canvas id="ps-sprite" aria-label="Converted pixel sprite"></canvas>
+            <span class="ps-pane-label ps-grass-label">On grass green (small)</span>
+            <canvas id="ps-grass" aria-label="Small sprite on grass green"></canvas>
+          </div>
+        </div>
+        <div class="sprite-tools ps-actions">
+          <button id="ps-send" class="btn btn-small" type="button" disabled>Send to Sprite tab</button>
+          <button id="ps-download" class="btn btn-small" type="button" disabled>Download PNG</button>
+        </div>
+      </section>
 
       <div class="dropzone" id="sprite-dropzone" tabindex="0" role="button" aria-label="Drop a sprite sheet PNG or click to choose a file">
         <input type="file" id="sprite-file-input" accept="image/png,image/*" hidden>
@@ -207,6 +354,100 @@
         </div>
         <p class="tile-note" id="sf-tool-note"></p>
 
+        <div class="controls sprite-pos sprite-recolor">
+          <div class="field">
+            <span class="sprite-group-label">Palette image</span>
+            <div class="sf-palette-drop" id="sf-recolor-drop" tabindex="0" role="button" aria-label="Drop a palette PNG or click to choose a file">Drop palette .png or click</div>
+            <input type="file" id="sf-recolor-file" accept="image/png,image/*" hidden>
+          </div>
+          <div class="field field-num">
+            <label for="sf-recolor-hex">Palette colour (hex)</label>
+            <input id="sf-recolor-hex" type="text" value="#ffffff" maxlength="7" autocomplete="off" spellcheck="false">
+          </div>
+          <div class="field field-btn">
+            <button id="sf-recolor-add" class="btn btn-small" type="button">Add colour</button>
+          </div>
+          <div class="field sprite-palette-field">
+            <span class="sprite-group-label">Target palette</span>
+            <div class="sprite-palette" id="sf-recolor-palette" role="group" aria-label="Target palette colours"></div>
+          </div>
+        </div>
+        <div class="sprite-tools sprite-recolor-row">
+          <button id="sf-recolor-run" class="btn btn-small" type="button">Recolour sheet</button>
+          <label class="sprite-check" for="sf-recolor-ramp">
+            <input type="checkbox" id="sf-recolor-ramp">
+            <span>Ramp (shade) mode</span>
+          </label>
+          <p class="sprite-hint" id="sf-recolor-hint">Plain mode maps each pixel to the nearest palette colour. Ramp mode groups the sheet colours into dark-to-light ramps and maps each shade step to the matching step of the palette ramp.</p>
+        </div>
+        <p class="message" id="sf-recolor-note" role="status" aria-live="polite"></p>
+        <div class="sf-recolor-preview" id="sf-recolor-preview">
+          <div class="sf-recolor-pane">
+            <span class="sf-thumb-label">Before</span>
+            <canvas id="sf-recolor-before" aria-label="Sheet before recolour" hidden></canvas>
+          </div>
+          <div class="sf-recolor-pane">
+            <span class="sf-thumb-label">After</span>
+            <canvas id="sf-recolor-after" aria-label="Sheet after recolour" hidden></canvas>
+          </div>
+          <span class="sf-empty" id="sf-recolor-empty">Add palette colours, then press Recolour sheet to see before and after.</span>
+        </div>
+
+        <div class="controls sprite-pos sprite-outline">
+          <div class="field field-num">
+            <label for="sf-outline-hex">Outline colour (hex)</label>
+            <input id="sf-outline-hex" type="text" value="#000000" maxlength="7" autocomplete="off" spellcheck="false">
+          </div>
+          <div class="field field-num">
+            <label for="sf-outline-strength">Strength</label>
+            <select id="sf-outline-strength">
+              <option value="full" selected>Full (opaque)</option>
+              <option value="soft">Partly see-through</option>
+            </select>
+          </div>
+          <div class="field">
+            <span class="sprite-group-label">Outline</span>
+            <div class="brush-tools" role="group" aria-label="Outline mode">
+              <button id="sf-outline-outside" class="btn btn-small" type="button">Outline outside</button>
+              <button id="sf-outline-inside" class="btn btn-small" type="button">Outline inside</button>
+            </div>
+          </div>
+          <p class="sprite-hint" id="sf-outline-hint">Outside adds a 1 pixel line around the shape without eating any shape pixel; Inside draws the line just inside the shape edge and covers the outermost pixels. No outline is drawn on a frame border where the shape is cut off.</p>
+        </div>
+
+        <div class="controls sprite-pos sprite-shadow">
+          <div class="field field-num">
+            <label for="sf-shadow-hex">Shadow colour (hex)</label>
+            <input id="sf-shadow-hex" type="text" value="#000000" maxlength="7" autocomplete="off" spellcheck="false">
+          </div>
+          <div class="field field-num">
+            <label for="sf-shadow-offset">Below shape (px)</label>
+            <input id="sf-shadow-offset" type="number" min="0" max="32" step="1" value="2">
+          </div>
+          <div class="field field-num">
+            <label for="sf-shadow-seethrough">See-through</label>
+            <select id="sf-shadow-seethrough">
+              <option value="25">25%</option>
+              <option value="40" selected>40%</option>
+              <option value="60">60%</option>
+            </select>
+          </div>
+          <div class="field field-num">
+            <label for="sf-shadow-blur">Soft edge (px)</label>
+            <select id="sf-shadow-blur">
+              <option value="1" selected>1</option>
+              <option value="2">2</option>
+            </select>
+          </div>
+          <div class="field">
+            <span class="sprite-group-label">Shadow</span>
+            <div class="brush-tools" role="group" aria-label="Shadow">
+              <button id="sf-shadow-add" class="btn btn-small" type="button">Add shadow</button>
+            </div>
+          </div>
+          <p class="sprite-hint" id="sf-shadow-hint">Adds a soft shadow under the feet on empty pixels only, so the sprite is never painted over. The shape is squashed flat, moved down by the offset and faded on the edge. Selected frames get the shadow; with no frame selected the whole sheet does. One undo takes the shadow back.</p>
+        </div>
+
         <div class="controls sprite-pos sprite-draw">
           <div class="field sprite-palette-field">
             <span class="sprite-group-label">Sheet colours</span>
@@ -253,6 +494,187 @@
 
         <h3 class="sprite-sub">Patched frames</h3>
         <div class="sf-preview" id="sf-preview"></div>
+
+        <section class="sprite-anim" id="sf-anim-panel" aria-labelledby="sf-anim-title">
+          <h3 class="sprite-sub" id="sf-anim-title">Preview</h3>
+          <div class="controls sf-anim-grid">
+            <div class="field field-num">
+              <label for="sf-anim-fw">Frame width (px)</label>
+              <input id="sf-anim-fw" type="number" min="1" max="512" step="1" value="16">
+            </div>
+            <div class="field field-num">
+              <label for="sf-anim-fh">Frame height (px)</label>
+              <input id="sf-anim-fh" type="number" min="1" max="512" step="1" value="16">
+            </div>
+            <div class="field field-num">
+              <label for="sf-anim-cols">Columns</label>
+              <input id="sf-anim-cols" type="number" min="1" max="64" step="1" value="1">
+            </div>
+            <div class="field field-num">
+              <label for="sf-anim-rows">Rows</label>
+              <input id="sf-anim-rows" type="number" min="1" max="64" step="1" value="1">
+            </div>
+            <div class="field field-btn">
+              <button id="sf-anim-use-grid" class="btn btn-small" type="button">Use sheet grid</button>
+            </div>
+          </div>
+
+          <div class="controls sf-anim-controls">
+            <div class="field field-num">
+              <label for="sf-anim-range">Play</label>
+              <select id="sf-anim-range">
+                <option value="all" selected>All frames</option>
+                <option value="row">Selected frame row</option>
+              </select>
+            </div>
+            <div class="field field-num">
+              <label for="sf-anim-fps">Speed (fps)</label>
+              <input id="sf-anim-fps" type="number" min="1" max="60" step="1" value="8">
+            </div>
+            <div class="field field-btn">
+              <button id="sf-anim-play" class="btn btn-small" type="button" disabled>Play</button>
+            </div>
+            <div class="field field-num">
+              <label for="sf-anim-bg">Background</label>
+              <select id="sf-anim-bg">
+                <option value="checker" selected>Checkerboard</option>
+                <option value="flat">Flat colour</option>
+              </select>
+            </div>
+            <div class="field sf-anim-color-field">
+              <label for="sf-anim-bg-color">Flat colour</label>
+              <input id="sf-anim-bg-color" type="color" value="#808080">
+            </div>
+          </div>
+
+          <div class="sf-anim-scrub-row">
+            <input id="sf-anim-scrub" type="range" min="0" max="0" step="1" value="0" aria-label="Scrub frames one at a time">
+            <span class="sf-anim-frame-label" id="sf-anim-frame-label">Frame 1 of 1</span>
+          </div>
+          <p class="tile-note" id="sf-anim-note"></p>
+
+          <div class="sf-anim-main-wrap">
+            <canvas id="sf-anim-main" aria-label="Animation preview, one big frame at the sheet pixel scale"></canvas>
+          </div>
+          <div class="sf-anim-strip" id="sf-anim-strip" aria-label="Small strip of all frames in order"></div>
+        </section>
+      </section>
+    </section>
+
+    <section class="panel" id="panel-cut" role="tabpanel" aria-labelledby="tab-cut" hidden>
+      <p class="intro">Cut loose PNGs into pieces, or pack many small PNGs into one clean sheet with a JSON index.</p>
+
+      <div class="cut-grid">
+        <div class="cut-drop-col">
+          <h2 class="section-title">Cut sheet</h2>
+          <p class="cut-help">Drop one or more PNGs with separate pictures on a transparent background. PixelSmith finds each solid group of pixels, trims it, and lays the pieces out on a new sheet.</p>
+          <div class="dropzone cut-dropzone" id="cut-dropzone" tabindex="0" role="button" aria-label="Drop loose PNGs to cut into pieces or click to choose files">
+            <input type="file" id="cut-file-input" accept="image/png,image/*" multiple hidden>
+            <span class="dropzone-icon" aria-hidden="true">+</span>
+            <strong class="dropzone-title">Drop loose PNGs to cut</strong>
+            <span class="dropzone-sub">or click to choose files</span>
+          </div>
+        </div>
+        <div class="cut-drop-col">
+          <h2 class="section-title">Pack pieces</h2>
+          <p class="cut-help">Drop many small PNGs to pack. Each PNG becomes one trimmed piece on the new sheet, in the same grid.</p>
+          <div class="dropzone cut-dropzone" id="pack-dropzone" tabindex="0" role="button" aria-label="Drop small PNGs to pack into one sheet or click to choose files">
+            <input type="file" id="pack-file-input" accept="image/png,image/*" multiple hidden>
+            <span class="dropzone-icon" aria-hidden="true">+</span>
+            <strong class="dropzone-title">Drop small PNGs to pack</strong>
+            <span class="dropzone-sub">or click to choose files</span>
+          </div>
+        </div>
+      </div>
+
+      <p class="message" id="cut-message" role="status" aria-live="polite"></p>
+
+      <div class="controls cut-controls">
+        <div class="field field-num">
+          <label for="cut-cell">Cell size (px, blank = biggest)</label>
+          <input id="cut-cell" type="number" min="1" max="1024" step="1" placeholder="auto">
+        </div>
+        <div class="field field-num">
+          <label for="cut-padding">Padding (px)</label>
+          <input id="cut-padding" type="number" min="0" max="64" step="1" value="0">
+        </div>
+        <div class="field field-num">
+          <label for="cut-gap">Gap (px)</label>
+          <input id="cut-gap" type="number" min="0" max="64" step="1" value="2">
+        </div>
+        <div class="field field-num">
+          <label for="cut-cols">Columns (blank = auto)</label>
+          <input id="cut-cols" type="number" min="1" max="256" step="1" placeholder="auto">
+        </div>
+        <div class="field">
+          <label for="cut-order">Order</label>
+          <select id="cut-order">
+            <option value="row" selected>Left to right then down</option>
+            <option value="big">Biggest first</option>
+          </select>
+        </div>
+      </div>
+
+      <p class="cut-hint">Leave Cell size blank to use the biggest piece. Pieces that are bigger than the cell size are skipped with a warning, never resized. Padding is empty space around the sheet; Gap is empty space between cells. Cells are square and each piece sits at the top-left of its cell.</p>
+
+      <p class="tile-note" id="cut-found"></p>
+      <p class="message" id="cut-warn" role="status" aria-live="polite"></p>
+
+      <div class="cut-actions">
+        <button id="cut-download-png" class="btn btn-small" type="button" disabled>Download sheet PNG</button>
+        <button id="cut-download-json" class="btn btn-small" type="button" disabled>Download JSON</button>
+      </div>
+
+      <div class="cut-preview-wrap" id="cut-preview-wrap" hidden>
+        <canvas id="cut-preview" aria-label="Packed sheet preview"></canvas>
+      </div>
+    </section>
+
+    <section class="panel" id="panel-tilemaker" role="tabpanel" aria-labelledby="tab-tilemaker" hidden>
+      <p class="intro">Drop one square tile PNG. PixelSmith keeps its edges and makes 3 to 6 variants that stitch to each other with no seam.</p>
+
+      <div class="tilemaker-top">
+        <div class="dropzone tilemaker-dropzone" id="tm-dropzone" tabindex="0" role="button" aria-label="Drop one square tile PNG or click to choose a file">
+          <input type="file" id="tm-file-input" accept="image/png,image/*" hidden>
+          <span class="dropzone-icon" aria-hidden="true">+</span>
+          <strong class="dropzone-title">Drop one square tile</strong>
+          <span class="dropzone-sub">or click to choose a PNG (for example 32 x 32 px)</span>
+        </div>
+        <div class="tm-side">
+          <div class="field field-num">
+            <label for="tm-count">Variants</label>
+            <select id="tm-count">
+              <option value="3">3</option>
+              <option value="4" selected>4</option>
+              <option value="5">5</option>
+              <option value="6">6</option>
+            </select>
+          </div>
+          <p class="tm-hint">The outer 2 px edge ring of the original tile stays exactly the same, so any variant joins any other variant like the original tile joins to itself. Only inner pixels change: small clumps and spots are copied from one inner spot of the tile to another. No colour is changed and nothing is blurred. The tile size is read from the picture.</p>
+        </div>
+      </div>
+
+      <p class="message" id="tm-message" role="status" aria-live="polite"></p>
+      <p class="tile-note" id="tm-info"></p>
+
+      <div class="tm-actions">
+        <button id="tm-download-png" class="btn btn-small" type="button" disabled>Download sheet PNG</button>
+        <button id="tm-download-json" class="btn btn-small" type="button" disabled>Download JSON</button>
+      </div>
+
+      <section class="tilemaker-previews" id="tm-previews" hidden>
+        <div class="tm-original">
+          <h3 class="sprite-sub">Original <span id="tm-orig-label"></span></h3>
+          <canvas id="tm-original" aria-label="Original tile"></canvas>
+        </div>
+        <div class="tm-variants-wrap">
+          <h3 class="sprite-sub">Variants</h3>
+          <div class="tm-variants" id="tm-variants"></div>
+        </div>
+        <div class="tm-test-wrap">
+          <h3 class="sprite-sub">Tiled test preview (6 x 4, variants at random)</h3>
+          <canvas id="tm-test" aria-label="6 by 4 tiled test preview"></canvas>
+        </div>
       </section>
     </section>
   </main>
@@ -262,9 +684,17 @@
   <script src="mapgen.js"></script>
   <script src="tilesort.js"></script>
   <script src="maptiles.js"></script>
+  <script src="photomap.js"></script>
+  <script src="mapedit.js"></script>
   <script src="tileexport.js"></script>
   <script src="spritecore.js"></script>
+  <script src="spriteconvert.js"></script>
+  <script src="spriteanim.js"></script>
   <script src="spriteui.js"></script>
+  <script src="sheetcut.js"></script>
+  <script src="sheetcutui.js"></script>
+  <script src="tilemaker.js"></script>
+  <script src="tilemakerui.js"></script>
   <script src="app.js"></script>
 </body>
 </html>
