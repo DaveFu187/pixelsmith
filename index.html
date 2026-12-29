@@ -105,20 +105,21 @@
 
         <section class="photo-panel" id="photo-panel" hidden>
           <h3 class="photo-title">From photo</h3>
-          <p class="photo-help">Drop a photo of a place. PixelSmith picks tiles whose colours match each part of the photo. The grid uses the tileset's tile size and keeps the photo shape.</p>
+          <p class="photo-help">Drop a photo of a place. PixelSmith picks tiles whose colours match each part of the photo. The photo is scaled to the Cells wide number, and the height follows the photo shape.</p>
           <div class="dropzone photo-drop" id="photo-drop" tabindex="0" role="button" aria-label="Drop a photo or click to choose a file">
             <input type="file" id="photo-input" accept="image/*" hidden>
             <span class="dropzone-icon" aria-hidden="true">+</span>
             <div class="photo-drop-text">
-              <strong class="dropzone-title">Drop a photo here</strong>
-              <span class="dropzone-sub">or click to choose a file</span>
+              <strong class="dropzone-title" id="photo-drop-title">Drop a photo here</strong>
+              <span class="dropzone-sub" id="photo-drop-sub">or click to choose a file</span>
             </div>
+            <button id="photo-clear" class="btn btn-small photo-clear" type="button" hidden>Clear photo</button>
           </div>
           <p class="message" id="photo-message" role="status" aria-live="polite"></p>
           <div class="controls photo-controls">
             <div class="field field-num">
-              <label for="photo-w">Cells wide</label>
-              <input id="photo-w" type="number" min="1" max="200" step="1" value="50">
+              <label for="photo-w">Cells wide (8 to 200)</label>
+              <input id="photo-w" type="number" min="8" max="200" step="1" value="50">
             </div>
             <div class="field">
               <span class="field-label">Map size</span>

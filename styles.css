@@ -1113,7 +1113,8 @@ main {
   gap: 2px;
   min-width: 0;
 }
-.photo-drop .dropzone-title { font-size: 13px; }
+.photo-drop .dropzone-title { font-size: 13px; overflow-wrap: anywhere; }
+.photo-clear { margin-top: 6px; flex: 0 0 auto; }
 .photo-controls { gap: 10px 14px; }
 .photo-size {
   display: inline-block;

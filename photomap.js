@@ -2,10 +2,11 @@
  * PixelSmith photo to map. No DOM here, so Node can test it alone.
  *
  * It turns a photo into a map grid and tile choices:
- *  1. Cut the photo into a cell grid. The cell count comes from the chosen
- *     cells wide and the photo shape (a 1600 x 960 photo at 32 px and 50
- *     cells wide makes a 50 x 30 map).
- *  2. Find up to two main colours in each photo cell and in each tile.
+ *  1. Scale the photo to the chosen cells wide, with the height following
+ *     the photo shape (a 1600 x 960 photo at 50 cells wide makes a 50 x 30
+ *     map; an 896 x 608 photo at 50 cells wide makes a 50 x 34 map).
+ *  2. Average the pixels inside each scaled photo cell to get its colour,
+ *     and find up to two main colours in each tile.
  *  3. Score every tile with plain RGB distance. The score averages two
  *     directions: each photo colour to its nearest tile colour, and each
  *     tile colour to its nearest photo colour. The weights are the share of
@@ -35,7 +36,8 @@
   var TOL = 64;              // RGB distance that counts as the same colour family
   var TOL2 = TOL * TOL;
   var JITTER_SCALE = 150;    // 100% jitter can add up to this much RGB distance
-  var SAMPLE_MAX = 28;       // samples per side for large photo cells
+  var SAMPLE_MAX = 64;       // samples per side for very large photo cells
+  var MIN_SIDE = 8;          // Cells wide lower limit (same in the page)
   var MAX_SIDE = 200;        // same map side limit as the seed maps
 
   function clamp(n, lo, hi) {
@@ -70,9 +72,11 @@
   }
 
   /*
-   * Cell count for a photo and a chosen cells wide.
-   * The height follows the photo shape. A missing or bad cells wide value
-   * falls back to one cell per tileset tile across the photo.
+   * Cell count for a photo and a chosen cells wide. The photo is scaled to
+   * that many cells across, and the height follows the photo shape (rounded
+   * to the nearest cell). Cells wide is kept between 8 and 200. A missing or
+   * bad cells wide value falls back to one cell per tileset tile across the
+   * photo, also kept in that range.
    */
   function cellGrid(photoW, photoH, tileSize, cellsW) {
     photoW = Math.max(1, Math.floor(photoW) || 1);
@@ -85,7 +89,7 @@
     } else {
       cols = Math.round(n);
     }
-    cols = clamp(cols, 1, MAX_SIDE);
+    cols = clamp(cols, MIN_SIDE, MAX_SIDE);
     var rows = Math.round(cols * photoH / photoW);
     rows = clamp(rows, 1, MAX_SIDE);
     return { cols: cols, rows: rows };
@@ -367,7 +371,13 @@
       notes.push(text);
     }
 
-    /* 1. Main colours, brightness and dark share for every photo cell. */
+    /*
+     * 1. Colour, brightness and dark share for every scaled photo cell.
+     * Each cell covers a block of photo pixels (the photo is scaled to w x h
+     * cells). The cell colour is the average of the opaque pixels inside that
+     * block. For very large blocks a regular grid of samples keeps it fast,
+     * but every sample still counts in the average, so it is never one pixel.
+     */
     var cells = new Array(n);
     for (y = 0; y < h; y++) {
       for (x = 0; x < w; x++) {
@@ -383,14 +393,37 @@
         y1 = clamp(y1, y0 + 1, ph);
         var rw = x1 - x0, rh = y1 - y0;
         var step = Math.max(1, Math.floor(Math.min(rw, rh) / SAMPLE_MAX));
-        var sampled = samplePixels(data, pw, x0, y0, rw, rh, step);
-        var info = analyseSamples(sampled);
+        var sumR = 0, sumG = 0, sumB = 0, sumLum = 0, dark = 0, count = 0;
+        for (var sy = y0; sy < y1; sy += step) {
+          for (var sx = x0; sx < x1; sx += step) {
+            var pi = (sy * pw + sx) * 4;
+            if (data[pi + 3] < ALPHA_CUT) continue;
+            var pr = data[pi], pg = data[pi + 1], pb = data[pi + 2];
+            var plum = 0.299 * pr + 0.587 * pg + 0.114 * pb;
+            sumR += pr; sumG += pg; sumB += pb;
+            sumLum += plum;
+            if (plum < DARK_PIXEL) dark++;
+            count++;
+          }
+        }
+        var cellColours = [];
+        var meanLum = 0, meanDark = 0;
+        if (count) {
+          cellColours.push({
+            r: Math.round(sumR / count),
+            g: Math.round(sumG / count),
+            b: Math.round(sumB / count),
+            w: 1
+          });
+          meanLum = sumLum / count;
+          meanDark = dark / count;
+        }
         cells[y * w + x] = {
-          colours: info.colours,
-          lum: info.lum,
-          darkFrac: info.darkFrac,
+          colours: cellColours,
+          lum: meanLum,
+          darkFrac: meanDark,
           nearEdge: false,
-          dark: info.lum < DARK_LUM || info.darkFrac >= DARK_FRAC
+          dark: meanLum < DARK_LUM || meanDark >= DARK_FRAC
         };
       }
     }
@@ -554,6 +587,7 @@
   }
 
   var api = {
+    MIN_SIDE: MIN_SIDE,
     MAX_SIDE: MAX_SIDE,
     cellGrid: cellGrid,
     buildTileProfiles: buildTileProfiles,

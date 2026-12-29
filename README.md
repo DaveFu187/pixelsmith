@@ -51,11 +51,13 @@ The map now uses the sort: the ground uses grass fill tiles, the paths use dirt 
 
 In the Map controls, next to **Reroll**, press **From photo**. A photo panel opens with a drop box. Drop a photo or picture there, or click the box and pick a file. The photo shows small beside the map.
 
-The photo is read as cells using the same tile size as the tileset. With 32 px tiles, a 1600 x 960 photo makes a 50 x 30 map. **Cells wide** starts at one cell per tileset tile across the photo; type another number to make the map narrower or wider, and the height follows the photo shape. Map sides are 1 to 200 cells, and photos can be up to 4096 x 4096 px.
+The photo is scaled to the **Cells wide** number: the photo is divided into that many cells across, and the height follows the photo shape. For example, an 896 x 608 photo at 50 cells wide makes a 50 x 34 map (50 x 608 / 896 = 33.9, rounded to 34), and a 1600 x 960 photo at 50 cells wide makes a 50 x 30 map. **Cells wide** is 8 to 200 and starts at 50. The **Map size** readout shows the real grid that will be drawn. Map height is at most 200 cells, and photos can be up to 4096 x 4096 px.
+
+After a photo loads, the drop box shows the photo file name and its pixel size instead of the drop prompt. Press the small **Clear photo** button in the drop box to remove the photo and go back to the seed maps.
 
 Settings in the photo panel:
 
-- **Cells wide**: the map width in cells. The height keeps the photo shape.
+- **Cells wide**: the map width in cells, from 8 to 200. The photo is scaled to this many cells across. The height keeps the photo shape.
 - **Layers**: **Ground + Paths** uses tiles from both layers (so paths and ground can both appear), or **Ground only** uses only the Ground layer tiles.
 - **Blend**: **Off** keeps the colour-picked tiles, **Light** puts edge tiles on straight joins, and **Strong** also puts corner tiles on joins, the same edge pass seed maps use.
 - **Jitter (%)**: 0 to 100. Jitter adds a small seeded random offset to each tile score so close tiles can swap and the map does not look too regular. At 0 a tie picks the first tile in the sheet. The default is 20.
@@ -63,10 +65,10 @@ Settings in the photo panel:
 
 How the colours are scored, in plain words:
 
-- For each photo cell, PixelSmith finds up to two main colours and how much of the cell each one covers.
+- The photo is scaled to the map grid. For each photo cell, PixelSmith averages the pixels inside that scaled cell (a block of photo pixels) to get one cell colour. It does not pick a single pixel.
 - For each tile, it finds up to two main colours the same way.
 - It measures plain RGB distance: the square root of the red difference squared, plus the green difference squared, plus the blue difference squared. Smaller means the colours are closer.
-- The score looks both ways: each photo colour is matched to its nearest tile colour, and each tile colour is matched to its nearest photo colour. Each side is a weighted average using the share of pixels in each main colour, then the two sides are averaged. This means a busy cell is judged mostly by its two biggest colours, and a tiny speck does not decide the tile.
+- The score looks both ways: the cell colour is matched to its nearest tile colour, and each tile colour is matched to the cell colour. The tile side is a weighted average using the share of pixels in each tile colour, then the two sides are averaged. This means a busy tile is judged mostly by its two biggest colours, and a tiny speck does not decide the tile.
 - A tile that is mostly clear pixels (a prop or a cut-out edge tile), and an edge or corner role tile, is skipped on flat ground. It is only allowed when the cell is near a colour edge or on a dark line.
 - After that, the blend pass runs on the joins between ground and path cells, like the seed maps.
 

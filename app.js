@@ -1006,20 +1006,64 @@
   var photoJitterInput = document.getElementById("photo-jitter");
   var photoMessage = document.getElementById("photo-message");
   var photoHint = document.getElementById("photo-size-hint");
+  var photoDropTitle = document.getElementById("photo-drop-title");
+  var photoDropSub = document.getElementById("photo-drop-sub");
+  var photoClear = document.getElementById("photo-clear");
+
+  function photoMinSide() {
+    return PhotoMap && PhotoMap.MIN_SIDE ? PhotoMap.MIN_SIDE : 8;
+  }
 
   function photoMaxSide() {
     return PhotoMap && PhotoMap.MAX_SIDE ? PhotoMap.MAX_SIDE : 200;
   }
 
   function defaultPhotoWidth() {
-    if (!state.photo || !state.tileSize) return 50;
-    return Math.max(1, Math.min(photoMaxSide(), Math.round(state.photo.width / state.tileSize)));
+    return 50;
+  }
+
+  function clampPhotoWidth(v) {
+    v = Math.round(Number(v));
+    if (!isFinite(v)) return defaultPhotoWidth();
+    return Math.max(photoMinSide(), Math.min(photoMaxSide(), v));
   }
 
   function readPhotoWidth() {
     var v = parseInt(photoWInput.value, 10);
-    if (!isFinite(v) || v < 1 || v > photoMaxSide()) return null;
+    if (!isFinite(v) || v < photoMinSide() || v > photoMaxSide()) return null;
     return v;
+  }
+
+  /* Drop box text: the picked photo file name and pixel size, or the drop prompt. */
+  function updatePhotoDrop() {
+    if (!photoDropTitle) return;
+    if (state.photo) {
+      photoDropTitle.textContent = state.photo.name;
+      if (photoDropSub) photoDropSub.textContent = state.photo.width + " x " + state.photo.height + " px. Click to choose another.";
+      if (photoClear) photoClear.hidden = false;
+      photoDrop.setAttribute("aria-label", "Loaded photo " + state.photo.name + ", " + state.photo.width + " by " + state.photo.height + " px. Drop another photo or click to choose a file.");
+    } else {
+      photoDropTitle.textContent = "Drop a photo here";
+      if (photoDropSub) photoDropSub.textContent = "or click to choose a file";
+      if (photoClear) photoClear.hidden = true;
+      photoDrop.setAttribute("aria-label", "Drop a photo or click to choose a file");
+    }
+  }
+
+  /* Clear the photo and go back to the seed maps. */
+  function clearPhoto() {
+    if (!state.photo) return;
+    state.photo = null;
+    state.photoActive = false;
+    if (photoSide) photoSide.hidden = true;
+    photoWInput.classList.remove("is-invalid");
+    widthInput.disabled = false;
+    heightInput.disabled = false;
+    updatePhotoDrop();
+    updatePhotoHint();
+    setMessage(photoMessage, "Photo cleared. Seed maps are back.", "ok");
+    setMessage(mapMessage, "");
+    renderMaps();
   }
 
   function photoIsActive() {
@@ -1100,11 +1144,14 @@
       photoSide.hidden = false;
       widthInput.disabled = true;
       heightInput.disabled = true;
-      photoWInput.value = String(defaultPhotoWidth());
+      if (readPhotoWidth() === null) {
+        photoWInput.value = String(clampPhotoWidth(parseInt(photoWInput.value, 10)));
+      }
       photoWInput.classList.remove("is-invalid");
+      updatePhotoDrop();
       drawPhotoPreview();
       updatePhotoHint();
-      setMessage(photoMessage, "Photo loaded: " + state.photo.width + " x " + state.photo.height + " px. Map: " + photoHint.textContent + ".", "ok");
+      setMessage(photoMessage, "Photo loaded: " + state.photo.name + " (" + state.photo.width + " x " + state.photo.height + " px), scaled to " + photoWInput.value + " cells wide. Map: " + photoHint.textContent + ".", "ok");
       setMessage(mapMessage, "");
       renderMaps();
     };
@@ -1137,13 +1184,23 @@
     }
   });
 
-  photoDrop.addEventListener("click", function () { photoInput.click(); });
+  photoDrop.addEventListener("click", function (e) {
+    if (photoClear && (e.target === photoClear || photoClear.contains(e.target))) return;
+    photoInput.click();
+  });
   photoDrop.addEventListener("keydown", function (e) {
+    if (photoClear && (e.target === photoClear || photoClear.contains(e.target))) return;
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
       photoInput.click();
     }
   });
+  if (photoClear) {
+    photoClear.addEventListener("click", function (e) {
+      e.stopPropagation();
+      clearPhoto();
+    });
+  }
   photoInput.addEventListener("change", function () {
     if (photoInput.files && photoInput.files[0]) loadPhotoFile(photoInput.files[0]);
     photoInput.value = "";
@@ -1175,12 +1232,12 @@
       if (photoMessage.classList.contains("is-error")) setMessage(photoMessage, "");
       if (photoIsActive()) renderMaps();
     } else {
-      setMessage(photoMessage, "Cells wide must be a whole number from 1 to " + photoMaxSide() + ".", "error");
+      setMessage(photoMessage, "Cells wide must be a whole number from " + photoMinSide() + " to " + photoMaxSide() + ".", "error");
     }
   });
   photoWInput.addEventListener("change", function () {
     var v = readPhotoWidth();
-    if (v === null) v = defaultPhotoWidth();
+    if (v === null) v = clampPhotoWidth(parseInt(photoWInput.value, 10));
     photoWInput.value = String(v);
     photoWInput.classList.remove("is-invalid");
     updatePhotoHint();
@@ -1235,7 +1292,7 @@
     if (photoMode) {
       var cellsW = readPhotoWidth();
       if (cellsW === null) {
-        setMessage(mapMessage, "Cells wide must be a whole number from 1 to " + photoMaxSide() + ".", "error");
+        setMessage(mapMessage, "Cells wide must be a whole number from " + photoMinSide() + " to " + photoMaxSide() + ".", "error");
         return;
       }
       var photoSize = PhotoMap.cellGrid(state.photo.width, state.photo.height, ts, cellsW);
