@@ -436,7 +436,7 @@
       var tgRect = rect(f);
       var best = null;
       for (var py = minY; py <= maxY; py++) {
-        for (var px = minX; px <= maxY; px++) {
+        for (var px = minX; px <= maxX; px++) {
           var s = scoreAt(data, width, height, exRect, relX, relY, tgRect, px, py, pw, ph, margin);
           var ddx = px - relX, ddy = py - relY;
           var closer = best ? (ddx * ddx + ddy * ddy) < (best.ddx * best.ddx + best.ddy * best.ddy) : true;

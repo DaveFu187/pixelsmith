@@ -1,0 +1,4967 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>PixelSmith</title>
+  <style>
+:root {
+  --bg: #1b1d24;
+  --panel: #232631;
+  --panel-2: #2b2f3c;
+  --line: #3a3f4f;
+  --text: #e8eaf0;
+  --muted: #9aa1b5;
+  --accent: #6fd08c;
+  --accent-dark: #2f6b45;
+  --danger: #e2726e;
+  --radius: 8px;
+  --font: system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif;
+}
+
+* { box-sizing: border-box; }
+
+html, body {
+  margin: 0;
+  padding: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font);
+  font-size: 16px;
+  line-height: 1.45;
+}
+
+code {
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  background: var(--panel-2);
+  padding: 1px 5px;
+  border-radius: 4px;
+  font-size: 0.9em;
+}
+
+.topbar {
+  display: flex;
+  align-items: center;
+  gap: 24px;
+  padding: 12px 20px;
+  background: var(--panel);
+  border-bottom: 1px solid var(--line);
+}
+
+.logo {
+  margin: 0;
+  font-size: 20px;
+  letter-spacing: 0.3px;
+}
+.logo span { color: var(--accent); }
+
+.tabs {
+  display: flex;
+  gap: 6px;
+}
+
+.tab {
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  font: inherit;
+  font-weight: 600;
+  padding: 8px 18px;
+  border-radius: var(--radius);
+  cursor: pointer;
+}
+.tab:hover { color: var(--text); background: var(--panel-2); }
+.tab.is-active {
+  color: var(--bg);
+  background: var(--accent);
+}
+.tab:focus-visible,
+.dropzone:focus-visible,
+.tile-select:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+main {
+  max-width: 1040px;
+  margin: 0 auto;
+  padding: 24px 20px 48px;
+}
+
+.panel { display: none; }
+.panel.is-active { display: block; }
+
+.intro {
+  margin: 0 0 16px;
+  color: var(--muted);
+}
+
+.dropzone {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 4px;
+  min-height: 190px;
+  padding: 24px;
+  border: 2px dashed var(--line);
+  border-radius: 12px;
+  background: var(--panel);
+  cursor: pointer;
+  text-align: center;
+  transition: border-color 0.12s, background 0.12s, transform 0.12s;
+}
+.dropzone:hover { border-color: var(--accent); background: var(--panel-2); }
+.dropzone.is-drag {
+  border-color: var(--accent);
+  background: var(--accent-dark);
+  transform: scale(1.01);
+}
+.dropzone-icon {
+  display: grid;
+  place-items: center;
+  width: 44px;
+  height: 44px;
+  margin-bottom: 6px;
+  border-radius: 50%;
+  background: var(--panel-2);
+  color: var(--accent);
+  font-size: 28px;
+  line-height: 1;
+}
+.dropzone.is-drag .dropzone-icon { background: var(--bg); }
+.dropzone-title { font-size: 18px; }
+.dropzone-sub { color: var(--muted); font-size: 14px; }
+
+.message {
+  min-height: 22px;
+  margin: 12px 2px;
+  font-size: 14px;
+  color: var(--muted);
+}
+.message.is-error { color: var(--danger); }
+.message.is-ok { color: var(--accent); }
+
+.result {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 16px;
+}
+
+.result-bar {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px 28px;
+  align-items: flex-end;
+}
+
+.stat {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  min-width: 0;
+}
+.stat-label {
+  font-size: 12px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+}
+.stat-value {
+  font-weight: 600;
+  overflow-wrap: anywhere;
+}
+
+.tile-select {
+  font: inherit;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 4px 8px;
+  cursor: pointer;
+}
+
+.tile-note {
+  margin: 12px 0 0;
+  min-height: 18px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.tile-scroll {
+  margin-top: 12px;
+  padding: 10px;
+  background: #15171d;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: auto;
+  max-height: 70vh;
+}
+
+#tile-canvas {
+  display: block;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+
+.map-section {
+  margin-top: 18px;
+  padding: 16px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.section-title {
+  margin: 0 0 12px;
+  font-size: 16px;
+  text-transform: uppercase;
+  letter-spacing: 0.8px;
+  color: var(--muted);
+}
+
+.controls {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px 16px;
+  align-items: flex-end;
+}
+
+.field {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  min-width: 0;
+}
+.field label {
+  font-size: 12px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+}
+.field input,
+.field select {
+  font: inherit;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 8px;
+  width: 100%;
+  min-width: 0;
+}
+.field input:focus-visible,
+.field select:focus-visible,
+.btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+.field-seed { flex: 1 1 150px; max-width: 220px; }
+.field-num { flex: 0 1 120px; }
+.field-num input { width: 90px; }
+.field-num select { width: 80px; }
+.field-btn { flex: 0 0 auto; }
+.field input.is-invalid { border-color: var(--danger); }
+
+.btn {
+  font: inherit;
+  font-weight: 700;
+  color: var(--bg);
+  background: var(--accent);
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  padding: 7px 18px;
+  cursor: pointer;
+}
+.btn:hover { filter: brightness(1.08); }
+.btn:active { transform: translateY(1px); }
+
+.brush-row {
+  margin-top: 12px;
+}
+
+.field-label {
+  font-size: 12px;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+}
+
+.brush-tools {
+  display: flex;
+  gap: 6px;
+}
+
+.tool-btn {
+  font: inherit;
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 6px 12px;
+  cursor: pointer;
+}
+.tool-btn:hover { border-color: var(--accent); }
+.tool-btn.is-active {
+  background: var(--accent);
+  border-color: var(--accent);
+  color: var(--bg);
+}
+.tool-btn:focus-visible,
+.run-btn:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}
+
+.edit-note {
+  margin: 10px 2px 0;
+  font-size: 12px;
+  color: var(--muted);
+}
+
+.run-edited {
+  color: #101217;
+  background: #ffd166;
+  font-size: 11px;
+  font-weight: 700;
+  border-radius: 4px;
+  padding: 1px 6px;
+  margin-left: 6px;
+}
+
+.run-btn {
+  font: inherit;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  padding: 2px 8px;
+  cursor: pointer;
+}
+.run-btn:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.run-btn:disabled { opacity: 0.4; cursor: default; }
+
+.run canvas {
+  cursor: crosshair;
+  touch-action: none;
+}
+
+.map-note {
+  margin: 10px 0 0;
+  font-size: 13px;
+  color: #ffd166;
+}
+.map-note:empty { display: none; }
+
+.runs {
+  display: grid;
+  gap: 14px;
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.run {
+  background: #15171d;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 8px;
+  min-width: 0;
+}
+
+.run-head {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 6px;
+  font-size: 13px;
+}
+.run-spacer { flex: 1 1 auto; }
+.run.is-edited .run-head .run-title { color: #ffd166; }
+.run-title { font-weight: 700; }
+.run-seed {
+  color: var(--muted);
+  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-size: 12px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.run-canvas-wrap { display: flex; justify-content: center; }
+
+.run canvas {
+  display: block;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  height: auto;
+  background: #101217;
+}
+
+.btn-small { padding: 5px 12px; font-size: 13px; }
+
+.sort-section {
+  margin-top: 18px;
+  padding: 16px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.sort-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 4px;
+}
+.sort-head .section-title { margin: 0; }
+
+.sort-help {
+  margin: 0 0 4px;
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.move-bar {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  margin: 4px 0 14px;
+  padding: 8px 10px;
+  background: var(--panel-2);
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+}
+.move-label {
+  font-size: 13px;
+  font-weight: 700;
+  margin-right: 4px;
+}
+
+.btn-move {
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  padding: 4px 10px;
+  cursor: pointer;
+}
+.btn-move:hover:not(:disabled) { border-color: var(--accent); color: var(--accent); }
+.btn-move:disabled { opacity: 0.45; cursor: default; }
+.btn-move:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.btn-cancel { color: var(--muted); }
+
+.sort-groups {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}
+
+.sort-group {
+  background: #15171d;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  padding: 10px;
+}
+
+.sort-group-head {
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+.sort-group-name { font-weight: 700; font-size: 14px; }
+.sort-count {
+  font-size: 12px;
+  color: var(--muted);
+  background: var(--panel-2);
+  border-radius: 10px;
+  padding: 1px 8px;
+}
+
+.sort-tiles {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+}
+
+.sort-empty {
+  font-size: 13px;
+  color: var(--muted);
+}
+
+.sort-tile {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 4px;
+  background: transparent;
+  border: 2px solid transparent;
+  border-radius: 6px;
+  cursor: pointer;
+  color: var(--muted);
+  font: inherit;
+}
+.sort-tile:hover { border-color: var(--line); background: var(--panel-2); }
+.sort-tile.is-selected { border-color: var(--accent); background: var(--panel-2); color: var(--text); }
+.sort-tile:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+
+.sort-tile canvas {
+  display: block;
+  width: 44px;
+  height: 44px;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  border-radius: 4px;
+  background-color: #2b2f3c;
+  background-image:
+    linear-gradient(45deg, #3a3f4f 25%, transparent 25%, transparent 75%, #3a3f4f 75%),
+    linear-gradient(45deg, #3a3f4f 25%, transparent 25%, transparent 75%, #3a3f4f 75%);
+  background-size: 12px 12px;
+  background-position: 0 0, 6px 6px;
+}
+
+.sort-tile-label { font-size: 11px; line-height: 1; white-space: nowrap; }
+
+.label-section {
+  margin-top: 18px;
+  padding: 16px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+}
+
+.btn.is-off {
+  background: var(--panel-2);
+  color: var(--text);
+  border-color: var(--line);
+}
+
+.label-bar { margin-top: 8px; }
+
+.label-wrap {
+  display: flex;
+  justify-content: center;
+  margin-top: 10px;
+  padding: 10px;
+  background: #15171d;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  overflow: auto;
+}
+
+.label-stage {
+  position: relative;
+  display: inline-block;
+  flex: 0 0 auto;
+  max-width: 100%;
+  line-height: 0;
+}
+
+.label-stage canvas {
+  display: block;
+  max-width: 100%;
+  height: auto;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  background: #101217;
+  border-radius: 2px;
+}
+
+.label-boxes {
+  position: absolute;
+  inset: 0;
+  cursor: default;
+  touch-action: none;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.label-boxes.is-tool-on { cursor: crosshair; }
+
+.label-box {
+  position: absolute;
+  box-sizing: border-box;
+  border: 2px solid var(--accent);
+  background: rgba(111, 208, 140, 0.16);
+  border-radius: 2px;
+}
+.label-box.is-selected {
+  border-color: #ffffff;
+  background: rgba(255, 255, 255, 0.2);
+  box-shadow: 0 0 0 2px var(--accent);
+  z-index: 2;
+}
+.label-box.is-pending {
+  border-color: #ffd166;
+  border-style: dashed;
+  background: rgba(255, 209, 102, 0.16);
+  z-index: 2;
+}
+.label-box.is-preview {
+  border-color: #ffd166;
+  border-style: dashed;
+  background: rgba(255, 209, 102, 0.1);
+}
+
+.label-tag {
+  position: absolute;
+  left: -2px;
+  top: -2px;
+  background: var(--accent);
+  color: #101217;
+  font-size: 11px;
+  font-weight: 700;
+  line-height: 1.5;
+  padding: 0 5px;
+  border-radius: 0 0 4px 0;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.label-box.is-selected .label-tag { background: #ffffff; }
+.label-box.is-pending .label-tag,
+.label-box.is-preview .label-tag { background: #ffd166; }
+
+.btn-delete { color: var(--danger); border-color: var(--danger); }
+.btn-delete:hover:not(:disabled) { background: var(--danger); color: var(--bg); }
+
+.placeholder {
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: 12px;
+  padding: 32px 24px;
+  text-align: center;
+  color: var(--muted);
+}
+.placeholder h2 { margin: 0 0 8px; color: var(--text); }
+.placeholder p { margin: 0 0 6px; }
+.placeholder-small { font-size: 14px; }
+
+.footer {
+  text-align: center;
+  color: var(--muted);
+  font-size: 12px;
+  padding: 0 20px 24px;
+}
+
+@media (max-width: 560px) {
+  .topbar { flex-wrap: wrap; gap: 10px; }
+  .tab { padding: 8px 14px; }
+}
+
+/* ---------- Sprite tab ---------- */
+
+.sprite-section { margin-top: 22px; }
+.sprite-tools {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 10px;
+  margin: 14px 0 8px;
+}
+.sprite-tools .brush-tools { display: flex; gap: 6px; }
+.sprite-pos { align-items: flex-end; margin-top: 4px; }
+.sprite-hint { margin: 0 0 6px; color: var(--muted); font-size: 13px; max-width: 380px; }
+.sprite-sheet-wrap {
+  display: inline-block;
+  max-width: 100%;
+  overflow: auto;
+  margin: 12px 0;
+  padding: 8px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+#sf-canvas {
+  display: block;
+  cursor: crosshair;
+  touch-action: none;
+  background: #14161c;
+  image-rendering: pixelated;
+}
+.sprite-sub { margin: 18px 0 8px; font-size: 15px; }
+.sf-preview {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 12px;
+  align-items: flex-end;
+  min-height: 40px;
+  padding: 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+}
+.sf-thumb {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 4px;
+  padding: 6px;
+  background: var(--panel-2);
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.sf-thumb canvas { display: block; image-rendering: pixelated; background: #14161c; }
+.sf-thumb-label { font-size: 12px; color: var(--muted); }
+.sf-empty { color: var(--muted); font-size: 13px; }
+.sprite-check {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  margin-bottom: 6px;
+  padding: 6px 10px;
+  background: var(--panel);
+  border: 1px solid var(--line);
+  border-radius: var(--radius);
+  cursor: pointer;
+  font-size: 14px;
+}
+.sprite-check input { width: 16px; height: 16px; accent-color: var(--accent); cursor: pointer; }
+.sf-thumb.is-weak { border-color: var(--danger); background: #35262b; }
+.sf-thumb-score { font-size: 12px; color: var(--muted); }
+.sf-thumb.is-weak .sf-thumb-score { color: var(--danger); font-weight: 700; }
+</style>
+</head>
+<body>
+  <header class="topbar">
+    <h1 class="logo">Pixel<span>Smith</span></h1>
+    <nav class="tabs" role="tablist" aria-label="PixelSmith sections">
+      <button class="tab is-active" role="tab" aria-selected="true" data-tab="map" id="tab-map">Map</button>
+      <button class="tab" role="tab" aria-selected="false" data-tab="sprite" id="tab-sprite">Sprite</button>
+    </nav>
+  </header>
+
+  <main>
+    <section class="panel is-active" id="panel-map" role="tabpanel" aria-labelledby="tab-map">
+      <p class="intro">Drop a raw tileset <code>.png</code> here. PixelSmith finds the tile size and cuts the grid.</p>
+
+      <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Drop a tileset PNG or click to choose a file">
+        <input type="file" id="file-input" accept="image/png,image/*" hidden>
+        <span class="dropzone-icon" aria-hidden="true">+</span>
+        <strong class="dropzone-title">Drop a tileset .png</strong>
+        <span class="dropzone-sub">or click to choose a file</span>
+      </div>
+
+      <p class="message" id="message" role="status" aria-live="polite"></p>
+
+      <section class="result" id="result" hidden>
+        <div class="result-bar">
+          <div class="stat">
+            <span class="stat-label">File</span>
+            <span class="stat-value" id="stat-file">-</span>
+          </div>
+          <div class="stat">
+            <span class="stat-label">Image size</span>
+            <span class="stat-value" id="stat-size">-</span>
+          </div>
+          <div class="stat stat-tile">
+            <label class="stat-label" for="tile-size">Tile size</label>
+            <select id="tile-size" class="tile-select"></select>
+          </div>
+          <div class="stat">
+            <span class="stat-label">Tiles</span>
+            <span class="stat-value" id="stat-count">-</span>
+          </div>
+        </div>
+        <p class="tile-note" id="tile-note"></p>
+        <div class="tile-scroll">
+          <canvas id="tile-canvas" aria-label="Cut tiles"></canvas>
+        </div>
+      </section>
+
+      <section class="map-section" id="map-section" hidden>
+        <h2 class="section-title">Map</h2>
+
+        <div class="controls">
+          <div class="field field-seed">
+            <label for="seed">Seed</label>
+            <input id="seed" type="text" value="1" autocomplete="off" spellcheck="false" maxlength="40">
+          </div>
+          <div class="field field-num">
+            <label for="map-w">Width (tiles)</label>
+            <input id="map-w" type="number" min="8" max="200" step="1" value="40">
+          </div>
+          <div class="field field-num">
+            <label for="map-h">Height (tiles)</label>
+            <input id="map-h" type="number" min="8" max="200" step="1" value="30">
+          </div>
+          <div class="field field-num">
+            <label for="runs">Runs</label>
+            <select id="runs">
+              <option value="1" selected>1</option>
+              <option value="2">2</option>
+              <option value="3">3</option>
+              <option value="4">4</option>
+              <option value="5">5</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="map-ground">Grass ground</label>
+            <select id="map-ground">
+              <option value="grass" selected>Grass tiles</option>
+              <option value="dirt">Dirt tiles</option>
+            </select>
+          </div>
+          <div class="field">
+            <label for="map-path">Dirt path</label>
+            <select id="map-path">
+              <option value="grass">Grass tiles</option>
+              <option value="dirt" selected>Dirt tiles</option>
+            </select>
+          </div>
+          <div class="field field-btn">
+            <button id="reroll" class="btn" type="button">Reroll</button>
+          </div>
+        </div>
+
+        <div class="controls brush-row">
+          <div class="field">
+            <span class="field-label">Brush</span>
+            <div class="brush-tools" role="group" aria-label="Brush tool">
+              <button type="button" class="tool-btn is-active" data-tool="dirt" id="tool-dirt" aria-pressed="true">Dirt</button>
+              <button type="button" class="tool-btn" data-tool="grass" id="tool-grass" aria-pressed="false">Grass</button>
+              <button type="button" class="tool-btn" data-tool="eraser" id="tool-eraser" aria-pressed="false">Eraser</button>
+            </div>
+          </div>
+          <div class="field field-num">
+            <label for="brush-size">Brush size</label>
+            <select id="brush-size">
+              <option value="1" selected>1</option>
+              <option value="2">2</option>
+              <option value="4">4</option>
+            </select>
+          </div>
+        </div>
+
+        <p class="map-note" id="map-note" role="status" aria-live="polite"></p>
+        <p class="message" id="map-message" role="status" aria-live="polite"></p>
+        <div class="runs" id="runs-grid"></div>
+        <p class="edit-note" id="edit-note"></p>
+      </section>
+
+      <section class="label-section" id="label-section" hidden>
+        <div class="sort-head">
+          <h2 class="section-title">Label tiles</h2>
+          <button id="label-tool" class="btn btn-small" type="button" aria-pressed="true">Label tiles: on</button>
+        </div>
+        <p class="sort-help">Drag over the sheet to draw a box, then pick a name for it. Click a box to rename or delete it. Labeled tiles keep their name and skip the auto sorter.</p>
+        <div class="move-bar label-bar" id="label-bar" hidden></div>
+        <div class="label-wrap" id="label-wrap">
+          <div class="label-stage">
+            <canvas id="label-canvas" aria-label="Tileset sheet with tile grid"></canvas>
+            <div class="label-boxes is-tool-on" id="label-boxes"></div>
+          </div>
+        </div>
+      </section>
+
+      <section class="sort-section" id="sort-section" hidden>
+        <div class="sort-head">
+          <h2 class="section-title">Sort tiles</h2>
+          <button id="auto-sort" class="btn btn-small" type="button">Auto sort again</button>
+        </div>
+        <p class="sort-help">Click a tile, then pick a group to move it to. Your changes are saved for this tileset in this browser.</p>
+        <p class="message" id="sort-note" role="status" aria-live="polite"></p>
+        <div class="move-bar" id="move-bar" hidden></div>
+        <div class="sort-groups" id="sort-groups"></div>
+      </section>
+    </section>
+
+    <section class="panel" id="panel-sprite" role="tabpanel" aria-labelledby="tab-sprite" hidden>
+      <p class="intro">Drop a sprite sheet <code>.png</code> here. PixelSmith guesses the frame grid. Copy a patch (a new part, for example a face, arm or weapon) from one frame, then paint it on other frames.</p>
+
+      <div class="dropzone" id="sprite-dropzone" tabindex="0" role="button" aria-label="Drop a sprite sheet PNG or click to choose a file">
+        <input type="file" id="sprite-file-input" accept="image/png,image/*" hidden>
+        <span class="dropzone-icon" aria-hidden="true">+</span>
+        <strong class="dropzone-title">Drop a sprite sheet .png</strong>
+        <span class="dropzone-sub">or click to choose a file</span>
+      </div>
+
+      <p class="message" id="sprite-message" role="status" aria-live="polite"></p>
+
+      <section class="sprite-section" id="sprite-section" hidden>
+        <div class="controls">
+          <div class="field field-num">
+            <label for="sf-w">Frame width (px)</label>
+            <input id="sf-w" type="number" min="1" max="512" step="1" value="16">
+          </div>
+          <div class="field field-num">
+            <label for="sf-h">Frame height (px)</label>
+            <input id="sf-h" type="number" min="1" max="512" step="1" value="16">
+          </div>
+          <div class="field field-num">
+            <label for="sf-cols">Columns</label>
+            <input id="sf-cols" type="number" min="1" max="64" step="1" value="1">
+          </div>
+          <div class="field field-btn">
+            <button id="sf-apply-grid" class="btn" type="button">Apply grid</button>
+          </div>
+        </div>
+        <p class="tile-note" id="sf-grid-note"></p>
+
+        <div class="sprite-tools">
+          <div class="brush-tools" role="group" aria-label="Sprite tool">
+            <button type="button" class="tool-btn is-active" data-sf-tool="select" id="sf-tool-select" aria-pressed="true">Select frames</button>
+            <button type="button" class="tool-btn" data-sf-tool="copy" id="sf-tool-copy" aria-pressed="false">Copy patch</button>
+            <button type="button" class="tool-btn" data-sf-tool="paste" id="sf-tool-paste" aria-pressed="false">Paste patch</button>
+          </div>
+          <button id="sf-apply-all" class="btn btn-small" type="button">Apply to whole sheet</button>
+          <button id="sf-find-all" class="btn btn-small" type="button">Find on all frames</button>
+          <button id="sf-undo" class="btn btn-small" type="button" disabled>Undo last patch</button>
+          <button id="sf-export" class="btn btn-small" type="button">Export PNG</button>
+        </div>
+        <p class="tile-note" id="sf-tool-note"></p>
+
+        <div class="controls sprite-pos">
+          <div class="field field-num">
+            <label for="sf-px">Patch x (px)</label>
+            <input id="sf-px" type="number" step="1" value="0">
+          </div>
+          <div class="field field-num">
+            <label for="sf-py">Patch y (px)</label>
+            <input id="sf-py" type="number" step="1" value="0">
+          </div>
+          <div class="field field-num">
+            <label for="sf-radius">Search radius (px)</label>
+            <input id="sf-radius" type="number" min="0" max="32" step="1" value="6">
+          </div>
+          <label class="sprite-check" for="sf-match">
+            <input type="checkbox" id="sf-match">
+            <span>Match colours</span>
+          </label>
+          <p class="sprite-hint">Arrow keys nudge the last patch by 1 px. The x/y boxes move it too. Match colours shifts the patch brightness to the frame area under it (tick it off and on to compare). Find on all frames looks up to the search radius left, right, up and down from the copied spot; frames that score under 60% are marked weak and left for you to place by hand.</p>
+        </div>
+
+        <p class="tile-note" id="sf-selection-note"></p>
+        <div class="sprite-sheet-wrap">
+          <canvas id="sf-canvas" tabindex="0" aria-label="Sprite sheet with frame grid. Select frames, copy a patch, or paste it."></canvas>
+        </div>
+
+        <h3 class="sprite-sub">Patched frames</h3>
+        <div class="sf-preview" id="sf-preview"></div>
+      </section>
+    </section>
+  </main>
+
+  <footer class="footer">PixelSmith · works offline · no install</footer>
+
+  <script>
+/* PixelSmith map generator. No DOM here, so it can also run in Node for tests. */
+(function (root) {
+  "use strict";
+
+  var BASE = 0;
+  var PATH = 1;
+  var MIN_SIDE = 8;
+  var MAX_SIDE = 200;
+  var PATH_RADIUS = 2.05; // about 4 tiles wide
+
+  function clampInt(value, lo, hi) {
+    var n = Math.floor(Number(value));
+    if (!isFinite(n)) return lo;
+    return Math.max(lo, Math.min(hi, n));
+  }
+
+  /* FNV-1a hash of the seed text, so any text or number works as a seed. */
+  function hashSeed(text) {
+    var s = String(text);
+    var h = 2166136261 >>> 0;
+    for (var i = 0; i < s.length; i++) {
+      h ^= s.charCodeAt(i);
+      h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+  }
+
+  /* Small fast random number generator. Same start value gives the same numbers. */
+  function mulberry32(a) {
+    return function () {
+      a = (a + 0x6D2B79F5) | 0;
+      var t = Math.imul(a ^ (a >>> 15), 1 | a);
+      t = (t + Math.imul(t ^ (t >>> 7), 61 | t)) ^ t;
+      return ((t ^ (t >>> 14)) >>> 0) / 4294967296;
+    };
+  }
+
+  function generateMap(seedText, width, height) {
+    var w = clampInt(width, MIN_SIDE, MAX_SIDE);
+    var h = clampInt(height, MIN_SIDE, MAX_SIDE);
+    var rng = mulberry32(hashSeed(seedText));
+    var grid = new Uint8Array(w * h); // 0 = base, 1 = path
+
+    function randInt(lo, hi) {
+      if (hi <= lo) return lo;
+      return lo + Math.floor(rng() * (hi - lo + 1));
+    }
+
+    function carveDisc(cx, cy, r) {
+      var r2 = r * r;
+      var x0 = Math.max(0, Math.floor(cx - r));
+      var x1 = Math.min(w - 1, Math.ceil(cx + r));
+      var y0 = Math.max(0, Math.floor(cy - r));
+      var y1 = Math.min(h - 1, Math.ceil(cy + r));
+      for (var y = y0; y <= y1; y++) {
+        var dy = y - cy;
+        for (var x = x0; x <= x1; x++) {
+          var dx = x - cx;
+          if (dx * dx + dy * dy <= r2) grid[y * w + x] = PATH;
+        }
+      }
+    }
+
+    /* ---- Clearings: 3 to 6 round open areas ---- */
+    var clearingCount = 3 + Math.floor(rng() * 4);
+    var clearings = [];
+    var maxClearing = Math.max(1.2, Math.min(w, h) / 4);
+    for (var i = 0; i < clearingCount; i++) {
+      var rx = Math.min(maxClearing, 2.6 + rng() * 3.0);
+      var ry = rx * (0.85 + rng() * 0.3);
+      var mx = Math.ceil(rx) + 1;
+      var my = Math.ceil(ry) + 1;
+      var cx = (w - 1 - mx < mx) ? Math.floor(w / 2) : randInt(mx, w - 1 - mx);
+      var cy = (h - 1 - my < my) ? Math.floor(h / 2) : randInt(my, h - 1 - my);
+      carveEllipse(cx, cy, rx, ry);
+      clearings.push({ x: cx, y: cy, rx: rx, ry: ry });
+    }
+
+    function carveEllipse(cx, cy, rx, ry) {
+      var x0 = Math.max(0, Math.floor(cx - rx));
+      var x1 = Math.min(w - 1, Math.ceil(cx + rx));
+      var y0 = Math.max(0, Math.floor(cy - ry));
+      var y1 = Math.min(h - 1, Math.ceil(cy + ry));
+      for (var y = y0; y <= y1; y++) {
+        var dy = (y - cy) / ry;
+        for (var x = x0; x <= x1; x++) {
+          var dx = (x - cx) / rx;
+          if (dx * dx + dy * dy <= 1) grid[y * w + x] = PATH;
+        }
+      }
+    }
+
+    /* ---- Paths: 2 or 3 wide paths from one edge to another ---- */
+    function edgePoint(side) {
+      var along = 0.18 + rng() * 0.64;
+      if (side === "top") return { x: along * (w - 1), y: 0 };
+      if (side === "bottom") return { x: along * (w - 1), y: h - 1 };
+      if (side === "left") return { x: 0, y: along * (h - 1) };
+      return { x: w - 1, y: along * (h - 1) };
+    }
+
+    function carveSegment(ax, ay, bx, by) {
+      var dx = bx - ax;
+      var dy = by - ay;
+      var len = Math.sqrt(dx * dx + dy * dy);
+      if (len < 0.001) {
+        carveDisc(ax, ay, PATH_RADIUS);
+        return;
+      }
+      var nx = -dy / len; // side step direction
+      var ny = dx / len;
+      var amp = Math.min(2.2, len / 10);
+      var freq = 1 + Math.floor(rng() * 2);
+      var phase = rng() * Math.PI * 2;
+      var steps = Math.max(2, Math.ceil(len * 2));
+      for (var s = 0; s <= steps; s++) {
+        var t = s / steps;
+        // The wobble starts and ends at zero, so the path meets its points.
+        var wobble = Math.sin(t * Math.PI * freq + phase) * amp * Math.sin(t * Math.PI);
+        carveDisc(ax + dx * t + nx * wobble, ay + dy * t + ny * wobble, PATH_RADIUS);
+      }
+    }
+
+    var pathCount = 2 + Math.floor(rng() * 2);
+    var pairs = [["top", "bottom"], ["left", "right"]];
+    if (pathCount > 2) {
+      var extra = [["top", "left"], ["top", "right"], ["bottom", "left"], ["bottom", "right"]];
+      pairs.push(extra[Math.floor(rng() * extra.length)]);
+    }
+
+    // Shuffle the clearings, then send each path through one of them.
+    var order = [];
+    for (var c = 0; c < clearings.length; c++) order.push(c);
+    for (var k = order.length - 1; k > 0; k--) {
+      var j = Math.floor(rng() * (k + 1));
+      var tmp = order[k];
+      order[k] = order[j];
+      order[j] = tmp;
+    }
+
+    for (var p = 0; p < pathCount; p++) {
+      var a = edgePoint(pairs[p][0]);
+      var b = edgePoint(pairs[p][1]);
+      var points = [a];
+      if (clearings.length) {
+        points.push(clearings[order[p % order.length]]);
+      }
+      points.push(b);
+      for (var q = 0; q < points.length - 1; q++) {
+        carveSegment(points[q].x, points[q].y, points[q + 1].x, points[q + 1].y);
+      }
+    }
+
+    return {
+      seed: String(seedText),
+      width: w,
+      height: h,
+      grid: grid,
+      clearings: clearings,
+      pathCount: pathCount
+    };
+  }
+
+  var api = {
+    BASE: BASE,
+    PATH: PATH,
+    MIN_SIDE: MIN_SIDE,
+    MAX_SIDE: MAX_SIDE,
+    PATH_RADIUS: PATH_RADIUS,
+    hashSeed: hashSeed,
+    generateMap: generateMap
+  };
+
+  root.PixelSmithMap = api;
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+})(typeof window !== "undefined" ? window : globalThis);
+</script>
+  <script>
+/*
+ * PixelSmith tile sorter. No DOM here, so Node can test it alone.
+ *
+ * It reads the pixels of every tile and gives each tile a role:
+ *   ground: grass or dirt (the tile's main ground colour)
+ *   shape:  fill, edge, corner or transparent
+ *
+ * Rules, in short:
+ *  1. A tile that is almost all transparent is "transparent".
+ *  2. A tile with a uniform dark frame around it (a 1 to 2 px outline) has
+ *     the frame removed first, so the frame is not read as an edge.
+ *  3. The main colour of each tile is found. All main colours are split
+ *     into two ground colours when they are far apart: the greener one is
+ *     grass, the other is dirt. If there is only one family, it is grass.
+ *  4. Shape comes from the outer band of the tile (outline removed):
+ *     - other ground on no side and no corner block -> fill
+ *     - other ground on one side -> edge
+ *     - other ground on two sides that touch -> corner
+ *     - other ground on two sides that face each other -> edge
+ *     - other ground on three or four sides -> corner
+ *     - other ground only in a corner block -> corner
+ */
+(function (root) {
+  "use strict";
+
+  var GROUPS = [
+    { id: "grass-fill", ground: "grass", shape: "fill", label: "Grass fill" },
+    { id: "grass-edge", ground: "grass", shape: "edge", label: "Grass edge" },
+    { id: "grass-corner", ground: "grass", shape: "corner", label: "Grass corner" },
+    { id: "dirt-fill", ground: "dirt", shape: "fill", label: "Dirt fill" },
+    { id: "dirt-edge", ground: "dirt", shape: "edge", label: "Dirt edge" },
+    { id: "dirt-corner", ground: "dirt", shape: "corner", label: "Dirt corner" },
+    { id: "transparent", ground: "none", shape: "transparent", label: "Transparent" }
+  ];
+
+  var GROUP_IDS = GROUPS.map(function (g) { return g.id; });
+
+  var ALPHA_CUT = 128;             // pixels below this alpha count as see-through
+  var TRANSPARENT_FRACTION = 0.85; // this share see-through -> transparent tile
+  var BIN_TOL = 70;                // colour distance that counts as "same colour"
+  var GROUND_SPLIT = 60;           // two grounds must be at least this far apart
+  var GROUND_MIN_SHARE = 0.08;     // minor ground must hold this share of tiles
+  var FRAME_PURITY = 0.9;          // ring must be this pure to count as an outline
+  var FRAME_DIFF = 70;             // outline must differ this much from the inside
+  var SIDE_OTHER = 0.45;           // share of "other ground" needed to mark a side
+  var MAX_INSET = 2;               // outline thickness we can remove
+
+  function dist(a, b) {
+    var dr = a.r - b.r;
+    var dg = a.g - b.g;
+    var db = a.b - b.b;
+    return Math.sqrt(dr * dr + dg * dg + db * db);
+  }
+
+  function meanColor(colors) {
+    var r = 0, g = 0, b = 0;
+    for (var i = 0; i < colors.length; i++) {
+      r += colors[i].r;
+      g += colors[i].g;
+      b += colors[i].b;
+    }
+    var n = colors.length || 1;
+    return { r: Math.round(r / n), g: Math.round(g / n), b: Math.round(b / n) };
+  }
+
+  /*
+   * Colour family around one bin: mean of all pixels within BIN_TOL of the
+   * bin centre, and how many pixels that is.
+   */
+  function familyAround(data, sw, x0, y0, w, h, bin, skip) {
+    var br = ((bin >> 8) & 15) * 16 + 8;
+    var bg = ((bin >> 4) & 15) * 16 + 8;
+    var bb = (bin & 15) * 16 + 8;
+    var sr = 0, sg = 0, sb = 0, n = 0;
+    var tol2 = BIN_TOL * BIN_TOL;
+    for (var y = y0; y < y0 + h; y++) {
+      for (var x = x0; x < x0 + w; x++) {
+        var i = (y * sw + x) * 4;
+        if (data[i + 3] < ALPHA_CUT) continue;
+        var r = data[i], g = data[i + 1], b = data[i + 2];
+        var dr = r - br, dg = g - bg, db = b - bb;
+        if (dr * dr + dg * dg + db * db > tol2) continue;
+        if (skip) {
+          var er = r - skip.r, eg = g - skip.g, eb = b - skip.b;
+          if (er * er + eg * eg + eb * eb <= tol2) continue;
+        }
+        sr += r; sg += g; sb += b; n++;
+      }
+    }
+    if (!n) return null;
+    return { r: Math.round(sr / n), g: Math.round(sg / n), b: Math.round(sb / n), count: n };
+  }
+
+  /*
+   * Most common colour family in a rectangle of the sheet.
+   * One 4-bit bin can split a noisy colour in two, so it checks the two
+   * biggest colour families and keeps the larger one.
+   */
+  function dominantRect(data, sw, x0, y0, w, h) {
+    var bins = new Int32Array(4096);
+    var x, y, i, key, opaque = 0;
+    for (y = y0; y < y0 + h; y++) {
+      for (x = x0; x < x0 + w; x++) {
+        i = (y * sw + x) * 4;
+        if (data[i + 3] < ALPHA_CUT) continue;
+        opaque++;
+        key = ((data[i] >> 4) << 8) | ((data[i + 1] >> 4) << 4) | (data[i + 2] >> 4);
+        bins[key]++;
+      }
+    }
+    if (!opaque) return null;
+
+    function topBin(skip) {
+      var best = -1, bestN = 0;
+      for (key = 0; key < 4096; key++) {
+        if (bins[key] <= bestN) continue;
+        if (skip) {
+          // skip bins close to the first family
+          var br = ((key >> 8) & 15) * 16 + 8;
+          var bg = ((key >> 4) & 15) * 16 + 8;
+          var bb = (key & 15) * 16 + 8;
+          var dr = br - skip.r, dg = bg - skip.g, db = bb - skip.b;
+          if (dr * dr + dg * dg + db * db <= BIN_TOL * BIN_TOL) continue;
+        }
+        bestN = bins[key];
+        best = key;
+      }
+      return best;
+    }
+
+    var first = familyAround(data, sw, x0, y0, w, h, topBin(null), null);
+    if (!first) return null;
+    first.opaque = opaque;
+    first.purity = first.count / opaque;
+    if (first.count * 2 >= opaque) return first;
+
+    var secondBin = topBin(first);
+    if (secondBin >= 0) {
+      var second = familyAround(data, sw, x0, y0, w, h, secondBin, first);
+      if (second && second.count > first.count) {
+        second.opaque = opaque;
+        second.purity = second.count / opaque;
+        return second;
+      }
+    }
+    return first;
+  }
+
+  /* Most common colour on the 1 px ring of a tile, set in by "inset" pixels. */
+  function dominantRing(data, sw, ox, oy, ts, inset) {
+    var bins = new Int32Array(4096);
+    var x0 = ox + inset, y0 = oy + inset;
+    var x1 = ox + ts - 1 - inset, y1 = oy + ts - 1 - inset;
+    var x, y, i, key, opaque = 0, ringSize = 0;
+    for (y = y0; y <= y1; y++) {
+      for (x = x0; x <= x1; x++) {
+        if (y !== y0 && y !== y1 && x !== x0 && x !== x1) continue;
+        ringSize++;
+        i = (y * sw + x) * 4;
+        if (data[i + 3] < ALPHA_CUT) continue;
+        opaque++;
+        key = ((data[i] >> 4) << 8) | ((data[i + 1] >> 4) << 4) | (data[i + 2] >> 4);
+        bins[key]++;
+      }
+    }
+    if (!opaque) return null;
+    var best = 0, bestN = -1;
+    for (key = 0; key < 4096; key++) {
+      if (bins[key] > bestN) { bestN = bins[key]; best = key; }
+    }
+    var br = ((best >> 8) & 15) * 16 + 8;
+    var bg = ((best >> 4) & 15) * 16 + 8;
+    var bb = (best & 15) * 16 + 8;
+    var sr = 0, sg = 0, sb = 0, n = 0;
+    var tol2 = BIN_TOL * BIN_TOL;
+    for (y = y0; y <= y1; y++) {
+      for (x = x0; x <= x1; x++) {
+        if (y !== y0 && y !== y1 && x !== x0 && x !== x1) continue;
+        i = (y * sw + x) * 4;
+        if (data[i + 3] < ALPHA_CUT) continue;
+        var dr = data[i] - br, dg = data[i + 1] - bg, db = data[i + 2] - bb;
+        if (dr * dr + dg * dg + db * db <= tol2) {
+          sr += data[i];
+          sg += data[i + 1];
+          sb += data[i + 2];
+          n++;
+        }
+      }
+    }
+    return {
+      r: Math.round(sr / n),
+      g: Math.round(sg / n),
+      b: Math.round(sb / n),
+      count: n,
+      opaque: opaque,
+      ringSize: ringSize,
+      purity: n / opaque
+    };
+  }
+
+  /* Pass 1: transparent check, outline removal, main colour. */
+  function readTile(data, sw, ts, cx, cy) {
+    var ox = cx * ts, oy = cy * ts;
+    var x, y, i, opaque = 0;
+    for (y = 0; y < ts; y++) {
+      for (x = 0; x < ts; x++) {
+        i = ((oy + y) * sw + (ox + x)) * 4;
+        if (data[i + 3] >= ALPHA_CUT) opaque++;
+      }
+    }
+    var total = ts * ts;
+    if (1 - opaque / total >= TRANSPARENT_FRACTION) {
+      return { cx: cx, cy: cy, transparent: true, inset: 0, mid: null };
+    }
+
+    var inset = 0;
+    while (inset < MAX_INSET && ts - 2 * inset >= 6) {
+      var ring = dominantRing(data, sw, ox, oy, ts, inset);
+      if (!ring || ring.purity < FRAME_PURITY) break;
+      if (ring.opaque < ring.ringSize * 0.9) break;
+      var iw = ts - 2 * (inset + 1);
+      if (iw < 2) break;
+      var inner = dominantRect(data, sw, ox + inset + 1, oy + inset + 1, iw, iw);
+      if (!inner || inner.opaque < 0.5 * iw * iw) break;
+      if (dist(ring, inner) <= FRAME_DIFF) break;
+      inset++;
+    }
+
+    var mid = dominantRect(data, sw, ox + inset, oy + inset, ts - 2 * inset, ts - 2 * inset);
+    return { cx: cx, cy: cy, transparent: false, inset: inset, mid: mid };
+  }
+
+  /* Pass 2: split the main colours into two grounds (grass and dirt). */
+  function findGrounds(tiles) {
+    var pts = [];
+    for (var t = 0; t < tiles.length; t++) {
+      if (!tiles[t].transparent && tiles[t].mid) pts.push(tiles[t].mid);
+    }
+    if (!pts.length) return { two: false, centers: [] };
+
+    // Farthest pair of main colours, as the first two ground seeds.
+    var ai = 0, bi = 0, maxD = -1;
+    for (var i = 0; i < pts.length; i++) {
+      for (var j = i + 1; j < pts.length; j++) {
+        var d = dist(pts[i], pts[j]);
+        if (d > maxD) { maxD = d; ai = i; bi = j; }
+      }
+    }
+    if (maxD < GROUND_SPLIT) {
+      return { two: false, centers: [meanColor(pts)] };
+    }
+
+    var c0 = { r: pts[ai].r, g: pts[ai].g, b: pts[ai].b };
+    var c1 = { r: pts[bi].r, g: pts[bi].g, b: pts[bi].b };
+    var n0 = 0, n1 = 0;
+
+    for (var iter = 0; iter < 12; iter++) {
+      var s0 = { r: 0, g: 0, b: 0 }, s1 = { r: 0, g: 0, b: 0 };
+      n0 = 0;
+      n1 = 0;
+      for (var k = 0; k < pts.length; k++) {
+        if (dist(pts[k], c0) <= dist(pts[k], c1)) {
+          s0.r += pts[k].r; s0.g += pts[k].g; s0.b += pts[k].b; n0++;
+        } else {
+          s1.r += pts[k].r; s1.g += pts[k].g; s1.b += pts[k].b; n1++;
+        }
+      }
+      if (!n0 || !n1) break;
+      c0 = { r: Math.round(s0.r / n0), g: Math.round(s0.g / n0), b: Math.round(s0.b / n0) };
+      c1 = { r: Math.round(s1.r / n1), g: Math.round(s1.g / n1), b: Math.round(s1.b / n1) };
+    }
+
+    if (!n0 || !n1 || dist(c0, c1) < GROUND_SPLIT || Math.min(n0, n1) < GROUND_MIN_SHARE * pts.length) {
+      return { two: false, centers: [meanColor(pts)] };
+    }
+
+    // The greener ground is grass, the other is dirt.
+    var green0 = c0.g - (c0.r + c0.b) / 2;
+    var green1 = c1.g - (c1.r + c1.b) / 2;
+    if (green1 > green0) {
+      var tmp = c0; c0 = c1; c1 = tmp;
+    }
+    return { two: true, centers: [c0, c1] };
+  }
+
+  function otherFraction(data, sw, x0, y0, w, h, ownC, otherC) {
+    var opaque = 0, other = 0;
+    for (var y = y0; y < y0 + h; y++) {
+      for (var x = x0; x < x0 + w; x++) {
+        var i = (y * sw + x) * 4;
+        if (data[i + 3] < ALPHA_CUT) continue;
+        opaque++;
+        var r = data[i], g = data[i + 1], b = data[i + 2];
+        var d0 = (r - ownC.r) * (r - ownC.r) + (g - ownC.g) * (g - ownC.g) + (b - ownC.b) * (b - ownC.b);
+        var d1 = (r - otherC.r) * (r - otherC.r) + (g - otherC.g) * (g - otherC.g) + (b - otherC.b) * (b - otherC.b);
+        if (d1 < d0) other++;
+      }
+    }
+    return opaque ? other / opaque : 0;
+  }
+
+  function cornerFromSides(a, b) {
+    var hasTop = a === "top" || b === "top";
+    var hasBottom = a === "bottom" || b === "bottom";
+    var hasLeft = a === "left" || b === "left";
+    if (hasTop && hasLeft) return "tl";
+    if (hasTop) return "tr";
+    if (hasBottom && hasLeft) return "bl";
+    return "br";
+  }
+
+  function classifyShape(data, sw, ts, info, grounds) {
+    if (info.transparent) return { ground: "none", shape: "transparent", edgeSide: null, corner: null };
+    if (!grounds.two) return { ground: "grass", shape: "fill", edgeSide: null, corner: null };
+
+    var own = dist(info.mid, grounds.centers[0]) <= dist(info.mid, grounds.centers[1]) ? 0 : 1;
+    var ownC = grounds.centers[own];
+    var otherC = grounds.centers[1 - own];
+
+    var inset = info.inset;
+    var eff = ts - 2 * inset;
+    var ex = info.cx * ts + inset;
+    var ey = info.cy * ts + inset;
+    var band = Math.max(1, Math.min(4, Math.round(ts / 8)));
+    var cut = Math.floor(eff * 0.2);
+    var span = eff - 2 * cut;
+
+    var sideFrac = {
+      top: otherFraction(data, sw, ex + cut, ey, span, band, ownC, otherC),
+      bottom: otherFraction(data, sw, ex + cut, ey + eff - band, span, band, ownC, otherC),
+      left: otherFraction(data, sw, ex, ey + cut, band, span, ownC, otherC),
+      right: otherFraction(data, sw, ex + eff - band, ey + cut, band, span, ownC, otherC)
+    };
+    var cornerFrac = {
+      tl: otherFraction(data, sw, ex, ey, band, band, ownC, otherC),
+      tr: otherFraction(data, sw, ex + eff - band, ey, band, band, ownC, otherC),
+      bl: otherFraction(data, sw, ex, ey + eff - band, band, band, ownC, otherC),
+      br: otherFraction(data, sw, ex + eff - band, ey + eff - band, band, band, ownC, otherC)
+    };
+
+    var full = [];
+    ["top", "bottom", "left", "right"].forEach(function (side) {
+      if (sideFrac[side] >= SIDE_OTHER) full.push(side);
+    });
+    var anyCorner = Object.keys(cornerFrac).some(function (c) {
+      return cornerFrac[c] >= SIDE_OTHER;
+    });
+
+    // Which way the other ground sits, for map blending.
+    var bestSide = "top";
+    ["top", "right", "bottom", "left"].forEach(function (side) {
+      if (sideFrac[side] > sideFrac[bestSide]) bestSide = side;
+    });
+    var bestCorner = "tl";
+    ["tl", "tr", "bl", "br"].forEach(function (c) {
+      if (cornerFrac[c] > cornerFrac[bestCorner]) bestCorner = c;
+    });
+
+    var shape;
+    if (full.length === 0) {
+      shape = anyCorner ? "corner" : "fill";
+    } else if (full.length === 1) {
+      shape = "edge";
+    } else if (full.length === 2) {
+      var firstAcross = full[0] === "top" || full[0] === "bottom";
+      var secondAcross = full[1] === "top" || full[1] === "bottom";
+      shape = firstAcross === secondAcross ? "edge" : "corner";
+    } else {
+      shape = "corner";
+    }
+
+    var edgeSide = bestSide;
+    var corner = bestCorner;
+    if (shape === "edge") {
+      if (full.length === 1) edgeSide = full[0];
+      else if (full.length === 2) edgeSide = sideFrac[full[0]] >= sideFrac[full[1]] ? full[0] : full[1];
+    } else if (shape === "corner") {
+      if (full.length === 2) {
+        corner = cornerFromSides(full[0], full[1]);
+      }
+    }
+
+    return {
+      ground: own === 0 ? "grass" : "dirt",
+      shape: shape,
+      edgeSide: edgeSide,
+      corner: corner
+    };
+  }
+
+  /*
+   * Put labeled boxes on top of a role list. A box covers whole tiles.
+   * Tiles in a box take the box group; other tiles keep their role.
+   * If boxes overlap, the later box wins. The input list is not changed.
+   */
+  function applyLabels(roles, cols, rows, boxes) {
+    var out = roles.slice();
+    if (!Array.isArray(boxes)) return out;
+    for (var b = 0; b < boxes.length; b++) {
+      var box = boxes[b];
+      if (!box || GROUP_IDS.indexOf(box.group) === -1) continue;
+      var x0 = Math.max(0, Math.min(cols - 1, box.x | 0));
+      var y0 = Math.max(0, Math.min(rows - 1, box.y | 0));
+      var x1 = Math.max(0, Math.min(cols - 1, (box.x | 0) + (box.w | 0) - 1));
+      var y1 = Math.max(0, Math.min(rows - 1, (box.y | 0) + (box.h | 0) - 1));
+      for (var y = y0; y <= y1; y++) {
+        for (var x = x0; x <= x1; x++) {
+          out[y * cols + x] = box.group;
+        }
+      }
+    }
+    return out;
+  }
+
+  function autoSortTiles(data, width, height, tileSize) {
+    var cols = Math.floor(width / tileSize);
+    var rows = Math.floor(height / tileSize);
+    var tiles = [];
+    var cx, cy;
+    for (cy = 0; cy < rows; cy++) {
+      for (cx = 0; cx < cols; cx++) {
+        tiles.push(readTile(data, width, tileSize, cx, cy));
+      }
+    }
+
+    var grounds = findGrounds(tiles);
+    var roles = [];
+    var details = [];
+    for (var i = 0; i < tiles.length; i++) {
+      var res = classifyShape(data, width, tileSize, tiles[i], grounds);
+      var group = res.shape === "transparent" ? "transparent" : res.ground + "-" + res.shape;
+      roles.push(group);
+      details.push({
+        index: i,
+        group: group,
+        ground: res.ground,
+        shape: res.shape,
+        edgeSide: res.edgeSide,
+        corner: res.corner,
+        inset: tiles[i].inset
+      });
+    }
+
+    return {
+      roles: roles,
+      details: details,
+      grounds: grounds
+    };
+  }
+
+  var api = {
+    GROUPS: GROUPS,
+    GROUP_IDS: GROUP_IDS,
+    autoSortTiles: autoSortTiles,
+    applyLabels: applyLabels
+  };
+
+  root.PixelSmithSort = api;
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+})(typeof window !== "undefined" ? window : globalThis);
+</script>
+  <script>
+/*
+ * PixelSmith map tile chooser. No DOM here, so Node can test it alone.
+ *
+ * Turns a map (0 = ground, 1 = path) plus the sorted tile roles into one
+ * tile index for every map cell:
+ *  - ground cells use the grass fill tile, path cells use the dirt fill tile
+ *    (or the other way round when the user swaps the two grounds)
+ *  - a cell that touches the other ground on one side uses an edge tile
+ *    for that side
+ *  - a cell that touches the other ground on two touching sides uses a
+ *    corner tile for that corner
+ *  - if a shape group is empty, the fill tile is used and a note is made
+ *  - single-tile path specks and single-tile ground holes are cleaned
+ *    first, so the map has no stray single dots
+ */
+(function (root) {
+  "use strict";
+
+  var N = 1, E = 2, S = 4, W = 8;
+  var SIDES = [["top", N], ["right", E], ["bottom", S], ["left", W]];
+  var ADJ_PAIRS = [
+    [N | E, "tr"],
+    [E | S, "br"],
+    [S | W, "bl"],
+    [W | N, "tl"]
+  ];
+
+  /*
+   * roles: group id per tile (from the sort panel or label boxes)
+   * details: per tile { edgeSide, corner } from the auto sorter
+   */
+  function buildRoleIndex(roles, details) {
+    var idx = {
+      grass: { fill: [], edge: [], corner: [] },
+      dirt: { fill: [], edge: [], corner: [] }
+    };
+    for (var i = 0; i < roles.length; i++) {
+      var parts = String(roles[i]).split("-");
+      var ground = parts[0], shape = parts[1];
+      if (!idx[ground] || !idx[ground][shape]) continue;
+      if (shape === "fill") {
+        idx[ground].fill.push(i);
+      } else {
+        var d = details && details[i] ? details[i] : null;
+        idx[ground][shape].push({
+          index: i,
+          side: d ? d.edgeSide : null,
+          corner: d ? d.corner : null
+        });
+      }
+    }
+    return idx;
+  }
+
+  function maskToShape(mask) {
+    if (mask === 0) return { shape: "fill", dir: null };
+
+    var present = [];
+    for (var s = 0; s < SIDES.length; s++) {
+      if (mask & SIDES[s][1]) present.push(SIDES[s][0]);
+    }
+    if (present.length === 1) return { shape: "edge", dir: present[0] };
+
+    var adj = null;
+    for (var p = 0; p < ADJ_PAIRS.length; p++) {
+      if ((mask & ADJ_PAIRS[p][0]) === ADJ_PAIRS[p][0]) { adj = ADJ_PAIRS[p][1]; break; }
+    }
+    if (present.length === 2) {
+      // Two touching sides: corner. Two facing sides: edge (first side).
+      if (adj) return { shape: "corner", dir: adj };
+      return { shape: "edge", dir: present[0] };
+    }
+    // Three or four sides: corner of the first touching pair.
+    if (adj) return { shape: "corner", dir: adj };
+    return { shape: "fill", dir: null };
+  }
+
+  function pickTile(index, own, shape, dir, missing) {
+    var g = index[own];
+    if (shape === "fill") {
+      if (g.fill.length) return g.fill[0];
+      missing[own + "-fill"] = true;
+      return 0; // first tile on the sheet
+    }
+    var list = g[shape];
+    if (!list.length) {
+      missing[own + "-" + shape] = true;
+      return pickTile(index, own, "fill", null, missing);
+    }
+    for (var i = 0; i < list.length; i++) {
+      var has = shape === "edge" ? list[i].side : list[i].corner;
+      if (has === dir) return list[i].index;
+    }
+    return list[0].index; // no tile faces this way: use the first one
+  }
+
+  /*
+   * map: { width, height, grid } from the map generator.
+   * opts: { ground: "grass" | "dirt", path: "grass" | "dirt" }
+   * Returns { tiles: Int32Array, isPath: Uint8Array, notes: [string] }.
+   */
+  function chooseCells(map, index, opts) {
+    opts = opts || {};
+    var groundGround = opts.ground === "dirt" ? "dirt" : "grass";
+    var pathGround = opts.path === "grass" ? "grass" : "dirt";
+
+    var w = map.width, h = map.height, grid = map.grid;
+    var n = w * h;
+    var isPath = new Uint8Array(n);
+    var i, x, y;
+
+    for (i = 0; i < n; i++) isPath[i] = grid[i] === 1 ? 1 : 0;
+
+    // Clean single-tile dots: a lone path tile becomes ground, and a ground
+    // tile with path on all 4 sides becomes path. Two passes are enough.
+    // Brush edits pass clean: false, so a single painted tile stays.
+    var passes = opts.clean === false ? 0 : 2;
+    for (var pass = 0; pass < passes; pass++) {
+      var snap = isPath.slice();
+      for (y = 0; y < h; y++) {
+        for (x = 0; x < w; x++) {
+          var k = y * w + x;
+          var pathNeighbours = 0, total = 0;
+          if (y > 0) { total++; pathNeighbours += snap[k - w]; }
+          if (x < w - 1) { total++; pathNeighbours += snap[k + 1]; }
+          if (y < h - 1) { total++; pathNeighbours += snap[k + w]; }
+          if (x > 0) { total++; pathNeighbours += snap[k - 1]; }
+          if (snap[k] === 1 && pathNeighbours === 0) {
+            isPath[k] = 0;
+          } else if (snap[k] === 0 && total === 4 && pathNeighbours === 4) {
+            isPath[k] = 1;
+          }
+        }
+      }
+    }
+
+    var tiles = new Int32Array(n);
+    var missing = {};
+    for (y = 0; y < h; y++) {
+      for (x = 0; x < w; x++) {
+        var cell = y * w + x;
+        var isP = isPath[cell] === 1;
+        var own = isP ? pathGround : groundGround;
+        var mask = 0;
+        if (y > 0 && (isPath[cell - w] === 1) !== isP) mask |= N;
+        if (x < w - 1 && (isPath[cell + 1] === 1) !== isP) mask |= E;
+        if (y < h - 1 && (isPath[cell + w] === 1) !== isP) mask |= S;
+        if (x > 0 && (isPath[cell - 1] === 1) !== isP) mask |= W;
+        var want = maskToShape(mask);
+        tiles[cell] = pickTile(index, own, want.shape, want.dir, missing);
+      }
+    }
+
+    var notes = [];
+    var usedGrounds = groundGround === pathGround ? [groundGround] : [groundGround, pathGround];
+    for (var u = 0; u < usedGrounds.length; u++) {
+      var gName = usedGrounds[u];
+      if (missing[gName + "-fill"]) {
+        notes.push("No " + gName + " fill tiles in the sort, so those spots use the first tile of the sheet.");
+      }
+      if (missing[gName + "-edge"]) {
+        notes.push("No " + gName + " edge tiles in the sort, so those spots use the " + gName + " fill tile.");
+      }
+      if (missing[gName + "-corner"]) {
+        notes.push("No " + gName + " corner tiles in the sort, so those spots use the " + gName + " fill tile.");
+      }
+    }
+
+    return { tiles: tiles, isPath: isPath, notes: notes };
+  }
+
+  /*
+   * Pick the tile for one cell, without cleaning any dots.
+   * The brush uses this to re-blend a painted cell and its neighbours
+   * instead of the whole map.
+   */
+  function chooseCellAt(grid, w, h, x, y, index, opts) {
+    opts = opts || {};
+    var groundGround = opts.ground === "dirt" ? "dirt" : "grass";
+    var pathGround = opts.path === "grass" ? "grass" : "dirt";
+    var cell = y * w + x;
+    var isP = grid[cell] === 1;
+    var own = isP ? pathGround : groundGround;
+    var mask = 0;
+    if (y > 0 && (grid[cell - w] === 1) !== isP) mask |= N;
+    if (x < w - 1 && (grid[cell + 1] === 1) !== isP) mask |= E;
+    if (y < h - 1 && (grid[cell + w] === 1) !== isP) mask |= S;
+    if (x > 0 && (grid[cell - 1] === 1) !== isP) mask |= W;
+    var want = maskToShape(mask);
+    return pickTile(index, own, want.shape, want.dir, {});
+  }
+
+  var api = {
+    buildRoleIndex: buildRoleIndex,
+    maskToShape: maskToShape,
+    chooseCells: chooseCells,
+    chooseCellAt: chooseCellAt
+  };
+
+  root.PixelSmithMapTiles = api;
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+})(typeof window !== "undefined" ? window : globalThis);
+</script>
+  <script>
+/*
+ * PixelSmith Tiled export. No DOM here, so Node can test it alone.
+ *
+ * Writes, from one map:
+ *   map.tmx      Tiled map (CSV layer data), two layers:
+ *                "Ground" - tiles whose role ground is the map ground
+ *                "Paths"  - path tiles and their blend tiles
+ *   tileset.tsx  external tileset, firstgid 1, full tileset image
+ *   tileset.png  copy of the user's tileset image bytes
+ * and packs the three files into one .zip (stored, no compression).
+ */
+(function (root) {
+  "use strict";
+
+  function xmlEscape(s) {
+    return String(s)
+      .replace(/&/g, "&amp;")
+      .replace(/</g, "&lt;")
+      .replace(/>/g, "&gt;")
+      .replace(/"/g, "&quot;");
+  }
+
+  function utf8(str) {
+    if (typeof TextEncoder !== "undefined") return new TextEncoder().encode(str);
+    var out = [];
+    for (var i = 0; i < str.length; i++) {
+      var c = str.charCodeAt(i);
+      if (c < 0x80) out.push(c);
+      else if (c < 0x800) out.push(0xc0 | (c >> 6), 0x80 | (c & 63));
+      else out.push(0xe0 | (c >> 12), 0x80 | ((c >> 6) & 63), 0x80 | (c & 63));
+    }
+    return new Uint8Array(out);
+  }
+
+  /*
+   * Put every cell's tile on one of the two layers.
+   * gid = tile index + firstgid (firstgid is always 1 here), 0 = empty cell.
+   */
+  function splitLayers(tiles, roles, width, height, ground) {
+    var n = width * height;
+    var groundLayer = new Array(n);
+    var pathLayer = new Array(n);
+    for (var i = 0; i < n; i++) {
+      var tileIndex = tiles[i];
+      var role = String(roles[tileIndex] || "");
+      var gid = tileIndex + 1;
+      if (role.indexOf(ground + "-") === 0) {
+        groundLayer[i] = gid;
+        pathLayer[i] = 0;
+      } else {
+        groundLayer[i] = 0;
+        pathLayer[i] = gid;
+      }
+    }
+    return { ground: groundLayer, paths: pathLayer };
+  }
+
+  function csvData(values, width, height) {
+    var rows = [];
+    for (var y = 0; y < height; y++) {
+      var row = [];
+      for (var x = 0; x < width; x++) row.push(String(values[y * width + x]));
+      rows.push(row.join(","));
+    }
+    return rows.join(",\n");
+  }
+
+  function makeTmx(opts) {
+    var w = opts.width, h = opts.height, ts = opts.tileSize;
+    var split = splitLayers(opts.tiles, opts.roles, w, h, opts.ground === "dirt" ? "dirt" : "grass");
+    var tsxName = opts.tsxName || "tileset.tsx";
+    var groundName = opts.groundLayerName || "Ground";
+    var pathName = opts.pathLayerName || "Paths";
+    var out = [];
+    out.push('<?xml version="1.0" encoding="UTF-8"?>');
+    out.push('<map version="1.10" tiledversion="1.10.2" orientation="orthogonal" renderorder="right-down" width="' + w + '" height="' + h + '" tilewidth="' + ts + '" tileheight="' + ts + '" infinite="0" nextlayerid="3" nextobjectid="1">');
+    if (opts.seed !== undefined && opts.seed !== null) {
+      out.push(" <properties>");
+      out.push('  <property name="seed" value="' + xmlEscape(opts.seed) + '"/>');
+      out.push(" </properties>");
+    }
+    out.push(' <tileset firstgid="1" source="' + xmlEscape(tsxName) + '"/>');
+    out.push(' <layer id="1" name="' + xmlEscape(groundName) + '" width="' + w + '" height="' + h + '">');
+    out.push('  <data encoding="csv">');
+    out.push(csvData(split.ground, w, h));
+    out.push("  </data>");
+    out.push(" </layer>");
+    out.push(' <layer id="2" name="' + xmlEscape(pathName) + '" width="' + w + '" height="' + h + '">');
+    out.push('  <data encoding="csv">');
+    out.push(csvData(split.paths, w, h));
+    out.push("  </data>");
+    out.push(" </layer>");
+    out.push("</map>");
+    return out.join("\n") + "\n";
+  }
+
+  function makeTsx(opts) {
+    var ts = opts.tileSize;
+    var imageName = opts.imageName || "tileset.png";
+    var out = [];
+    out.push('<?xml version="1.0" encoding="UTF-8"?>');
+    out.push('<tileset version="1.10" tiledversion="1.10.2" name="' + xmlEscape(opts.name || "tileset") + '" tilewidth="' + ts + '" tileheight="' + ts + '" tilecount="' + opts.tileCount + '" columns="' + opts.columns + '">');
+    out.push(' <image source="' + xmlEscape(imageName) + '" width="' + opts.imageWidth + '" height="' + opts.imageHeight + '"/>');
+    out.push("</tileset>");
+    return out.join("\n") + "\n";
+  }
+
+  /* ---- ZIP writer (stored files, CRC32, no compression) ---- */
+
+  var CRC_TABLE = (function () {
+    var table = new Uint32Array(256);
+    for (var n = 0; n < 256; n++) {
+      var c = n;
+      for (var k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+      table[n] = c >>> 0;
+    }
+    return table;
+  })();
+
+  function crc32(bytes) {
+    var c = 0xFFFFFFFF;
+    for (var i = 0; i < bytes.length; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8);
+    return (c ^ 0xFFFFFFFF) >>> 0;
+  }
+
+  function u16(arr, v) { arr.push(v & 255, (v >>> 8) & 255); }
+  function u32(arr, v) { arr.push(v & 255, (v >>> 8) & 255, (v >>> 16) & 255, (v >>> 24) & 255); }
+
+  var DOS_DATE = ((2026 - 1980) << 9) | (1 << 5) | 1; // fixed date, so the zip is always the same bytes
+
+  function makeZip(files) {
+    var parts = [];
+    var central = [];
+    var offset = 0;
+
+    files.forEach(function (file) {
+      var nameBytes = utf8(file.name);
+      var data = file.data;
+      var crc = crc32(data);
+
+      var head = [];
+      u32(head, 0x04034B50);
+      u16(head, 20);          // version needed
+      u16(head, 0);           // flags
+      u16(head, 0);           // method: stored
+      u16(head, 0);           // time
+      u16(head, DOS_DATE);
+      u32(head, crc);
+      u32(head, data.length); // compressed size
+      u32(head, data.length); // uncompressed size
+      u16(head, nameBytes.length);
+      u16(head, 0);           // extra length
+      var headArr = new Uint8Array(head);
+      parts.push(headArr, nameBytes, data);
+
+      var cd = [];
+      u32(cd, 0x02014B50);
+      u16(cd, 20);            // version made by
+      u16(cd, 20);            // version needed
+      u16(cd, 0);             // flags
+      u16(cd, 0);             // method
+      u16(cd, 0);             // time
+      u16(cd, DOS_DATE);
+      u32(cd, crc);
+      u32(cd, data.length);
+      u32(cd, data.length);
+      u16(cd, nameBytes.length);
+      u16(cd, 0);             // extra length
+      u16(cd, 0);             // comment length
+      u16(cd, 0);             // disk number
+      u16(cd, 0);             // internal attrs
+      u32(cd, 0);             // external attrs
+      u32(cd, offset);
+      central.push(new Uint8Array(cd), nameBytes);
+
+      offset += headArr.length + nameBytes.length + data.length;
+    });
+
+    var centralSize = 0;
+    for (var i = 0; i < central.length; i++) centralSize += central[i].length;
+    var cdOffset = offset;
+
+    var eocd = [];
+    u32(eocd, 0x06054B50);
+    u16(eocd, 0);
+    u16(eocd, 0);
+    u16(eocd, files.length);
+    u16(eocd, files.length);
+    u32(eocd, centralSize);
+    u32(eocd, cdOffset);
+    u16(eocd, 0);
+
+    var all = parts.concat(central, [new Uint8Array(eocd)]);
+    var total = 0;
+    for (var j = 0; j < all.length; j++) total += all[j].length;
+    var out = new Uint8Array(total);
+    var pos = 0;
+    for (var k = 0; k < all.length; k++) {
+      out.set(all[k], pos);
+      pos += all[k].length;
+    }
+    return out;
+  }
+
+  /*
+   * opts: { seed, width, height, tileSize, tileCount, columns, imageWidth,
+   *         imageHeight, tiles, roles, ground, pngBytes }
+   */
+  function buildExport(opts) {
+    var tmxName = "map.tmx";
+    var tsxName = "tileset.tsx";
+    var pngName = "tileset.png";
+
+    var tmx = makeTmx({
+      seed: opts.seed,
+      width: opts.width,
+      height: opts.height,
+      tileSize: opts.tileSize,
+      tiles: opts.tiles,
+      roles: opts.roles,
+      ground: opts.ground,
+      tsxName: tsxName
+    });
+    var tsx = makeTsx({
+      tileSize: opts.tileSize,
+      tileCount: opts.tileCount,
+      columns: opts.columns,
+      imageWidth: opts.imageWidth,
+      imageHeight: opts.imageHeight,
+      imageName: pngName,
+      name: opts.tilesetName || "tileset"
+    });
+    var zip = makeZip([
+      { name: tmxName, data: utf8(tmx) },
+      { name: tsxName, data: utf8(tsx) },
+      { name: pngName, data: opts.pngBytes }
+    ]);
+    return {
+      zip: zip,
+      tmx: tmx,
+      tsx: tsx,
+      files: [tmxName, tsxName, pngName]
+    };
+  }
+
+  var api = {
+    xmlEscape: xmlEscape,
+    splitLayers: splitLayers,
+    makeTmx: makeTmx,
+    makeTsx: makeTsx,
+    makeZip: makeZip,
+    crc32: crc32,
+    buildExport: buildExport
+  };
+
+  root.PixelSmithTileExport = api;
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+})(typeof window !== "undefined" ? window : globalThis);
+</script>
+  <script>
+/*
+ * PixelSmith sprite core: PNG writer and patch copy/paste on pixel buffers.
+ * No DOM here, so Node can test it alone.
+ */
+(function (root) {
+  "use strict";
+
+  /* ---- CRC32 / Adler32 ---- */
+
+  var CRC_TABLE = (function () {
+    var table = new Uint32Array(256);
+    for (var n = 0; n < 256; n++) {
+      var c = n;
+      for (var k = 0; k < 8; k++) c = (c & 1) ? (0xEDB88320 ^ (c >>> 1)) : (c >>> 1);
+      table[n] = c >>> 0;
+    }
+    return table;
+  })();
+
+  function crc32(bytes, start, end) {
+    var c = 0xFFFFFFFF;
+    var i = start || 0;
+    var stop = end === undefined ? bytes.length : end;
+    for (; i < stop; i++) c = CRC_TABLE[(c ^ bytes[i]) & 0xFF] ^ (c >>> 8);
+    return (c ^ 0xFFFFFFFF) >>> 0;
+  }
+
+  function adler32(bytes) {
+    var a = 1, b = 0;
+    for (var i = 0; i < bytes.length; i++) {
+      a = (a + bytes[i]) % 65521;
+      b = (b + a) % 65521;
+    }
+    return ((b << 16) | a) >>> 0;
+  }
+
+  /* ---- zlib stream with stored (uncompressed) deflate blocks ---- */
+
+  function zlibStore(raw) {
+    var out = [0x78, 0x01];
+    var pos = 0, len = raw.length;
+    do {
+      var n = Math.min(65535, len - pos);
+      var last = (pos + n >= len) ? 1 : 0;
+      out.push(last, n & 255, (n >>> 8) & 255, (~n) & 255, ((~n) >>> 8) & 255);
+      for (var i = 0; i < n; i++) out.push(raw[pos + i]);
+      pos += n;
+    } while (pos < len);
+    var ad = adler32(raw);
+    out.push((ad >>> 24) & 255, (ad >>> 16) & 255, (ad >>> 8) & 255, ad & 255);
+    return out;
+  }
+
+  function pngChunk(out, type, data) {
+    var len = data.length;
+    out.push((len >>> 24) & 255, (len >>> 16) & 255, (len >>> 8) & 255, len & 255);
+    var start = out.length;
+    for (var i = 0; i < 4; i++) out.push(type.charCodeAt(i));
+    for (var j = 0; j < len; j++) out.push(data[j]);
+    var crc = crc32(out, start, out.length);
+    out.push((crc >>> 24) & 255, (crc >>> 16) & 255, (crc >>> 8) & 255, crc & 255);
+  }
+
+  /* ---- deflate with fixed Huffman codes (LZ77 + fixed tree) ---- */
+
+  var LEN_BASE = [3, 4, 5, 6, 7, 8, 9, 10, 11, 13, 15, 17, 19, 23, 27, 31, 35, 43, 51, 59, 67, 83, 99, 115, 131, 163, 195, 227, 258];
+  var LEN_EXTRA = [0, 0, 0, 0, 0, 0, 0, 0, 1, 1, 1, 1, 2, 2, 2, 2, 3, 3, 3, 3, 4, 4, 4, 4, 5, 5, 5, 5, 0];
+  var DIST_BASE = [1, 2, 3, 4, 5, 7, 9, 13, 17, 25, 33, 49, 65, 97, 129, 193, 257, 385, 513, 769, 1025, 1537, 2049, 3073, 4097, 6145, 8193, 12289, 16385, 24577];
+  var DIST_EXTRA = [0, 0, 0, 0, 1, 1, 2, 2, 3, 3, 4, 4, 5, 5, 6, 6, 7, 7, 8, 8, 9, 9, 10, 10, 11, 11, 12, 12, 13, 13];
+
+  var LEN_INDEX = (function () {
+    var map = new Int16Array(259);
+    for (var i = 0; i < LEN_BASE.length; i++) {
+      var end = i === LEN_BASE.length - 1 ? 258 : LEN_BASE[i] + (1 << LEN_EXTRA[i]) - 1;
+      for (var l = LEN_BASE[i]; l <= end && l <= 258; l++) map[l] = i;
+    }
+    return map;
+  })();
+  var DIST_INDEX = (function () {
+    var map = new Int16Array(32769);
+    for (var i = 0; i < DIST_BASE.length; i++) {
+      var end = i === DIST_BASE.length - 1 ? 32768 : DIST_BASE[i] + (1 << DIST_EXTRA[i]) - 1;
+      for (var d = DIST_BASE[i]; d <= end && d <= 32768; d++) map[d] = i;
+    }
+    return map;
+  })();
+
+  function deflateFixed(data) {
+    var n = data.length;
+    var out = [];
+    var bitBuf = 0, bitCnt = 0;
+    function bits(v, len) {
+      bitBuf |= (v << bitCnt);
+      bitCnt += len;
+      while (bitCnt >= 8) {
+        out.push(bitBuf & 255);
+        bitBuf >>>= 8;
+        bitCnt -= 8;
+      }
+    }
+    // Huffman codes are sent most-significant bit first; the bit stream is filled low bit first.
+    function huff(code, len) {
+      var r = 0;
+      for (var i = 0; i < len; i++) r = (r << 1) | ((code >>> i) & 1);
+      bits(r, len);
+    }
+    function literal(sym) {
+      if (sym <= 143) huff(0x30 + sym, 8);
+      else if (sym <= 255) huff(0x190 + (sym - 144), 9);
+      else if (sym <= 279) huff(sym - 256, 7);
+      else huff(0xC0 + (sym - 280), 8);
+    }
+    function match(len, dist) {
+      var li = LEN_INDEX[len];
+      literal(257 + li);
+      if (LEN_EXTRA[li]) bits(len - LEN_BASE[li], LEN_EXTRA[li]);
+      var di = DIST_INDEX[dist];
+      huff(di, 5);
+      if (DIST_EXTRA[di]) bits(dist - DIST_BASE[di], DIST_EXTRA[di]);
+    }
+
+    bits(1, 1); // final block
+    bits(1, 2); // fixed Huffman codes
+
+    var WINDOW = 32768, MAX_CHAIN = 48;
+    var head = new Int32Array(65536).fill(-1);
+    var prev = new Int32Array(n).fill(-1);
+    function hash3(p) { return ((data[p] << 10) ^ (data[p + 1] << 5) ^ data[p + 2]) & 0xFFFF; }
+    function insert(p) {
+      if (p + 2 < n) {
+        var h = hash3(p);
+        prev[p] = head[h];
+        head[h] = p;
+      }
+    }
+
+    var i = 0;
+    while (i < n) {
+      var bestLen = 0, bestDist = 0;
+      if (i + 2 < n) {
+        var cand = head[hash3(i)], chain = 0;
+        while (cand >= 0 && i - cand <= WINDOW && chain < MAX_CHAIN) {
+          var maxLen = Math.min(258, n - i);
+          var l = 0;
+          while (l < maxLen && data[cand + l] === data[i + l]) l++;
+          if (l > bestLen) {
+            bestLen = l;
+            bestDist = i - cand;
+            if (l === maxLen) break;
+          }
+          cand = prev[cand];
+          chain++;
+        }
+      }
+      if (bestLen >= 3) {
+        match(bestLen, bestDist);
+        for (var k = 0; k < bestLen; k++) insert(i + k);
+        i += bestLen;
+      } else {
+        literal(data[i]);
+        insert(i);
+        i++;
+      }
+    }
+    literal(256); // end of block
+    if (bitCnt > 0) out.push(bitBuf & 255);
+    return out;
+  }
+
+  function zlibCompress(raw) {
+    var body = deflateFixed(raw);
+    var out = [0x78, 0x01];
+    for (var i = 0; i < body.length; i++) out.push(body[i]);
+    var ad = adler32(raw);
+    out.push((ad >>> 24) & 255, (ad >>> 16) & 255, (ad >>> 8) & 255, ad & 255);
+    return out;
+  }
+
+  function pngBytes(raw, width, height, idatData) {
+    var out = [137, 80, 78, 71, 13, 10, 26, 10];
+    var ihdr = [];
+    function u32(arr, v) { arr.push((v >>> 24) & 255, (v >>> 16) & 255, (v >>> 8) & 255, v & 255); }
+    u32(ihdr, width);
+    u32(ihdr, height);
+    ihdr.push(8, 6, 0, 0, 0); // bit depth 8, RGBA, deflate, filter 0, no interlace
+    pngChunk(out, "IHDR", ihdr);
+    pngChunk(out, "IDAT", idatData);
+    pngChunk(out, "IEND", []);
+    return new Uint8Array(out);
+  }
+
+  function pngRaw(rgba, width, height) {
+    var stride = width * 4 + 1;
+    var raw = new Uint8Array(stride * height);
+    for (var y = 0; y < height; y++) {
+      raw[y * stride] = 0; // filter: none
+      var src = y * width * 4;
+      for (var x = 0; x < width * 4; x++) raw[y * stride + 1 + x] = rgba[src + x];
+    }
+    return raw;
+  }
+
+  /*
+   * RGBA (Uint8ClampedArray or array of w*h*4 bytes) to PNG bytes, 8-bit RGBA, no interlace.
+   * The image data is deflate compressed. If compression would make the file bigger
+   * (very noisy images), the stored form is used instead, so the file is never larger than plain stored PNG.
+   */
+  function formatPng(rgba, width, height) {
+    var raw = pngRaw(rgba, width, height);
+    var compressed = zlibCompress(raw);
+    var stored = zlibStore(raw);
+    var idat = compressed.length <= stored.length ? compressed : stored;
+    return pngBytes(raw, width, height, idat);
+  }
+
+  /* Same pixels, but never compressed (kept for tests and comparison). */
+  function formatPngStored(rgba, width, height) {
+    var raw = pngRaw(rgba, width, height);
+    return pngBytes(raw, width, height, zlibStore(raw));
+  }
+
+  /* ---- patch copy and paste ---- */
+
+  /* Copy a rectangle (sheet pixels) into a patch. Clips to the sheet. */
+  function copyPatch(sheetData, sheetW, sheetH, x, y, w, h) {
+    var x0 = Math.max(0, x | 0), y0 = Math.max(0, y | 0);
+    var x1 = Math.min(sheetW, (x | 0) + (w | 0)), y1 = Math.min(sheetH, (y | 0) + (h | 0));
+    var pw = x1 - x0, ph = y1 - y0;
+    if (pw <= 0 || ph <= 0) return null;
+    var px = new Uint8ClampedArray(pw * ph * 4);
+    for (var row = 0; row < ph; row++) {
+      var s = ((y0 + row) * sheetW + x0) * 4;
+      var d = row * pw * 4;
+      for (var i = 0; i < pw * 4; i++) px[d + i] = sheetData[s + i];
+    }
+    return { x: x0, y: y0, w: pw, h: ph, pixels: px };
+  }
+
+  /*
+   * Paint a patch on the sheet with its top-left at (destX, destY).
+   * Fully transparent patch pixels are skipped, so the frame shows through.
+   * Writes only pixels that are inside the sheet.
+   */
+  function stampPatch(sheetData, sheetW, sheetH, destX, destY, patch) {
+    var wrote = 0;
+    for (var py = 0; py < patch.h; py++) {
+      var sy = destY + py;
+      if (sy < 0 || sy >= sheetH) continue;
+      for (var px = 0; px < patch.w; px++) {
+        var sx = destX + px;
+        if (sx < 0 || sx >= sheetW) continue;
+        var si = (py * patch.w + px) * 4;
+        if (patch.pixels[si + 3] === 0) continue;
+        var di = (sy * sheetW + sx) * 4;
+        sheetData[di] = patch.pixels[si];
+        sheetData[di + 1] = patch.pixels[si + 1];
+        sheetData[di + 2] = patch.pixels[si + 2];
+        sheetData[di + 3] = patch.pixels[si + 3];
+        wrote++;
+      }
+    }
+    return wrote;
+  }
+
+  /* Save a rectangle of the sheet so it can be put back (undo / move). */
+  function saveRect(sheetData, sheetW, sheetH, x, y, w, h) {
+    var x0 = Math.max(0, x | 0), y0 = Math.max(0, y | 0);
+    var x1 = Math.min(sheetW, (x | 0) + (w | 0)), y1 = Math.min(sheetH, (y | 0) + (h | 0));
+    var sw = x1 - x0, sh = y1 - y0;
+    var saved = new Uint8ClampedArray(sw * sh * 4);
+    for (var row = 0; row < sh; row++) {
+      var s = ((y0 + row) * sheetW + x0) * 4;
+      var d = row * sw * 4;
+      for (var i = 0; i < sw * 4; i++) saved[d + i] = sheetData[s + i];
+    }
+    return { x: x0, y: y0, w: sw, h: sh, pixels: saved };
+  }
+
+  function restoreRect(sheetData, sheetW, sheetH, saved) {
+    for (var row = 0; row < saved.h; row++) {
+      var sy = saved.y + row;
+      if (sy < 0 || sy >= sheetH) continue;
+      for (var col = 0; col < saved.w; col++) {
+        var sx = saved.x + col;
+        if (sx < 0 || sx >= sheetW) continue;
+        var si = (row * saved.w + col) * 4;
+        var di = (sy * sheetW + sx) * 4;
+        sheetData[di] = saved.pixels[si];
+        sheetData[di + 1] = saved.pixels[si + 1];
+        sheetData[di + 2] = saved.pixels[si + 2];
+        sheetData[di + 3] = saved.pixels[si + 3];
+      }
+    }
+  }
+
+  function copyPixels(data) {
+    return new Uint8ClampedArray(data);
+  }
+
+  /* ---- colour match: shift the patch brightness to the covered area's brightness ---- */
+
+  function lum(r, g, b) {
+    return 0.299 * r + 0.587 * g + 0.114 * b;
+  }
+
+  /* Mean brightness of the patch's non-transparent pixels. */
+  function patchBrightness(patch) {
+    var sum = 0, count = 0;
+    for (var i = 0; i < patch.pixels.length; i += 4) {
+      if (patch.pixels[i + 3] === 0) continue;
+      sum += lum(patch.pixels[i], patch.pixels[i + 1], patch.pixels[i + 2]);
+      count++;
+    }
+    return count ? sum / count : null;
+  }
+
+  /*
+   * Mean brightness of the sheet pixels the patch would cover if its top-left
+   * is at frame-local (px, py) inside frameRect. Only places where the patch is
+   * not transparent and the sheet pixel is not transparent count.
+   */
+  function coveredBrightness(sheetData, sheetW, sheetH, frameRect, px, py, patch) {
+    var sum = 0, count = 0;
+    for (var row = 0; row < patch.h; row++) {
+      var fy = frameRect.y + py + row;
+      if (fy < frameRect.y || fy >= frameRect.y + frameRect.h || fy < 0 || fy >= sheetH) continue;
+      for (var col = 0; col < patch.w; col++) {
+        var fx = frameRect.x + px + col;
+        if (fx < frameRect.x || fx >= frameRect.x + frameRect.w || fx < 0 || fx >= sheetW) continue;
+        var si = (row * patch.w + col) * 4;
+        if (patch.pixels[si + 3] === 0) continue;
+        var di = (fy * sheetW + fx) * 4;
+        if (sheetData[di + 3] === 0) continue;
+        sum += lum(sheetData[di], sheetData[di + 1], sheetData[di + 2]);
+        count++;
+      }
+    }
+    return count ? sum / count : null;
+  }
+
+  /*
+   * Whole-number brightness shift (same for r, g and b) that moves the patch
+   * mean brightness onto the covered area's mean brightness. Returns 0 when
+   * there is nothing to compare.
+   */
+  function colourShift(sheetData, sheetW, sheetH, frameRect, px, py, patch) {
+    var pb = patchBrightness(patch);
+    var ab = coveredBrightness(sheetData, sheetW, sheetH, frameRect, px, py, patch);
+    if (pb === null || ab === null) return 0;
+    return Math.round(ab - pb);
+  }
+
+  function clampByte(v) {
+    v = Math.round(v);
+    if (v < 0) return 0;
+    if (255 < v) return 255;
+    return v;
+  }
+
+  /* ---- face finder: plain pixel comparison ---- */
+
+  var FACE_WEAK_SCORE = 0.6; // frames under 60% are "weak" and left for the user
+  var FACE_SEARCH_MARGIN = 2; // extra pixels around the patch box that take part in the score
+
+  /*
+   * Similarity of the comparison window (patch box plus margin) between the
+   * example frame at (exX, exY) and a target frame at (tgX, tgY).
+   * Pixels that are fully transparent in either place are skipped.
+   * Each pixel scores 1 for an identical RGB colour down to 0 for black vs white.
+   */
+  function scoreAt(data, width, height, exRect, exX, exY, tgRect, tgX, tgY, pw, ph, margin) {
+    if (margin === undefined) margin = FACE_SEARCH_MARGIN;
+    var sum = 0, count = 0;
+    for (var wy = -margin; wy < ph + margin; wy++) {
+      var ey = exRect.y + exY + wy, ty = tgRect.y + tgY + wy;
+      if (ey < exRect.y || ey >= exRect.y + exRect.h || ey < 0 || ey >= height) continue;
+      if (ty < tgRect.y || ty >= tgRect.y + tgRect.h || ty < 0 || ty >= height) continue;
+      for (var wx = -margin; wx < pw + margin; wx++) {
+        var ex = exRect.x + exX + wx, tx = tgRect.x + tgX + wx;
+        if (ex < exRect.x || ex >= exRect.x + exRect.w || ex < 0 || ex >= width) continue;
+        if (tx < tgRect.x || tx >= tgRect.x + tgRect.w || tx < 0 || tx >= width) continue;
+        var si = (ey * width + ex) * 4;
+        var di = (ty * width + tx) * 4;
+        if (data[si + 3] === 0 || data[di + 3] === 0) continue;
+        var dr = data[si] - data[di];
+        var dg = data[si + 1] - data[di + 1];
+        var db = data[si + 2] - data[di + 2];
+        var dist = Math.sqrt((dr * dr + dg * dg + db * db) / 3) / 255;
+        sum += 1 - dist;
+        count++;
+      }
+    }
+    return count ? sum / count : 0;
+  }
+
+  /*
+   * Search around the example patch position on every other frame and pick
+   * the best spot for the patch.
+   * opts: { data, width, height, fw, fh, cols, rows, exampleFrame, relX, relY,
+   *         patchW, patchH, radius, margin, threshold }
+   * Returns one result per frame, in frame order:
+   *   { frame, example, x, y, dx, dy, score, placed, weak }
+   * x, y are the patch top-left inside the frame. The example frame is not
+   * searched: it comes back with example = true and its copied position.
+   */
+  function findBestSpots(opts) {
+    var data = opts.data, width = opts.width, height = opts.height;
+    var fw = opts.fw, fh = opts.fh, cols = opts.cols;
+    var rows = opts.rows !== undefined ? opts.rows : Math.max(1, Math.floor(height / fh));
+    var frames = cols * rows;
+    var example = opts.exampleFrame;
+    var relX = opts.relX, relY = opts.relY, pw = opts.patchW, ph = opts.patchH;
+    var radius = Math.max(0, opts.radius | 0);
+    var margin = opts.margin === undefined ? FACE_SEARCH_MARGIN : opts.margin;
+    var threshold = opts.threshold === undefined ? FACE_WEAK_SCORE : opts.threshold;
+
+    function rect(f) {
+      return { x: (f % cols) * fw, y: Math.floor(f / cols) * fh, w: fw, h: fh };
+    }
+    var exRect = rect(example);
+    var minX = Math.max(0, relX - radius);
+    var maxX = Math.min(fw - pw, relX + radius);
+    var minY = Math.max(0, relY - radius);
+    var maxY = Math.min(fh - ph, relY + radius);
+
+    var out = [];
+    for (var f = 0; f < frames; f++) {
+      if (f === example) {
+        out.push({ frame: f, example: true, x: relX, y: relY, dx: 0, dy: 0, score: 1, placed: false, weak: false });
+        continue;
+      }
+      if (maxX < minX || maxY < minY) {
+        out.push({ frame: f, example: false, x: relX, y: relY, dx: 0, dy: 0, score: 0, placed: false, weak: true });
+        continue;
+      }
+      var tgRect = rect(f);
+      var best = null;
+      for (var py = minY; py <= maxY; py++) {
+        for (var px = minX; px <= maxX; px++) {
+          var s = scoreAt(data, width, height, exRect, relX, relY, tgRect, px, py, pw, ph, margin);
+          var ddx = px - relX, ddy = py - relY;
+          var closer = best ? (ddx * ddx + ddy * ddy) < (best.ddx * best.ddx + best.ddy * best.ddy) : true;
+          if (!best || s > best.score + 1e-12 || (Math.abs(s - best.score) <= 1e-12 && (closer || (closer === false && ddx * ddx + ddy * ddy === best.ddx * best.ddx + best.ddy * best.ddy && (py < best.y || (py === best.y && px < best.x)))))) {
+            best = { x: px, y: py, score: s, ddx: ddx, ddy: ddy };
+          }
+        }
+      }
+      out.push({
+        frame: f,
+        example: false,
+        x: best.x,
+        y: best.y,
+        dx: best.ddx,
+        dy: best.ddy,
+        score: best.score,
+        placed: best.score >= threshold,
+        weak: best.score < threshold
+      });
+    }
+    return out;
+  }
+
+  var api = {
+    crc32: crc32,
+    adler32: adler32,
+    deflateFixed: deflateFixed,
+    formatPng: formatPng,
+    formatPngStored: formatPngStored,
+    patchBrightness: patchBrightness,
+    coveredBrightness: coveredBrightness,
+    colourShift: colourShift,
+    clampByte: clampByte,
+    FACE_WEAK_SCORE: FACE_WEAK_SCORE,
+    FACE_SEARCH_MARGIN: FACE_SEARCH_MARGIN,
+    scoreAt: scoreAt,
+    findBestSpots: findBestSpots,
+    copyPatch: copyPatch,
+    stampPatch: stampPatch,
+    saveRect: saveRect,
+    restoreRect: restoreRect,
+    copyPixels: copyPixels
+  };
+
+  root.PixelSmithSpriteCore = api;
+  if (typeof module !== "undefined" && module.exports) module.exports = api;
+})(typeof window !== "undefined" ? window : globalThis);
+</script>
+  <script>
+/*
+ * PixelSmith sprite tab: manual part swap.
+ * Load a sprite sheet, guess/change the frame grid, select frames, copy a
+ * patch from one frame, paste it on other frames, nudge it, undo, export.
+ */
+(function () {
+  "use strict";
+
+  var Core = window.PixelSmithSpriteCore;
+  var deps = { detectTileSize: null, fallbackTileSize: null };
+
+  var el = {};
+  var state = {
+    loaded: false,
+    fileName: "",
+    sheetW: 0,
+    sheetH: 0,
+    pixels: null,     // working pixels (patches are painted here)
+    zoom: 1,
+    fw: 16,
+    fh: 16,
+    cols: 1,
+    rows: 1,
+    frames: 0,
+    tool: "select",
+    selected: [],     // frame indices
+    patch: null,      // { w, h, pixels, home: { frame, x, y, relX, relY } } (x/y = sheet pixels, relX/relY = inside the frame)
+    pastePos: { x: 0, y: 0 }, // patch top-left inside a frame
+    ops: [],          // paste ops for undo: { frames, x, y, patch, saved: [{ frame, rect }] }
+    drag: null,
+    copyBox: null,    // { frame, x0, y0, x1, y1 } in sheet pixels while dragging
+    findInfo: null    // last "Find on all frames" run: { radius, threshold, results: [...] }
+  };
+
+  function setMessage(text, kind) {
+    if (!el.msg) return;
+    el.msg.textContent = text || "";
+    el.msg.classList.remove("is-error", "is-ok");
+    if (kind === "error") el.msg.classList.add("is-error");
+    if (kind === "ok") el.msg.classList.add("is-ok");
+  }
+
+  /* ---------- load ---------- */
+
+  function readPixels(img) {
+    var c = document.createElement("canvas");
+    c.width = img.naturalWidth;
+    c.height = img.naturalHeight;
+    var ctx = c.getContext("2d", { willReadFrequently: true });
+    ctx.clearRect(0, 0, c.width, c.height);
+    ctx.drawImage(img, 0, 0);
+    return ctx.getImageData(0, 0, c.width, c.height);
+  }
+
+  function loadFile(file) {
+    if (!file.type || file.type.indexOf("image/") !== 0) {
+      setMessage("That file is not an image. Please drop a .png file.", "error");
+      return;
+    }
+    var url = URL.createObjectURL(file);
+    var img = new Image();
+    img.onload = function () {
+      URL.revokeObjectURL(url);
+      if (!img.naturalWidth || !img.naturalHeight) {
+        setMessage("Could not read the image size.", "error");
+        return;
+      }
+      if (img.naturalWidth > 8192 || img.naturalHeight > 8192) {
+        setMessage("This image is too big. Use a sprite sheet no bigger than 8192 x 8192.", "error");
+        return;
+      }
+      var imageData;
+      try {
+        imageData = readPixels(img);
+      } catch (err) {
+        setMessage("Could not read the image pixels. The browser blocked it.", "error");
+        return;
+      }
+      state.loaded = true;
+      state.fileName = file.name || "sheet.png";
+      state.sheetW = img.naturalWidth;
+      state.sheetH = img.naturalHeight;
+      state.pixels = new Uint8ClampedArray(imageData.data);
+      state.selected = [];
+      state.patch = null;
+      state.ops = [];
+      state.findInfo = null;
+      state.copyBox = null;
+      state.drag = null;
+      state.pastePos = { x: 0, y: 0 };
+
+      // Guess the frame grid with the same tile size detector the Map tab uses.
+      var guess = 16, how = "guessed";
+      if (deps.detectTileSize) {
+        var cands = deps.detectTileSize(state.pixels, state.sheetW, state.sheetH);
+        var best = cands.length ? cands[0] : null;
+        if (best && best.score >= 1.25) guess = best.size;
+        else if (deps.fallbackTileSize) { guess = deps.fallbackTileSize(state.sheetW, state.sheetH); how = "guessed (fallback)"; }
+      }
+      guess = Math.max(1, Math.min(guess, state.sheetW, state.sheetH));
+      el.fw.value = String(guess);
+      el.fh.value = String(guess);
+      el.cols.value = String(Math.max(1, Math.floor(state.sheetW / guess)));
+
+      el.section.hidden = false;
+      setMessage("Loaded " + state.fileName + " (" + state.sheetW + " x " + state.sheetH + " px). Frame grid " + how + ": " + guess + " px. Change the numbers and press Apply grid if it is wrong.", "ok");
+      applyGrid(false);
+      setTool("select");
+    };
+    img.onerror = function () {
+      URL.revokeObjectURL(url);
+      setMessage("Could not open that image.", "error");
+    };
+    img.src = url;
+  }
+
+  /* ---------- grid ---------- */
+
+  function toInt(v, min, max, dflt) {
+    var n = parseInt(v, 10);
+    if (!isFinite(n)) n = dflt;
+    n = Math.round(n);
+    if (n < min) n = min;
+    if (n > max) n = max;
+    return n;
+  }
+
+  function frameRect(i) {
+    var c = i % state.cols, r = Math.floor(i / state.cols);
+    return { x: c * state.fw, y: r * state.fh, w: state.fw, h: state.fh };
+  }
+
+  function applyGrid(announce) {
+    if (!state.loaded) return;
+    var W = state.sheetW, H = state.sheetH;
+    var fw = toInt(el.fw.value, 1, Math.min(512, W), 16);
+    var fh = toInt(el.fh.value, 1, Math.min(512, H), 16);
+    var cols = toInt(el.cols.value, 1, Math.max(1, Math.floor(W / fw)), 1);
+    var rows = Math.max(1, Math.floor(H / fh));
+    state.fw = fw;
+    state.fh = fh;
+    state.cols = cols;
+    state.rows = rows;
+    state.frames = cols * rows;
+    el.fw.value = String(fw);
+    el.fh.value = String(fh);
+    el.cols.value = String(cols);
+
+    state.selected = [];
+    state.patch = null;
+    state.findInfo = null;
+    state.copyBox = null;
+    state.drag = null;
+    el.px.value = "0";
+    el.py.value = "0";
+    state.pastePos = { x: 0, y: 0 };
+
+    var note = "Sheet " + W + " x " + H + " px: " + cols + " columns x " + rows + " rows = " + state.frames + " frames of " + fw + " x " + fh + " px.";
+    if ((W % fw !== 0) || (H % fh !== 0)) {
+      note += " The sheet size is not a whole number of frames. Pixels past the last full frame are left out of the grid.";
+    }
+    el.gridNote.textContent = note;
+    if (announce) setMessage("Applied frame grid: " + cols + " x " + rows + " frames of " + fw + " x " + fh + " px.", "ok");
+    renderAll();
+  }
+
+  /* ---------- drawing ---------- */
+
+  function blendPixel(out, idx, r, g, b, a) {
+    var dr = out[idx], dg = out[idx + 1], db = out[idx + 2];
+    out[idx] = Math.round(dr + (r - dr) * a);
+    out[idx + 1] = Math.round(dg + (g - dg) * a);
+    out[idx + 2] = Math.round(db + (b - db) * a);
+    out[idx + 3] = 255;
+  }
+  function setPixel(out, idx, r, g, b) {
+    out[idx] = r; out[idx + 1] = g; out[idx + 2] = b; out[idx + 3] = 255;
+  }
+
+  function renderSheet() {
+    if (!state.loaded) return;
+    var W = state.sheetW, H = state.sheetH, px = state.pixels;
+    var z = Math.floor(Math.min(880 / W, 460 / H));
+    if (z < 1) z = 1;
+    if (z > 8) z = 8;
+    state.zoom = z;
+    var outW = W * z, outH = H * z;
+    el.canvas.width = outW;
+    el.canvas.height = outH;
+    var ctx = el.canvas.getContext("2d");
+    var img = ctx.createImageData(outW, outH);
+    var out = img.data;
+
+    var rowBuf = new Uint8ClampedArray(outW * 4);
+    for (var y = 0; y < H; y++) {
+      for (var x = 0; x < W; x++) {
+        var si = (y * W + x) * 4, dx = x * z * 4;
+        for (var k = 0; k < z; k++) {
+          rowBuf[dx + k * 4] = px[si];
+          rowBuf[dx + k * 4 + 1] = px[si + 1];
+          rowBuf[dx + k * 4 + 2] = px[si + 2];
+          rowBuf[dx + k * 4 + 3] = px[si + 3];
+        }
+      }
+      for (var dy = 0; dy < z; dy++) out.set(rowBuf, (y * z + dy) * outW * 4);
+    }
+
+    // Frame grid lines.
+    var fwz = state.fw * z, fhz = state.fh * z;
+    for (var gy = 0; gy < outH; gy++) {
+      var onH = (gy % fhz === 0);
+      for (var gx = 0; gx < outW; gx++) {
+        if (onH || gx % fwz === 0) blendPixel(out, (gy * outW + gx) * 4, 111, 208, 140, 0.45);
+      }
+    }
+
+    // Selected frames: inner border.
+    var bt = Math.max(2, Math.min(4, z));
+    state.selected.forEach(function (fi) {
+      var fr = frameRect(fi);
+      var x0 = fr.x * z, y0 = fr.y * z, x1 = x0 + fr.w * z, y1 = y0 + fr.h * z;
+      for (var yy = y0; yy < y1; yy++) {
+        for (var xx = x0; xx < x1; xx++) {
+          if (xx - x0 < bt || x1 - 1 - xx < bt || yy - y0 < bt || y1 - 1 - yy < bt) {
+            setPixel(out, (yy * outW + xx) * 4, 111, 208, 140);
+          }
+        }
+      }
+    });
+
+    // Patch box: where it was copied from, or the box being dragged now.
+    var box = state.copyBox;
+    if (!box && state.patch) {
+      var h = state.patch.home;
+      box = { x0: h.x, y0: h.y, x1: h.x + state.patch.w - 1, y1: h.y + state.patch.h - 1 };
+    }
+    if (box) {
+      var bx0 = box.x0 * z, by0 = box.y0 * z, bx1 = (box.x1 + 1) * z, by1 = (box.y1 + 1) * z;
+      var bt2 = Math.max(1, Math.min(3, z));
+      for (var py = by0; py < by1; py++) {
+        for (var pxx = bx0; pxx < bx1; pxx++) {
+          if (pxx < 0 || py < 0 || pxx >= outW || py >= outH) continue;
+          if (pxx - bx0 < bt2 || bx1 - 1 - pxx < bt2 || py - by0 < bt2 || by1 - 1 - py < bt2) {
+            setPixel(out, (py * outW + pxx) * 4, 255, 205, 80);
+          }
+        }
+      }
+    }
+
+    ctx.putImageData(img, 0, 0);
+  }
+
+  function renderPreview() {
+    if (!state.loaded) return;
+    el.preview.innerHTML = "";
+    var patched = {};
+    state.ops.forEach(function (op) { op.frames.forEach(function (f) { patched[f] = true; }); });
+    var scores = {};
+    var weak = {};
+    if (state.findInfo) {
+      state.findInfo.results.forEach(function (r) {
+        if (r.example) return;
+        scores[r.frame] = Math.round(r.score * 100);
+        if (r.weak) weak[r.frame] = true;
+      });
+    }
+    var all = {};
+    Object.keys(patched).forEach(function (k) { all[k] = true; });
+    Object.keys(weak).forEach(function (k) { all[k] = true; });
+    var list = Object.keys(all).map(Number).sort(function (a, b) { return a - b; });
+    if (!list.length) {
+      var empty = document.createElement("span");
+      empty.className = "sf-empty";
+      empty.textContent = "No patched frames yet.";
+      el.preview.appendChild(empty);
+      return;
+    }
+    list.forEach(function (fi) {
+      var fr = frameRect(fi);
+      var z = 2;
+      if (fr.w * z > 160 || fr.h * z > 160) z = 1;
+      var wrap = document.createElement("div");
+      wrap.className = "sf-thumb" + (weak[fi] ? " is-weak" : "");
+      var c = document.createElement("canvas");
+      c.width = fr.w * z;
+      c.height = fr.h * z;
+      c.setAttribute("data-frame", String(fi + 1));
+      var ctx = c.getContext("2d");
+      var img = ctx.createImageData(fr.w * z, fr.h * z);
+      for (var y = 0; y < fr.h; y++) {
+        for (var x = 0; x < fr.w; x++) {
+          var si = ((fr.y + y) * state.sheetW + fr.x + x) * 4;
+          for (var dy = 0; dy < z; dy++) {
+            for (var dx = 0; dx < z; dx++) {
+              var di = ((y * z + dy) * fr.w * z + x * z + dx) * 4;
+              img.data[di] = state.pixels[si];
+              img.data[di + 1] = state.pixels[si + 1];
+              img.data[di + 2] = state.pixels[si + 2];
+              img.data[di + 3] = state.pixels[si + 3];
+            }
+          }
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+      var label = document.createElement("span");
+      label.className = "sf-thumb-label";
+      label.textContent = "Frame " + (fi + 1);
+      wrap.appendChild(c);
+      wrap.appendChild(label);
+      if (scores[fi] !== undefined) {
+        var sc = document.createElement("span");
+        sc.className = "sf-thumb-score" + (weak[fi] ? " is-weak" : "");
+        sc.textContent = scores[fi] + "%" + (weak[fi] ? " - weak" : "");
+        wrap.appendChild(sc);
+      }
+      el.preview.appendChild(wrap);
+    });
+  }
+
+  function renderSelectionNote() {
+    var list = state.selected.slice().sort(function (a, b) { return a - b; });
+    var text = list.length === 0 ? "No frame selected." :
+      list.length === 1 ? "Selected: frame " + (list[0] + 1) + "." :
+      "Selected " + list.length + " frames: " + list.map(function (f) { return f + 1; }).join(", ") + ".";
+    if (state.patch) {
+      text += " Patch ready: " + state.patch.w + " x " + state.patch.h + " px (from frame " + (state.patch.home.frame + 1) + ").";
+    }
+    el.selNote.textContent = text;
+  }
+
+  function renderToolNote() {
+    var t = state.tool;
+    var text;
+    if (t === "select") text = "Select frames: click a frame or drag over several frames.";
+    else if (t === "copy") text = "Copy patch: drag a box on one frame to take that part (for example a new face, arm or weapon).";
+    else text = state.patch
+      ? "Paste patch: click on a selected frame where the patch top-left should go. It is painted on all selected frames. Arrow keys or the x/y boxes nudge the last patch by 1 px."
+      : "Paste patch: first copy a patch with the Copy patch tool.";
+    el.toolNote.textContent = text;
+  }
+
+  function renderButtons() {
+    el.undo.disabled = state.ops.length === 0;
+    Array.prototype.forEach.call(el.toolBtns, function (b) {
+      var on = b.getAttribute("data-sf-tool") === state.tool;
+      b.classList.toggle("is-active", on);
+      b.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+  }
+
+  function renderAll() {
+    renderSheet();
+    renderPreview();
+    renderSelectionNote();
+    renderToolNote();
+    renderButtons();
+  }
+
+  function setTool(name) {
+    if (name !== "select" && name !== "copy" && name !== "paste") return;
+    state.tool = name;
+    state.copyBox = null;
+    state.drag = null;
+    renderToolNote();
+    renderButtons();
+    renderSheet();
+  }
+
+  /* ---------- pointer events on the sheet ---------- */
+
+  function imagePos(e) {
+    var rect = el.canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    var fx = (e.clientX - rect.left) / rect.width;
+    var fy = (e.clientY - rect.top) / rect.height;
+    var x = Math.floor(fx * state.sheetW);
+    var y = Math.floor(fy * state.sheetH);
+    x = Math.max(0, Math.min(state.sheetW - 1, x));
+    y = Math.max(0, Math.min(state.sheetH - 1, y));
+    return { x: x, y: y, fx: fx, fy: fy };
+  }
+
+  function frameAt(x, y) {
+    var c = Math.floor(x / state.fw), r = Math.floor(y / state.fh);
+    if (c < 0 || c >= state.cols || r < 0 || r >= state.rows) return -1;
+    return r * state.cols + c;
+  }
+
+  function framesInRange(a, b) {
+    var ac = a % state.cols, ar = Math.floor(a / state.cols);
+    var bc = b % state.cols, br = Math.floor(b / state.cols);
+    var c0 = Math.min(ac, bc), c1 = Math.max(ac, bc);
+    var r0 = Math.min(ar, br), r1 = Math.max(ar, br);
+    var out = [];
+    for (var r = r0; r <= r1; r++) for (var c = c0; c <= c1; c++) out.push(r * state.cols + c);
+    return out;
+  }
+
+  /*
+   * Paint the patch inside one frame at frame-local (px, py).
+   * With match = true, the patch colours are shifted by one whole-number
+   * brightness offset so the patch mean brightness sits on the brightness of
+   * the frame area it covers (measured before this stamp).
+   */
+  function stampOnFrame(frameIndex, px, py, patch, match) {
+    var fr = frameRect(frameIndex);
+    var shift = match ? Core.colourShift(state.pixels, state.sheetW, state.sheetH, fr, px, py, patch) : 0;
+    var wrote = 0;
+    for (var row = 0; row < patch.h; row++) {
+      var fy = fr.y + py + row;
+      if (fy < fr.y || fy >= fr.y + fr.h) continue;
+      for (var col = 0; col < patch.w; col++) {
+        var fx = fr.x + px + col;
+        if (fx < fr.x || fx >= fr.x + fr.w) continue;
+        var si = (row * patch.w + col) * 4;
+        if (patch.pixels[si + 3] === 0) continue;
+        var di = (fy * state.sheetW + fx) * 4;
+        state.pixels[di] = shift ? Core.clampByte(patch.pixels[si] + shift) : patch.pixels[si];
+        state.pixels[di + 1] = shift ? Core.clampByte(patch.pixels[si + 1] + shift) : patch.pixels[si + 1];
+        state.pixels[di + 2] = shift ? Core.clampByte(patch.pixels[si + 2] + shift) : patch.pixels[si + 2];
+        state.pixels[di + 3] = patch.pixels[si + 3];
+        wrote++;
+      }
+    }
+    return wrote;
+  }
+
+  function onPointerDown(e) {
+    if (!state.loaded) return;
+    var p = imagePos(e);
+    if (!p) return;
+    if (e.preventDefault) e.preventDefault();
+    if (state.tool === "select") {
+      var f = frameAt(p.x, p.y);
+      if (f < 0) return;
+      state.drag = { mode: "select", start: f };
+      state.selected = [f];
+      renderAll();
+    } else if (state.tool === "copy") {
+      var cf = frameAt(p.x, p.y);
+      if (cf < 0) return;
+      state.drag = { mode: "copy", frame: cf };
+      state.copyBox = { frame: cf, x0: p.x, y0: p.y, x1: p.x, y1: p.y };
+      renderSheet();
+    } else if (state.tool === "paste") {
+      var pf = frameAt(p.x, p.y);
+      if (pf < 0) return;
+      pasteAt(p.x, p.y, pf);
+    }
+  }
+
+  function onPointerMove(e) {
+    if (!state.loaded || !state.drag) return;
+    var p = imagePos(e);
+    if (!p) return;
+    if (state.drag.mode === "select") {
+      var f = frameAt(p.x, p.y);
+      if (f < 0) return;
+      state.selected = framesInRange(state.drag.start, f);
+      renderAll();
+    } else if (state.drag.mode === "copy") {
+      var fr = frameRect(state.drag.frame);
+      var x = Math.max(fr.x, Math.min(fr.x + fr.w - 1, p.x));
+      var y = Math.max(fr.y, Math.min(fr.y + fr.h - 1, p.y));
+      state.copyBox.x1 = x;
+      state.copyBox.y1 = y;
+      renderSheet();
+    }
+  }
+
+  function onPointerUp(e) {
+    if (!state.loaded || !state.drag) return;
+    var drag = state.drag;
+    // Use the pointer-up position too, so a drag that ends without a move still counts.
+    var up = e && e.clientX !== undefined ? imagePos(e) : null;
+    if (drag.mode === "select" && up) {
+      var uf = frameAt(up.x, up.y);
+      if (uf >= 0) state.selected = framesInRange(drag.start, uf);
+    } else if (drag.mode === "copy" && up && state.copyBox) {
+      var ufr = frameRect(drag.frame);
+      state.copyBox.x1 = Math.max(ufr.x, Math.min(ufr.x + ufr.w - 1, up.x));
+      state.copyBox.y1 = Math.max(ufr.y, Math.min(ufr.y + ufr.h - 1, up.y));
+    }
+    state.drag = null;
+    if (drag.mode === "select") {
+      renderAll();
+      return;
+    }
+    if (drag.mode === "copy" && state.copyBox) {
+      var box = state.copyBox;
+      state.copyBox = null;
+      var x0 = Math.min(box.x0, box.x1), y0 = Math.min(box.y0, box.y1);
+      var x1 = Math.max(box.x0, box.x1), y1 = Math.max(box.y0, box.y1);
+      var fr = frameRect(box.frame);
+      var patch = Core.copyPatch(state.pixels, state.sheetW, state.sheetH, x0, y0, x1 - x0 + 1, y1 - y0 + 1);
+      if (!patch) { setMessage("The patch box is empty. Drag a box on one frame.", "error"); renderSheet(); return; }
+      patch.home = { frame: box.frame, x: patch.x, y: patch.y, relX: patch.x - fr.x, relY: patch.y - fr.y };
+      state.patch = patch;
+      state.findInfo = null;
+      state.pastePos = { x: patch.home.relX, y: patch.home.relY };
+      el.px.value = String(patch.home.relX);
+      el.py.value = String(patch.home.relY);
+      setTool("paste");
+      setMessage("Patch " + patch.w + " x " + patch.h + " px copied from frame " + (box.frame + 1) + ". Pick target frames with Select frames and paste, press Apply to whole sheet, or press Find on all frames. Match colours is " + (el.match.checked ? "on" : "off") + ".", "ok");
+      renderAll();
+    }
+  }
+
+  /* ---------- paste, nudge, undo ---------- */
+
+  function clampPos(x, y) {
+    var p = state.patch || (state.ops.length ? state.ops[state.ops.length - 1].patch : null);
+    if (!p) return { x: x, y: y };
+    return {
+      x: Math.max(-(p.w - 1), Math.min(state.fw - 1, Math.round(x))),
+      y: Math.max(-(p.h - 1), Math.min(state.fh - 1, Math.round(y)))
+    };
+  }
+
+  function restoreOp(op) {
+    op.saved.forEach(function (s) { Core.restoreRect(state.pixels, state.sheetW, state.sheetH, s.rect); });
+  }
+
+  function stampOp(op) {
+    op.frames.forEach(function (f, i) {
+      var x = op.x, y = op.y;
+      if (op.spots && op.spots[i]) { x = op.spots[i].x; y = op.spots[i].y; }
+      stampOnFrame(f, x, y, op.patch, op.match);
+    });
+  }
+
+  function pasteAt(sheetX, sheetY, clickedFrame) {
+    if (!state.patch) {
+      setMessage("Copy a patch first with the Copy patch tool.", "error");
+      return;
+    }
+    var frames = state.selected.length ? state.selected.slice() : [clickedFrame];
+    frames = frames.filter(function (f) { return f >= 0 && f < state.frames; });
+    if (!frames.length) { setMessage("Select a target frame first.", "error"); return; }
+    var fr = frameRect(clickedFrame);
+    var pos = clampPos(sheetX - fr.x, sheetY - fr.y);
+    if (state.selected.length === 0) state.selected = [clickedFrame];
+
+    var saved = frames.map(function (f) {
+      var r = frameRect(f);
+      return { frame: f, rect: Core.saveRect(state.pixels, state.sheetW, state.sheetH, r.x, r.y, r.w, r.h) };
+    });
+    state.findInfo = null;
+    var op = { frames: frames, x: pos.x, y: pos.y, patch: state.patch, saved: saved, match: !!el.match.checked, all: false, kind: "paste" };
+    stampOp(op);
+    state.ops.push(op);
+    state.pastePos = { x: pos.x, y: pos.y };
+    el.px.value = String(pos.x);
+    el.py.value = String(pos.y);
+    setMessage((frames.length === 1 ? "Patched frame " + (frames[0] + 1) : "Patched " + frames.length + " frames") +
+      " with the patch at x " + pos.x + ", y " + pos.y + ".", "ok");
+    renderAll();
+  }
+
+  function applyToWholeSheet() {
+    if (!state.loaded) return;
+    if (!state.patch) {
+      setMessage("Copy a patch first with the Copy patch tool, then press Apply to whole sheet.", "error");
+      return;
+    }
+    var p = state.patch;
+    var pos = clampPos(p.home.relX, p.home.relY);
+    var frames = [];
+    for (var i = 0; i < state.frames; i++) frames.push(i);
+    var saved = frames.map(function (f) {
+      var r = frameRect(f);
+      return { frame: f, rect: Core.saveRect(state.pixels, state.sheetW, state.sheetH, r.x, r.y, r.w, r.h) };
+    });
+    state.findInfo = null;
+    var op = { frames: frames, x: pos.x, y: pos.y, patch: p, saved: saved, match: !!el.match.checked, all: true, kind: "all" };
+    stampOp(op);
+    state.ops.push(op);
+    state.pastePos = { x: pos.x, y: pos.y };
+    el.px.value = String(pos.x);
+    el.py.value = String(pos.y);
+    setMessage("Applied the patch to all " + frames.length + " frames at x " + pos.x + ", y " + pos.y +
+      ", colours " + (op.match ? "matched to each frame" : "unchanged") + ". One undo takes it all back.", "ok");
+    renderAll();
+  }
+
+  /* Tick or untick Match colours: re-paint the last patch with the new setting so the two can be compared. */
+  function onMatchChange() {
+    if (!state.loaded) return;
+    var on = !!el.match.checked;
+    if (!state.ops.length) {
+      renderToolNote();
+      return;
+    }
+    var op = state.ops[state.ops.length - 1];
+    op.match = on;
+    restoreOp(op);
+    stampOp(op);
+    var what = op.frames.length === 1 ? "frame " + (op.frames[0] + 1) : op.frames.length + " frames";
+    setMessage("Last patch on " + what + " re-painted with Match colours " + (on ? "on" : "off") + ".", "ok");
+    renderAll();
+  }
+
+  /*
+   * Find the patch spot on every other frame, plain pixel comparison, and paste
+   * it on the frames that score at or above the threshold. Weak frames are
+   * marked in the preview strip and left alone. One undo op for the whole run.
+   */
+  function findOnAllFrames() {
+    if (!state.loaded) return;
+    if (!state.patch) {
+      setMessage("Copy a patch first with the Copy patch tool, then press Find on all frames.", "error");
+      return;
+    }
+    var radius = toInt(el.radius.value, 0, 32, 6);
+    el.radius.value = String(radius);
+    var p = state.patch;
+    var results = Core.findBestSpots({
+      data: state.pixels,
+      width: state.sheetW,
+      height: state.sheetH,
+      fw: state.fw,
+      fh: state.fh,
+      cols: state.cols,
+      rows: state.rows,
+      exampleFrame: p.home.frame,
+      relX: p.home.relX,
+      relY: p.home.relY,
+      patchW: p.w,
+      patchH: p.h,
+      radius: radius,
+      threshold: Core.FACE_WEAK_SCORE
+    });
+    var placed = results.filter(function (r) { return r.placed; });
+    var weak = results.filter(function (r) { return r.weak; });
+    var searched = results.length - 1;
+    state.findInfo = { radius: radius, threshold: Core.FACE_WEAK_SCORE, results: results };
+
+    if (placed.length) {
+      var saved = placed.map(function (r) {
+        var fr = frameRect(r.frame);
+        return { frame: r.frame, rect: Core.saveRect(state.pixels, state.sheetW, state.sheetH, fr.x, fr.y, fr.w, fr.h) };
+      });
+      var op = {
+        frames: placed.map(function (r) { return r.frame; }),
+        spots: placed.map(function (r) { return { frame: r.frame, x: r.x, y: r.y }; }),
+        x: p.home.relX, y: p.home.relY,
+        patch: p, saved: saved, match: !!el.match.checked, all: false, kind: "find"
+      };
+      stampOp(op);
+      state.ops.push(op);
+    }
+    var pct = Math.round(Core.FACE_WEAK_SCORE * 100);
+    var msg = "Searched " + searched + (searched === 1 ? " frame" : " frames") + " within " + radius + " px. Placed the patch on " + placed.length + " of " + searched + ".";
+    if (weak.length) {
+      msg += " " + weak.length + (weak.length === 1 ? " frame" : " frames") + " scored under " + pct + "% and " + (weak.length === 1 ? "was" : "were") +
+        " left for you to place by hand: " + weak.map(function (r) { return "frame " + (r.frame + 1) + " (" + Math.round(r.score * 100) + "%)"; }).join(", ") + ".";
+    } else {
+      msg += " All searched frames scored " + pct + "% or higher.";
+    }
+    if (placed.length) msg += " One undo takes the find and paste back.";
+    setMessage(msg, weak.length ? "" : "ok");
+    renderAll();
+  }
+
+  function moveLastOp(nx, ny) {
+    if (!state.ops.length) {
+      var p = clampPos(nx, ny);
+      state.pastePos = p;
+      el.px.value = String(p.x);
+      el.py.value = String(p.y);
+      return;
+    }
+    var op = state.ops[state.ops.length - 1];
+    if (op.spots) {
+      // A finder op places each frame at its own spot; arrows and x/y boxes do not move it.
+      el.px.value = String(state.pastePos.x);
+      el.py.value = String(state.pastePos.y);
+      return;
+    }
+    var pos = clampPos(nx, ny);
+    restoreOp(op);
+    op.x = pos.x;
+    op.y = pos.y;
+    stampOp(op);
+    state.pastePos = { x: pos.x, y: pos.y };
+    el.px.value = String(pos.x);
+    el.py.value = String(pos.y);
+    renderAll();
+  }
+
+  function undoLast() {
+    if (!state.ops.length) return;
+    var op = state.ops.pop();
+    restoreOp(op);
+    if (op.kind === "find") state.findInfo = null;
+    var what = op.frames.length === 1 ? "frame " + (op.frames[0] + 1) : op.frames.length + " frames";
+    setMessage("Undid the last patch on " + what + ".", "ok");
+    renderAll();
+  }
+
+  /* ---------- export ---------- */
+
+  function exportPng() {
+    if (!state.loaded) return;
+    var png;
+    try {
+      png = Core.formatPng(state.pixels, state.sheetW, state.sheetH);
+    } catch (err) {
+      setMessage("Export failed: " + (err && err.message ? err.message : "unknown error") + ".", "error");
+      return;
+    }
+    var base = (state.fileName || "sheet").replace(/\.[^.]+$/, "") || "sheet";
+    var name = base + "-patched.png";
+    var blob = new Blob([png], { type: "image/png" });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    a.style.display = "none";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
+    setMessage("Exported " + name + " (" + state.sheetW + " x " + state.sheetH + " px, same size and layout as the original).", "ok");
+  }
+
+  /* ---------- keyboard nudge ---------- */
+
+  function onKeyDown(e) {
+    var tag = e.target && e.target.tagName ? e.target.tagName.toUpperCase() : "";
+    if (tag === "INPUT" || tag === "SELECT" || tag === "TEXTAREA") return;
+    if (!state.loaded || !state.ops.length) return;
+    var dx = 0, dy = 0;
+    if (e.key === "ArrowLeft") dx = -1;
+    else if (e.key === "ArrowRight") dx = 1;
+    else if (e.key === "ArrowUp") dy = -1;
+    else if (e.key === "ArrowDown") dy = 1;
+    else return;
+    if (e.preventDefault) e.preventDefault();
+    var op = state.ops[state.ops.length - 1];
+    moveLastOp(op.x + dx, op.y + dy);
+  }
+
+  /* ---------- init ---------- */
+
+  function init(options) {
+    if (options) {
+      deps.detectTileSize = options.detectTileSize || null;
+      deps.fallbackTileSize = options.fallbackTileSize || null;
+    }
+    el.msg = document.getElementById("sprite-message");
+    el.section = document.getElementById("sprite-section");
+    el.dropzone = document.getElementById("sprite-dropzone");
+    el.fileInput = document.getElementById("sprite-file-input");
+    el.fw = document.getElementById("sf-w");
+    el.fh = document.getElementById("sf-h");
+    el.cols = document.getElementById("sf-cols");
+    el.applyGridBtn = document.getElementById("sf-apply-grid");
+    el.gridNote = document.getElementById("sf-grid-note");
+    el.canvas = document.getElementById("sf-canvas");
+    el.toolNote = document.getElementById("sf-tool-note");
+    el.toolBtns = document.querySelectorAll("[data-sf-tool]");
+    el.undo = document.getElementById("sf-undo");
+    el.exportBtn = document.getElementById("sf-export");
+    el.px = document.getElementById("sf-px");
+    el.py = document.getElementById("sf-py");
+    el.match = document.getElementById("sf-match");
+    el.applyAll = document.getElementById("sf-apply-all");
+    el.findAll = document.getElementById("sf-find-all");
+    el.radius = document.getElementById("sf-radius");
+    el.selNote = document.getElementById("sf-selection-note");
+    el.preview = document.getElementById("sf-preview");
+    el.panel = document.getElementById("panel-sprite");
+    if (!el.msg || !el.canvas) return;
+
+    el.dropzone.addEventListener("click", function () { el.fileInput.click(); });
+    el.dropzone.addEventListener("keydown", function (e) {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        el.fileInput.click();
+      }
+    });
+    el.fileInput.addEventListener("change", function () {
+      if (el.fileInput.files && el.fileInput.files[0]) loadFile(el.fileInput.files[0]);
+      el.fileInput.value = "";
+    });
+    ["dragenter", "dragover"].forEach(function (type) {
+      el.dropzone.addEventListener(type, function (e) {
+        e.preventDefault();
+        el.dropzone.classList.add("is-drag");
+      });
+    });
+    ["dragleave", "dragend"].forEach(function (type) {
+      el.dropzone.addEventListener(type, function () { el.dropzone.classList.remove("is-drag"); });
+    });
+    el.dropzone.addEventListener("drop", function (e) {
+      e.preventDefault();
+      el.dropzone.classList.remove("is-drag");
+      var file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+      if (file) loadFile(file);
+    });
+
+    el.applyGridBtn.addEventListener("click", function () { applyGrid(true); });
+    [el.fw, el.fh, el.cols].forEach(function (inp) {
+      inp.addEventListener("keydown", function (e) {
+        if (e.key === "Enter") { e.preventDefault(); applyGrid(true); }
+      });
+    });
+
+    Array.prototype.forEach.call(el.toolBtns, function (b) {
+      b.addEventListener("click", function () { setTool(b.getAttribute("data-sf-tool")); });
+    });
+
+    el.canvas.addEventListener("pointerdown", onPointerDown);
+    el.canvas.addEventListener("pointermove", onPointerMove);
+    el.canvas.addEventListener("pointerup", onPointerUp);
+    el.canvas.addEventListener("pointercancel", onPointerUp);
+    el.undo.addEventListener("click", undoLast);
+    el.exportBtn.addEventListener("click", exportPng);
+    el.applyAll.addEventListener("click", applyToWholeSheet);
+    el.findAll.addEventListener("click", findOnAllFrames);
+    el.match.addEventListener("change", onMatchChange);
+    el.panel.addEventListener("keydown", onKeyDown);
+
+    function onPosInput() {
+      var x = parseInt(el.px.value, 10), y = parseInt(el.py.value, 10);
+      if (!isFinite(x)) x = state.pastePos.x;
+      if (!isFinite(y)) y = state.pastePos.y;
+      moveLastOp(x, y);
+    }
+    el.px.addEventListener("change", onPosInput);
+    el.py.addEventListener("change", onPosInput);
+  }
+
+  window.PixelSmithSpriteUI = { init: init };
+})();
+</script>
+  <script>
+/* PixelSmith - step 2: app shell, tileset load, seeded map generator. */
+(function () {
+  "use strict";
+
+  var TILE_CANDIDATES = [8, 16, 24, 32, 48, 64, 96, 128];
+  var FALLBACK_TILE = 16;
+
+  var MapGen = window.PixelSmithMap;
+  var Sort = window.PixelSmithSort;
+  var MapTiles = window.PixelSmithMapTiles;
+  var TileExport = window.PixelSmithTileExport;
+
+  var state = {
+    image: null,
+    fileName: "",
+    fileBytes: null,  // the uploaded PNG bytes, kept for the Tiled export zip
+    candidates: [],
+    tileSize: 0,
+    detected: 0,
+    cols: 0,
+    rows: 0,
+    sheet: null,      // ImageData of the whole tileset, kept for map and sort
+    sheetSrc: null,   // Uint32Array view of the sheet pixels
+    sheetHash: 0,
+    brush: { tool: "dirt", size: 1 },
+    sort: null,       // { key, ts, roles, selected, els }
+    runs: [],         // { seed, map, canvas, panel }
+    runCount: 0
+  };
+
+  /* ---------- Tabs ---------- */
+
+  var tabs = document.querySelectorAll(".tab");
+  var panels = {
+    map: document.getElementById("panel-map"),
+    sprite: document.getElementById("panel-sprite")
+  };
+
+  tabs.forEach(function (tab) {
+    tab.addEventListener("click", function () {
+      var name = tab.getAttribute("data-tab");
+      tabs.forEach(function (t) {
+        var active = t === tab;
+        t.classList.toggle("is-active", active);
+        t.setAttribute("aria-selected", active ? "true" : "false");
+      });
+      Object.keys(panels).forEach(function (key) {
+        var p = panels[key];
+        var active = key === name;
+        p.classList.toggle("is-active", active);
+        p.hidden = !active;
+      });
+      if (name === "map") layoutMaps();
+    });
+  });
+
+  /* ---------- Drop zone and file input ---------- */
+
+  var dropzone = document.getElementById("dropzone");
+  var fileInput = document.getElementById("file-input");
+  var messageEl = document.getElementById("message");
+
+  dropzone.addEventListener("click", function () {
+    fileInput.click();
+  });
+  dropzone.addEventListener("keydown", function (e) {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      fileInput.click();
+    }
+  });
+  fileInput.addEventListener("change", function () {
+    if (fileInput.files && fileInput.files[0]) {
+      loadFile(fileInput.files[0]);
+    }
+    fileInput.value = "";
+  });
+
+  ["dragenter", "dragover"].forEach(function (type) {
+    dropzone.addEventListener(type, function (e) {
+      e.preventDefault();
+      dropzone.classList.add("is-drag");
+    });
+  });
+  ["dragleave", "dragend"].forEach(function (type) {
+    dropzone.addEventListener(type, function () {
+      dropzone.classList.remove("is-drag");
+    });
+  });
+  dropzone.addEventListener("drop", function (e) {
+    e.preventDefault();
+    dropzone.classList.remove("is-drag");
+    var file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (file) loadFile(file);
+  });
+
+  /* Also accept a drop anywhere on the window, so a miss does nothing bad. */
+  window.addEventListener("dragover", function (e) { e.preventDefault(); });
+  window.addEventListener("drop", function (e) { e.preventDefault(); });
+
+  /* ---------- Load ---------- */
+
+  function setMessage(el, text, kind) {
+    el.textContent = text || "";
+    el.classList.remove("is-error", "is-ok");
+    if (kind === "error") el.classList.add("is-error");
+    if (kind === "ok") el.classList.add("is-ok");
+  }
+
+  function loadFile(file) {
+    if (!file.type || file.type.indexOf("image/") !== 0) {
+      setMessage(messageEl, "That file is not an image. Please drop a .png file.", "error");
+      return;
+    }
+    if (file.type !== "image/png") {
+      setMessage(messageEl, "This is not a PNG. PixelSmith expects a .png tileset, but will try it anyway.");
+    } else {
+      setMessage(messageEl, "");
+    }
+
+    state.fileBytes = null;
+    readFileBytes(file, function (bytes) { state.fileBytes = bytes; });
+
+    var url = URL.createObjectURL(file);
+    var img = new Image();
+    img.onload = function () {
+      URL.revokeObjectURL(url);
+      if (!img.naturalWidth || !img.naturalHeight) {
+        setMessage(messageEl, "Could not read the image size.", "error");
+        return;
+      }
+      if (img.naturalWidth > 8192 || img.naturalHeight > 8192) {
+        setMessage(messageEl, "This image is too big. Use a tileset no bigger than 8192 x 8192.", "error");
+        return;
+      }
+      state.image = img;
+      state.fileName = file.name || "tileset";
+      state.runs = [];
+      state.runCount = 0;
+      runsGrid.innerHTML = "";
+      analyzeAndShow();
+    };
+    img.onerror = function () {
+      URL.revokeObjectURL(url);
+      setMessage(messageEl, "Could not open that image.", "error");
+    };
+    img.src = url;
+  }
+
+  function readFileBytes(file, done) {
+    try {
+      if (file && typeof file.arrayBuffer === "function") {
+        file.arrayBuffer().then(function (buf) { done(new Uint8Array(buf)); }, function () { done(null); });
+      } else if (typeof FileReader !== "undefined") {
+        var fr = new FileReader();
+        fr.onload = function () { done(new Uint8Array(fr.result)); };
+        fr.onerror = function () { done(null); };
+        fr.readAsArrayBuffer(file);
+      } else {
+        done(null);
+      }
+    } catch (err) {
+      done(null);
+    }
+  }
+
+  /* ---------- Tile size detection ---------- */
+
+  function readPixels(img) {
+    var c = document.createElement("canvas");
+    c.width = img.naturalWidth;
+    c.height = img.naturalHeight;
+    var ctx = c.getContext("2d", { willReadFrequently: true });
+    ctx.clearRect(0, 0, c.width, c.height);
+    ctx.drawImage(img, 0, 0);
+    return ctx.getImageData(0, 0, c.width, c.height);
+  }
+
+  /*
+   * Tiles usually do not continue across a grid line: colors change sharply
+   * where one tile ends and the next starts. So we measure the color change
+   * on each pixel column and row, then see which tile size puts its grid
+   * lines on the strongest changes.
+   */
+  function detectTileSize(data, width, height) {
+    var vDiff = new Float64Array(width + 1);   // change across column x (between x-1 and x)
+    var hDiff = new Float64Array(height + 1);  // change across row y (between y-1 and y)
+
+    for (var y = 1; y < height; y++) {
+      for (var x = 1; x < width; x++) {
+        var i = (y * width + x) * 4;
+        var iLeft = i - 4;
+        var iUp = i - width * 4;
+        vDiff[x] += colorDiff(data, i, iLeft);
+        hDiff[y] += colorDiff(data, i, iUp);
+      }
+    }
+    for (var x2 = 1; x2 < width; x2++) vDiff[x2] /= (height - 1);
+    for (var y2 = 1; y2 < height; y2++) hDiff[y2] /= (width - 1);
+
+    var candidates = [];
+    for (var ci = 0; ci < TILE_CANDIDATES.length; ci++) {
+      var size = TILE_CANDIDATES[ci];
+      if (size > width || size > height) continue;
+      if (width % size !== 0 || height % size !== 0) continue;
+
+      var xLine = gridLineMask(width, size);
+      var yLine = gridLineMask(height, size);
+
+      var onSum = 0, onCount = 0;
+      var offSum = 0, offCount = 0;
+
+      // A tile border can be 1 or 2 px thick, so allow +-1 px around each line.
+      // Columns beside a line count as "on" the line, not as background.
+      for (var x3 = 1; x3 < width; x3++) {
+        if (xLine[x3]) { onSum += Math.max(vDiff[x3], nearDiff(vDiff, x3, width)); onCount++; }
+        else if (!xLine[x3 - 1] && !xLine[x3 + 1]) { offSum += vDiff[x3]; offCount++; }
+      }
+      for (var y3 = 1; y3 < height; y3++) {
+        if (yLine[y3]) { onSum += Math.max(hDiff[y3], nearDiff(hDiff, y3, height)); onCount++; }
+        else if (!yLine[y3 - 1] && !yLine[y3 + 1]) { offSum += hDiff[y3]; offCount++; }
+      }
+
+      var on = onCount ? onSum / onCount : 0;
+      var off = offCount ? offSum / offCount : 0;
+      var score = on / (off + 0.5);
+
+      candidates.push({
+        size: size,
+        score: score,
+        cols: width / size,
+        rows: height / size
+      });
+    }
+
+    candidates.sort(function (a, b) {
+      if (Math.abs(b.score - a.score) > 0.02) return b.score - a.score;
+      return b.size - a.size;
+    });
+
+    return candidates;
+  }
+
+  function gridLineMask(length, size) {
+    var mask = new Uint8Array(length + 1);
+    for (var p = size; p < length; p += size) mask[p] = 1;
+    return mask;
+  }
+
+  function nearDiff(diff, p, length) {
+    // Also look at the two lines just beside the grid line, so thick tile
+    // borders still count.
+    // p itself is handled by the caller; check p+1 and p-1.
+    return Math.max(
+      p + 1 < length ? diff[p + 1] : 0,
+      p - 1 >= 1 ? diff[p - 1] : 0
+    );
+  }
+
+  function colorDiff(data, a, b) {
+    var dr = data[a] - data[b];
+    var dg = data[a + 1] - data[b + 1];
+    var db = data[a + 2] - data[b + 2];
+    var da = data[a + 3] - data[b + 3];
+    return (Math.abs(dr) + Math.abs(dg) + Math.abs(db) + Math.abs(da)) / 4;
+  }
+
+  function fallbackTileSize(width, height) {
+    var best = 1;
+    for (var s = 1; s <= Math.min(width, height, 64); s++) {
+      if (width % s === 0 && height % s === 0) best = s;
+    }
+    if (best >= 8) return best;
+    if (width % FALLBACK_TILE === 0 && height % FALLBACK_TILE === 0) return FALLBACK_TILE;
+    return best;
+  }
+
+  /* ---------- Analyze and show ---------- */
+
+  function analyzeAndShow() {
+    var img = state.image;
+    var w = img.naturalWidth;
+    var h = img.naturalHeight;
+    var imageData;
+    try {
+      imageData = readPixels(img);
+    } catch (err) {
+      setMessage(messageEl, "Could not read the image pixels. The browser blocked it.", "error");
+      return;
+    }
+    state.sheet = imageData;
+    state.sheetSrc = null;
+    state.sheetW = w;
+    state.sheetHash = hashPixels(imageData.data);
+
+    var candidates = detectTileSize(imageData.data, w, h);
+    state.candidates = candidates;
+
+    var best = candidates.length ? candidates[0] : null;
+    var detected = best && best.score >= 1.25 ? best.size : fallbackTileSize(w, h);
+    state.detected = detected;
+    state.tileSize = detected;
+
+    buildSizeSelect(state.image.naturalWidth, state.image.naturalHeight, candidates, detected);
+    renderResult(detected);
+    showMapSection();
+  }
+
+  function buildSizeSelect(w, h, candidates, detected) {
+    var select = document.getElementById("tile-size");
+    select.innerHTML = "";
+
+    var sizes = candidates.map(function (c) { return c.size; });
+    if (sizes.indexOf(detected) === -1) sizes.push(detected);
+
+    // Allow common sizes that fit the image, even if detection skipped them.
+    TILE_CANDIDATES.forEach(function (s) {
+      if (sizes.indexOf(s) === -1 && w % s === 0 && h % s === 0) sizes.push(s);
+    });
+    sizes.sort(function (a, b) { return a - b; });
+
+    sizes.forEach(function (s) {
+      var opt = document.createElement("option");
+      opt.value = String(s);
+      opt.textContent = s + " px";
+      if (s === detected) opt.selected = true;
+      select.appendChild(opt);
+    });
+
+    select.onchange = function () {
+      var size = parseInt(select.value, 10);
+      if (!size) return;
+      state.tileSize = size;
+      renderResult(size);
+      renderMaps();
+    };
+  }
+
+  function renderResult(size) {
+    var img = state.image;
+    var w = img.naturalWidth;
+    var h = img.naturalHeight;
+    var cols = Math.floor(w / size);
+    var rows = Math.floor(h / size);
+    var count = cols * rows;
+    state.cols = cols;
+    state.rows = rows;
+
+    document.getElementById("stat-file").textContent = state.fileName;
+    document.getElementById("stat-size").textContent = w + " x " + h + " px";
+    document.getElementById("stat-count").textContent = count + " tiles (" + cols + " x " + rows + ")";
+
+    var note = "";
+    if (size === state.detected) {
+      note = "Tile size " + size + " px was found automatically.";
+    } else {
+      note = "Tile size set by hand to " + size + " px." + (size % state.detected === 0 ? "" : " Some pixels at the right or bottom edge are left out.");
+    }
+    if (w % size !== 0 || h % size !== 0) {
+      note += " The image does not divide evenly, so " + (w % size) + " x " + (h % size) + " px are left out.";
+    }
+    document.getElementById("tile-note").textContent = note;
+
+    drawTiles(img, size, cols, rows);
+    document.getElementById("result").hidden = false;
+    setupSort();
+  }
+
+  /* ---------- Draw tile grid ---------- */
+
+  function drawTiles(img, size, cols, rows) {
+    var canvas = document.getElementById("tile-canvas");
+    var zoom = size <= 16 ? 4 : size <= 32 ? 3 : 2;
+    var pad = 4;
+    var cell = size * zoom;
+    var step = cell + pad;
+
+    canvas.width = cols * step + pad;
+    canvas.height = rows * step + pad;
+    canvas.style.width = canvas.width + "px";
+    canvas.style.height = canvas.height + "px";
+
+    var ctx = canvas.getContext("2d");
+    ctx.imageSmoothingEnabled = false;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // Checkerboard under each tile, so transparent pixels are easy to see.
+    for (var r = 0; r < rows; r++) {
+      for (var c = 0; c < cols; c++) {
+        var x = pad + c * step;
+        var y = pad + r * step;
+        drawChecker(ctx, x, y, cell, Math.max(4, zoom * 2));
+        ctx.drawImage(img, c * size, r * size, size, size, x, y, size * zoom, size * zoom);
+      }
+    }
+  }
+
+  function drawChecker(ctx, x, y, size, sq) {
+    var light = "#3a3f4f";
+    var dark = "#2b2f3c";
+    for (var yy = 0; yy < size; yy += sq) {
+      for (var xx = 0; xx < size; xx += sq) {
+        ctx.fillStyle = ((xx / sq + yy / sq) % 2 === 0) ? light : dark;
+        ctx.fillRect(x + xx, y + yy, Math.min(sq, size - xx), Math.min(sq, size - yy));
+      }
+    }
+  }
+
+  /* ---------- Tile sort panel ---------- */
+
+  var sortSection = document.getElementById("sort-section");
+  var sortNote = document.getElementById("sort-note");
+  var sortGroupsEl = document.getElementById("sort-groups");
+  var moveBar = document.getElementById("move-bar");
+  var autoSortBtn = document.getElementById("auto-sort");
+  var labelSection = document.getElementById("label-section");
+  var labelWrap = document.getElementById("label-wrap");
+  var labelCanvas = document.getElementById("label-canvas");
+  var labelBoxesEl = document.getElementById("label-boxes");
+  var labelBar = document.getElementById("label-bar");
+  var labelToolBtn = document.getElementById("label-tool");
+  var labelDrag = null;
+  var SORT_STORE_PREFIX = "pixelsmith.sort.v1:";
+
+  function hashPixels(data) {
+    var h = 2166136261 >>> 0;
+    for (var i = 0; i < data.length; i++) {
+      h ^= data[i];
+      h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+  }
+
+  function sortKeyForCurrentSheet() {
+    return SORT_STORE_PREFIX + state.sheet.width + "x" + state.sheet.height + ":" + state.tileSize + ":" + state.sheetHash.toString(16);
+  }
+
+  function sanitizeLabels(raw, cols, rows) {
+    if (!Array.isArray(raw)) return [];
+    var out = [];
+    raw.forEach(function (b) {
+      if (!b || typeof b !== "object") return;
+      if (Sort.GROUP_IDS.indexOf(b.group) === -1) return;
+      var x = Math.floor(Number(b.x)), y = Math.floor(Number(b.y));
+      var w = Math.floor(Number(b.w)), h = Math.floor(Number(b.h));
+      if (!isFinite(x) || !isFinite(y) || !isFinite(w) || !isFinite(h) || w < 1 || h < 1) return;
+      var x0 = Math.max(0, Math.min(cols - 1, x));
+      var y0 = Math.max(0, Math.min(rows - 1, y));
+      var x1 = Math.max(x0, Math.min(cols - 1, x + w - 1));
+      var y1 = Math.max(y0, Math.min(rows - 1, y + h - 1));
+      out.push({ x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1, group: b.group });
+    });
+    return out;
+  }
+
+  function loadSavedSort(key, count, cols, rows) {
+    try {
+      var raw = window.localStorage.getItem(key);
+      if (!raw) return null;
+      var obj = JSON.parse(raw);
+      if (!obj || !Array.isArray(obj.roles) || obj.roles.length !== count) return null;
+      for (var i = 0; i < count; i++) {
+        if (Sort.GROUP_IDS.indexOf(obj.roles[i]) === -1) return null;
+      }
+      return { roles: obj.roles, labels: sanitizeLabels(obj.labels, cols, rows) };
+    } catch (err) {
+      return null;
+    }
+  }
+
+  function saveSort() {
+    if (!state.sort) return false;
+    try {
+      var labels = state.sort.labels.map(function (b) {
+        return { x: b.x, y: b.y, w: b.w, h: b.h, group: b.group };
+      });
+      window.localStorage.setItem(state.sort.key, JSON.stringify({ v: 2, roles: state.sort.roles, labels: labels }));
+      return true;
+    } catch (err) {
+      return false;
+    }
+  }
+
+  function setupSort() {
+    if (!state.sheet) return;
+    var ts = state.tileSize;
+    var cols = state.cols, rows = state.rows;
+    var count = cols * rows;
+    var key = sortKeyForCurrentSheet();
+    var auto = Sort.autoSortTiles(state.sheet.data, state.sheet.width, state.sheet.height, ts);
+    var saved = loadSavedSort(key, count, cols, rows);
+
+    var labels = [];
+    var roles;
+    if (saved) {
+      saved.labels.forEach(function (b, i) {
+        labels.push({ id: i + 1, x: b.x, y: b.y, w: b.w, h: b.h, group: b.group });
+      });
+      roles = saved.roles.slice();
+      if (labels.length) roles = Sort.applyLabels(roles, cols, rows, labels);
+    } else {
+      roles = auto.roles.slice();
+    }
+
+    state.sort = {
+      key: key,
+      ts: ts,
+      cols: cols,
+      rows: rows,
+      autoRoles: auto.roles.slice(),
+      autoDetails: auto.details,
+      roles: roles,
+      labels: labels,
+      nextBoxId: labels.length + 1,
+      selectedBoxId: null,
+      pendingBox: null,
+      selected: -1,
+      els: [],
+      toolOn: true
+    };
+    labelDrag = null;
+
+    sortSection.hidden = false;
+    labelSection.hidden = false;
+    labelToolBtn.setAttribute("aria-pressed", "true");
+    labelToolBtn.textContent = "Label tiles: on";
+    labelToolBtn.classList.remove("is-off");
+    labelBoxesEl.classList.add("is-tool-on");
+
+    setMessage(sortNote, saved ? "Loaded your saved sort for this tileset." : "Sorted " + count + " tiles automatically.", saved ? "ok" : "");
+    renderLabelSheet();
+    renderLabelBoxes();
+    renderLabelBar();
+    renderSortPanel();
+  }
+
+  function groupLabel(id) {
+    for (var i = 0; i < Sort.GROUPS.length; i++) {
+      if (Sort.GROUPS[i].id === id) return Sort.GROUPS[i].label;
+    }
+    return id;
+  }
+
+  /* ---------- Label tiles: sheet with grid, drag boxes, name them ---------- */
+
+  function renderLabelSheet() {
+    if (!state.sheet || !state.sort) return;
+    var sheetW = state.sheet.width, sheetH = state.sheet.height;
+    var ts = state.sort.ts;
+    var availW = Math.max(240, labelWrap.clientWidth || 900);
+    var maxH = 460;
+    var zoom = Math.floor(Math.min(availW / sheetW, maxH / sheetH));
+    if (zoom < 1) zoom = 1;
+    if (zoom > 12) zoom = 12;
+    var cw = sheetW * zoom, ch = sheetH * zoom;
+
+    labelCanvas.width = cw;
+    labelCanvas.height = ch;
+    labelCanvas.style.width = cw <= availW ? cw + "px" : "100%";
+
+    var ctx = labelCanvas.getContext("2d");
+    ctx.imageSmoothingEnabled = false;
+    ctx.clearRect(0, 0, cw, ch);
+    ctx.drawImage(state.image, 0, 0, sheetW, sheetH, 0, 0, cw, ch);
+
+    // Tile grid lines.
+    var cols = state.sort.cols, rows = state.sort.rows;
+    var stepX = ts * zoom, stepY = ts * zoom;
+    ctx.fillStyle = "rgba(255,255,255,0.32)";
+    for (var c = 1; c < cols; c++) ctx.fillRect(Math.round(c * stepX), 0, 1, ch);
+    for (var r = 1; r < rows; r++) ctx.fillRect(0, Math.round(r * stepY), cw, 1);
+    ctx.fillStyle = "rgba(255,255,255,0.5)";
+    ctx.fillRect(0, 0, cw, 1);
+    ctx.fillRect(0, ch - 1, cw, 1);
+    ctx.fillRect(0, 0, 1, ch);
+    ctx.fillRect(cw - 1, 0, 1, ch);
+  }
+
+  function boxStyle(el, box) {
+    var cols = state.sort.cols, rows = state.sort.rows;
+    el.style.left = (box.x / cols * 100) + "%";
+    el.style.top = (box.y / rows * 100) + "%";
+    el.style.width = (box.w / cols * 100) + "%";
+    el.style.height = (box.h / rows * 100) + "%";
+  }
+
+  function renderLabelBoxes() {
+    if (!state.sort) return;
+    labelBoxesEl.innerHTML = "";
+
+    state.sort.labels.forEach(function (box) {
+      var div = document.createElement("div");
+      div.className = "label-box" + (state.sort.selectedBoxId === box.id ? " is-selected" : "");
+      div.setAttribute("data-id", String(box.id));
+      div.setAttribute("data-group", box.group);
+      boxStyle(div, box);
+      var tag = document.createElement("span");
+      tag.className = "label-tag";
+      tag.textContent = groupLabel(box.group);
+      div.appendChild(tag);
+      labelBoxesEl.appendChild(div);
+    });
+
+    if (state.sort.pendingBox) {
+      var pd = document.createElement("div");
+      pd.className = "label-box is-pending";
+      boxStyle(pd, state.sort.pendingBox);
+      var pt = document.createElement("span");
+      pt.className = "label-tag";
+      pt.textContent = "New box";
+      pd.appendChild(pt);
+      labelBoxesEl.appendChild(pd);
+    }
+
+    if (labelDrag && labelDrag.moved && labelDrag.box) {
+      var dd = document.createElement("div");
+      dd.className = "label-box is-preview";
+      boxStyle(dd, labelDrag.box);
+      labelBoxesEl.appendChild(dd);
+    }
+  }
+
+  function cellFromEvent(e) {
+    var rect = labelBoxesEl.getBoundingClientRect();
+    var cols = state.sort.cols, rows = state.sort.rows;
+    var fx = (e.clientX - rect.left) / rect.width;
+    var fy = (e.clientY - rect.top) / rect.height;
+    return {
+      cx: Math.max(0, Math.min(cols - 1, Math.floor(fx * cols))),
+      cy: Math.max(0, Math.min(rows - 1, Math.floor(fy * rows)))
+    };
+  }
+
+  function cellsToBox(a, b) {
+    return {
+      x: Math.min(a.cx, b.cx),
+      y: Math.min(a.cy, b.cy),
+      w: Math.abs(a.cx - b.cx) + 1,
+      h: Math.abs(a.cy - b.cy) + 1
+    };
+  }
+
+  labelBoxesEl.addEventListener("pointerdown", function (e) {
+    if (!state.sort) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    var el = e.target && e.target.closest ? e.target.closest(".label-box") : null;
+    var boxId = el && el.hasAttribute("data-id") ? Number(el.getAttribute("data-id")) : null;
+    labelDrag = {
+      startX: e.clientX,
+      startY: e.clientY,
+      startCell: cellFromEvent(e),
+      box: null,
+      moved: false,
+      boxId: boxId
+    };
+    try { labelBoxesEl.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+    e.preventDefault();
+  });
+
+  labelBoxesEl.addEventListener("pointermove", function (e) {
+    if (!labelDrag || !state.sort) return;
+    var dx = e.clientX - labelDrag.startX;
+    var dy = e.clientY - labelDrag.startY;
+    if (!labelDrag.moved && dx * dx + dy * dy > 30) labelDrag.moved = true;
+    if (labelDrag.moved && state.sort.toolOn) {
+      labelDrag.box = cellsToBox(labelDrag.startCell, cellFromEvent(e));
+      renderLabelBoxes();
+    }
+  });
+
+  function endLabelDrag() {
+    if (!labelDrag || !state.sort) return;
+    var d = labelDrag;
+    labelDrag = null;
+    if (d.moved && state.sort.toolOn && d.box) {
+      state.sort.pendingBox = d.box;
+      state.sort.selectedBoxId = null;
+    } else if (d.boxId !== null) {
+      state.sort.selectedBoxId = state.sort.selectedBoxId === d.boxId ? null : d.boxId;
+      state.sort.pendingBox = null;
+    } else {
+      state.sort.selectedBoxId = null;
+      state.sort.pendingBox = null;
+    }
+    renderLabelBoxes();
+    renderLabelBar();
+  }
+
+  labelBoxesEl.addEventListener("pointerup", endLabelDrag);
+  labelBoxesEl.addEventListener("pointercancel", function () {
+    labelDrag = null;
+    renderLabelBoxes();
+  });
+
+  function findLabel(id) {
+    if (!state.sort) return null;
+    for (var i = 0; i < state.sort.labels.length; i++) {
+      if (state.sort.labels[i].id === id) return state.sort.labels[i];
+    }
+    return null;
+  }
+
+  function renderLabelBar() {
+    labelBar.innerHTML = "";
+    if (!state.sort) { labelBar.hidden = true; return; }
+    var pending = state.sort.pendingBox;
+    var sel = state.sort.selectedBoxId !== null ? findLabel(state.sort.selectedBoxId) : null;
+    if (!pending && !sel) {
+      labelBar.hidden = true;
+      return;
+    }
+    labelBar.hidden = false;
+
+    var label = document.createElement("span");
+    label.className = "move-label";
+    labelBar.appendChild(label);
+
+    if (pending) {
+      label.textContent = "Name this box (" + pending.w + " x " + pending.h + " tiles):";
+      Sort.GROUPS.forEach(function (group) {
+        var b = document.createElement("button");
+        b.type = "button";
+        b.className = "btn-move";
+        b.textContent = group.label;
+        b.setAttribute("data-label-group", group.id);
+        b.addEventListener("click", function () { addLabel(pending, group.id); });
+        labelBar.appendChild(b);
+      });
+      var cancel = document.createElement("button");
+      cancel.type = "button";
+      cancel.className = "btn-move btn-cancel";
+      cancel.textContent = "Cancel";
+      cancel.addEventListener("click", function () {
+        state.sort.pendingBox = null;
+        renderLabelBoxes();
+        renderLabelBar();
+      });
+      labelBar.appendChild(cancel);
+      return;
+    }
+
+    label.textContent = "Box: " + groupLabel(sel.group) + " (" + sel.w + " x " + sel.h + " tiles). Rename or delete:";
+    Sort.GROUPS.forEach(function (group) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "btn-move";
+      b.textContent = group.label;
+      b.setAttribute("data-label-group", group.id);
+      if (group.id === sel.group) b.disabled = true;
+      b.addEventListener("click", function () { renameLabel(sel.id, group.id); });
+      labelBar.appendChild(b);
+    });
+    var del = document.createElement("button");
+    del.type = "button";
+    del.className = "btn-move btn-delete";
+    del.textContent = "Delete box";
+    del.setAttribute("data-action", "delete");
+    del.addEventListener("click", function () { deleteLabel(sel.id); });
+    labelBar.appendChild(del);
+    var cancel2 = document.createElement("button");
+    cancel2.type = "button";
+    cancel2.className = "btn-move btn-cancel";
+    cancel2.textContent = "Cancel";
+    cancel2.addEventListener("click", function () {
+      state.sort.selectedBoxId = null;
+      renderLabelBoxes();
+      renderLabelBar();
+    });
+    labelBar.appendChild(cancel2);
+  }
+
+  /* Rebuild roles from auto sort plus the labeled boxes, then save. */
+  function applyLabelsAndSave(noteText) {
+    state.sort.roles = Sort.applyLabels(state.sort.autoRoles.slice(), state.sort.cols, state.sort.rows, state.sort.labels);
+    state.sort.selected = -1;
+    var saved = saveSort();
+    setMessage(sortNote, noteText + (saved ? " Saved." : " This browser did not let PixelSmith save it."), saved ? "ok" : "error");
+    renderLabelBoxes();
+    renderLabelBar();
+    renderSortPanel();
+    renderMaps();
+  }
+
+  function addLabel(box, groupId) {
+    var b = { id: state.sort.nextBoxId++, x: box.x, y: box.y, w: box.w, h: box.h, group: groupId };
+    state.sort.labels.push(b);
+    state.sort.pendingBox = null;
+    state.sort.selectedBoxId = null;
+    var n = b.w * b.h;
+    applyLabelsAndSave("Labeled " + n + (n === 1 ? " tile" : " tiles") + " as " + groupLabel(groupId) + ".");
+  }
+
+  function renameLabel(id, groupId) {
+    var box = findLabel(id);
+    if (!box) return;
+    box.group = groupId;
+    applyLabelsAndSave("Renamed the box to " + groupLabel(groupId) + ".");
+  }
+
+  function deleteLabel(id) {
+    state.sort.labels = state.sort.labels.filter(function (b) { return b.id !== id; });
+    state.sort.selectedBoxId = null;
+    applyLabelsAndSave("Deleted the box. Those tiles are auto sorted again.");
+  }
+
+  labelToolBtn.addEventListener("click", function () {
+    if (!state.sort) return;
+    state.sort.toolOn = !state.sort.toolOn;
+    labelToolBtn.setAttribute("aria-pressed", String(state.sort.toolOn));
+    labelToolBtn.textContent = "Label tiles: " + (state.sort.toolOn ? "on" : "off");
+    labelToolBtn.classList.toggle("is-off", !state.sort.toolOn);
+    labelBoxesEl.classList.toggle("is-tool-on", state.sort.toolOn);
+    if (!state.sort.toolOn) {
+      state.sort.pendingBox = null;
+      labelDrag = null;
+      renderLabelBoxes();
+      renderLabelBar();
+    }
+  });
+
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape" || !state.sort) return;
+    if (state.sort.pendingBox || state.sort.selectedBoxId !== null) {
+      state.sort.pendingBox = null;
+      state.sort.selectedBoxId = null;
+      labelDrag = null;
+      renderLabelBoxes();
+      renderLabelBar();
+    }
+  });
+
+  function renderSortPanel() {
+    if (!state.sort) return;
+    sortGroupsEl.innerHTML = "";
+    state.sort.els = [];
+
+    var roles = state.sort.roles;
+    var ts = state.sort.ts;
+    var cols = state.cols;
+
+    Sort.GROUPS.forEach(function (group) {
+      var indices = [];
+      for (var i = 0; i < roles.length; i++) {
+        if (roles[i] === group.id) indices.push(i);
+      }
+
+      var block = document.createElement("div");
+      block.className = "sort-group";
+
+      var head = document.createElement("div");
+      head.className = "sort-group-head";
+      var name = document.createElement("span");
+      name.className = "sort-group-name";
+      name.textContent = group.label;
+      var countEl = document.createElement("span");
+      countEl.className = "sort-count";
+      countEl.textContent = String(indices.length);
+      head.appendChild(name);
+      head.appendChild(countEl);
+      block.appendChild(head);
+
+      var tiles = document.createElement("div");
+      tiles.className = "sort-tiles";
+
+      if (!indices.length) {
+        var empty = document.createElement("span");
+        empty.className = "sort-empty";
+        empty.textContent = "No tiles";
+        tiles.appendChild(empty);
+      }
+
+      indices.forEach(function (index) {
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "sort-tile";
+        btn.setAttribute("data-index", String(index));
+        btn.setAttribute("aria-label", "Tile " + index + ", " + group.label);
+        if (state.sort.selected === index) btn.classList.add("is-selected");
+
+        var c = document.createElement("canvas");
+        c.width = ts;
+        c.height = ts;
+        var ctx = c.getContext("2d");
+        ctx.imageSmoothingEnabled = false;
+        var sx = (index % cols) * ts;
+        var sy = Math.floor(index / cols) * ts;
+        ctx.drawImage(state.image, sx, sy, ts, ts, 0, 0, ts, ts);
+
+        var label = document.createElement("span");
+        label.className = "sort-tile-label";
+        label.textContent = "Tile " + index;
+
+        btn.appendChild(c);
+        btn.appendChild(label);
+        btn.addEventListener("click", function () { selectSortTile(index); });
+        tiles.appendChild(btn);
+        state.sort.els[index] = btn;
+      });
+
+      block.appendChild(tiles);
+      sortGroupsEl.appendChild(block);
+    });
+
+    renderMoveBar();
+  }
+
+  function selectSortTile(index) {
+    if (!state.sort) return;
+    state.sort.selected = state.sort.selected === index ? -1 : index;
+    state.sort.els.forEach(function (el, i) {
+      if (el) el.classList.toggle("is-selected", i === state.sort.selected);
+    });
+    renderMoveBar();
+  }
+
+  function renderMoveBar() {
+    moveBar.innerHTML = "";
+    if (!state.sort || state.sort.selected < 0) {
+      moveBar.hidden = true;
+      return;
+    }
+    var index = state.sort.selected;
+    var current = state.sort.roles[index];
+    moveBar.hidden = false;
+
+    var label = document.createElement("span");
+    label.className = "move-label";
+    label.textContent = "Move Tile " + index + " to:";
+    moveBar.appendChild(label);
+
+    Sort.GROUPS.forEach(function (group) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "btn-move";
+      b.textContent = group.label;
+      b.setAttribute("data-group", group.id);
+      if (group.id === current) {
+        b.disabled = true;
+        b.classList.add("is-current");
+      }
+      b.addEventListener("click", function () { moveSelectedTile(group.id); });
+      moveBar.appendChild(b);
+    });
+
+    var cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.className = "btn-move btn-cancel";
+    cancel.textContent = "Cancel";
+    cancel.addEventListener("click", function () { selectSortTile(index); });
+    moveBar.appendChild(cancel);
+  }
+
+  function moveSelectedTile(groupId) {
+    if (!state.sort || state.sort.selected < 0) return;
+    var index = state.sort.selected;
+    state.sort.roles[index] = groupId;
+    var saved = saveSort();
+    setMessage(sortNote, "Tile " + index + " is now " + groupLabel(groupId) + "." + (saved ? " Saved." : " This browser did not let PixelSmith save it."), saved ? "ok" : "error");
+    renderSortPanel();
+    renderMaps();
+  }
+
+  autoSortBtn.addEventListener("click", function () {
+    if (!state.sort || !state.sheet) return;
+    // Labels stay. Everything else is guessed again from the pixels.
+    applyLabelsAndSave("Auto sorted again. Labels kept.");
+  });
+
+  /* ---------- Map controls ---------- */
+
+  var seedInput = document.getElementById("seed");
+  var widthInput = document.getElementById("map-w");
+  var heightInput = document.getElementById("map-h");
+  var runsSelect = document.getElementById("runs");
+  var groundSelect = document.getElementById("map-ground");
+  var pathSelect = document.getElementById("map-path");
+  var rerollBtn = document.getElementById("reroll");
+  var mapSection = document.getElementById("map-section");
+  var runsGrid = document.getElementById("runs-grid");
+  var mapMessage = document.getElementById("map-message");
+  var mapNote = document.getElementById("map-note");
+  var editNote = document.getElementById("edit-note");
+  var brushSizeSelect = document.getElementById("brush-size");
+  var toolButtons = document.querySelectorAll(".tool-btn");
+  var MAX_UNDO = 50;
+
+  toolButtons.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      state.brush.tool = btn.getAttribute("data-tool");
+      toolButtons.forEach(function (b) {
+        var on = b === btn;
+        b.classList.toggle("is-active", on);
+        b.setAttribute("aria-pressed", on ? "true" : "false");
+      });
+    });
+  });
+  brushSizeSelect.addEventListener("change", function () {
+    var n = parseInt(brushSizeSelect.value, 10);
+    state.brush.size = n === 2 || n === 4 ? n : 1;
+  });
+
+  function randomSeed() {
+    var s;
+    do {
+      s = String(Math.floor(100000 + Math.random() * 900000));
+    } while (s === seedInput.value);
+    return s;
+  }
+
+  function showMapSection() {
+    if (!seedInput.value) seedInput.value = randomSeed();
+    mapSection.hidden = false;
+    renderMaps();
+  }
+
+  function readWidth(input) {
+    var v = parseInt(input.value, 10);
+    if (!isFinite(v) || v < MapGen.MIN_SIDE || v > MapGen.MAX_SIDE) return null;
+    return v;
+  }
+
+  seedInput.addEventListener("input", renderMaps);
+  runsSelect.addEventListener("change", function () {
+    state.runs = [];
+    state.runCount = 0;
+    runsGrid.innerHTML = "";
+    renderMaps();
+  });
+  // The two ground pickers: if they match, swap the other one.
+  groundSelect.addEventListener("change", function () {
+    if (groundSelect.value === pathSelect.value) {
+      pathSelect.value = groundSelect.value === "grass" ? "dirt" : "grass";
+    }
+    renderMaps();
+  });
+  pathSelect.addEventListener("change", function () {
+    if (groundSelect.value === pathSelect.value) {
+      groundSelect.value = pathSelect.value === "grass" ? "dirt" : "grass";
+    }
+    renderMaps();
+  });
+
+  [widthInput, heightInput].forEach(function (input) {
+    input.addEventListener("input", function () {
+      var ok = readWidth(input) !== null;
+      input.classList.toggle("is-invalid", !ok);
+      if (ok) renderMaps();
+    });
+    input.addEventListener("change", function () {
+      var v = parseInt(input.value, 10);
+      if (!isFinite(v)) v = input === widthInput ? 40 : 30;
+      v = Math.max(MapGen.MIN_SIDE, Math.min(MapGen.MAX_SIDE, v));
+      input.value = String(v);
+      input.classList.remove("is-invalid");
+      renderMaps();
+    });
+  });
+
+  rerollBtn.addEventListener("click", function () {
+    seedInput.value = randomSeed();
+    renderMaps();
+  });
+
+  /* ---------- Map render ---------- */
+
+  var pendingFrame = 0;
+
+  function renderMaps() {
+    if (!state.image || mapSection.hidden) return;
+    if (pendingFrame) return;
+    pendingFrame = requestAnimationFrame(function () {
+      pendingFrame = 0;
+      drawMaps();
+    });
+  }
+
+  function drawMaps() {
+    if (!state.image || !state.sort) return;
+
+    var ts = state.tileSize;
+    var cols = state.cols;
+    if (!ts || !cols || !state.rows) return;
+
+    var seed = seedInput.value.trim();
+    if (!seed) seed = "1";
+
+    var w = readWidth(widthInput);
+    var h = readWidth(heightInput);
+    if (w === null || h === null) {
+      setMessage(mapMessage, "Width and height must be whole numbers from " + MapGen.MIN_SIDE + " to " + MapGen.MAX_SIDE + ".", "error");
+      return;
+    }
+
+    var runCount = parseInt(runsSelect.value, 10) || 1;
+    var roleIndex = MapTiles.buildRoleIndex(state.sort.roles, state.sort.autoDetails);
+    var ground = groundSelect.value === "dirt" ? "dirt" : "grass";
+    var pathGround = pathSelect.value === "grass" ? "grass" : "dirt";
+    var noteSeen = {};
+    var noteList = [];
+    setMessage(mapMessage, "");
+
+    // Rebuild the run panels only when the count changes.
+    if (state.runCount !== runCount || state.runs.length !== runCount) {
+      runsGrid.innerHTML = "";
+      state.runs = [];
+      for (var i = 0; i < runCount; i++) {
+        var panel = document.createElement("div");
+        panel.className = "run";
+
+        var head = document.createElement("div");
+        head.className = "run-head";
+        var title = document.createElement("span");
+        title.className = "run-title";
+        title.textContent = "Run " + (i + 1);
+        head.appendChild(title);
+
+        var editedTag = document.createElement("span");
+        editedTag.className = "run-edited";
+        editedTag.textContent = "edited";
+        editedTag.hidden = true;
+        head.appendChild(editedTag);
+
+        var spacer = document.createElement("span");
+        spacer.className = "run-spacer";
+        head.appendChild(spacer);
+
+        var undoBtn = document.createElement("button");
+        undoBtn.type = "button";
+        undoBtn.className = "run-btn";
+        undoBtn.setAttribute("data-act", "undo");
+        undoBtn.textContent = "Undo";
+        undoBtn.disabled = true;
+        head.appendChild(undoBtn);
+
+        var redoBtn = document.createElement("button");
+        redoBtn.type = "button";
+        redoBtn.className = "run-btn";
+        redoBtn.setAttribute("data-act", "redo");
+        redoBtn.textContent = "Redo";
+        redoBtn.disabled = true;
+        head.appendChild(redoBtn);
+
+        var exportBtn = document.createElement("button");
+        exportBtn.type = "button";
+        exportBtn.className = "run-btn";
+        exportBtn.setAttribute("data-act", "export");
+        exportBtn.textContent = "Export";
+        exportBtn.title = "Export this run as a Tiled map (.zip)";
+        head.appendChild(exportBtn);
+
+        var seedLabel = document.createElement("span");
+        seedLabel.className = "run-seed";
+        head.appendChild(seedLabel);
+
+        var wrap = document.createElement("div");
+        wrap.className = "run-canvas-wrap";
+        var canvas = document.createElement("canvas");
+        canvas.setAttribute("aria-label", "Map for run " + (i + 1) + ". Drag to paint.");
+        wrap.appendChild(canvas);
+
+        panel.appendChild(head);
+        panel.appendChild(wrap);
+        runsGrid.appendChild(panel);
+
+        var run = {
+          seed: "", map: null, canvas: canvas, panel: panel, seedLabel: seedLabel,
+          editedTag: editedTag, undoBtn: undoBtn, redoBtn: redoBtn, exportBtn: exportBtn,
+          roleIndex: null, opts: null, tiles: null, grid: null,
+          imageData: null, pixels: null, stroke: null, undoStack: [], redoStack: []
+        };
+        bindRunClick(undoBtn, run, undoRun);
+        bindRunClick(redoBtn, run, redoRun);
+        bindRunClick(exportBtn, run, exportRun);
+        attachRunBrush(run);
+        state.runs.push(run);
+      }
+      state.runCount = runCount;
+    }
+
+    for (var r = 0; r < runCount; r++) {
+      var run = state.runs[r];
+      var runSeed = runCount === 1 ? seed : seed + "-" + (r + 1);
+      var map = MapGen.generateMap(runSeed, w, h);
+      var choice = MapTiles.chooseCells(map, roleIndex, { ground: ground, path: pathGround });
+      choice.notes.forEach(function (note) {
+        if (!noteSeen[note]) {
+          noteSeen[note] = true;
+          noteList.push(note);
+        }
+      });
+      run.seed = runSeed;
+      run.map = map;
+      run.tiles = choice.tiles;
+      run.grid = choice.isPath;
+      run.roleIndex = roleIndex;
+      run.opts = { ground: ground, path: pathGround };
+      run.undoStack = [];
+      run.redoStack = [];
+      run.stroke = null;
+      run.seedLabel.textContent = runCount === 1 ? "" : "seed " + runSeed;
+      drawMapCanvas(run, ts, cols, state.sheet, state.sheetW);
+      updateRunHead(run);
+    }
+
+    mapNote.textContent = noteList.join(" ");
+    updateEditNote();
+    layoutMaps();
+  }
+
+  /* Keep each run button on its own run (a plain closure would share the last run). */
+  function bindRunClick(btn, run, fn) {
+    btn.addEventListener("click", function () { fn(run); });
+  }
+
+  /* ---------- Tiled export ---------- */
+
+  function downloadZip(bytes, name) {
+    var blob = new Blob([bytes], { type: "application/zip" });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    a.style.display = "none";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
+  }
+
+  function exportRun(run) {
+    var runNo = state.runs.indexOf(run) + 1;
+    if (!runNo || !run.map || !run.tiles || !state.sort || !state.sheet || !state.tileSize) return;
+    if (!state.fileBytes || !state.fileBytes.length) {
+      setMessage(mapMessage, "Export needs the tileset image data. Load the PNG again, then press Export.", "error");
+      return;
+    }
+    if (!TileExport) {
+      setMessage(mapMessage, "Export is not ready. Reload the page.", "error");
+      return;
+    }
+    var res;
+    try {
+      res = TileExport.buildExport({
+        seed: run.seed,
+        width: run.map.width,
+        height: run.map.height,
+        tileSize: state.tileSize,
+        tileCount: state.cols * state.rows,
+        columns: state.cols,
+        imageWidth: state.sheet.width,
+        imageHeight: state.sheet.height,
+        tiles: run.tiles,
+        roles: state.sort.roles,
+        ground: run.opts.ground,
+        pngBytes: state.fileBytes
+      });
+    } catch (err) {
+      setMessage(mapMessage, "Export failed: " + (err && err.message ? err.message : "unknown error") + ".", "error");
+      return;
+    }
+    var safeSeed = String(run.seed || "map").replace(/[^a-z0-9_-]+/gi, "_").replace(/^_+|_+$/g, "").slice(0, 24) || "map";
+    var zipName = "pixelsmith-run" + runNo + "-" + safeSeed + ".zip";
+    downloadZip(res.zip, zipName);
+    setMessage(mapMessage, "Exported Run " + runNo + " as " + zipName + ": map.tmx, tileset.tsx, tileset.png.", "ok");
+  }
+
+  /* ---------- Brush, undo and redo on the map ---------- */
+
+  function updateEditNote() {
+    var edited = state.runs.some(function (run) { return run.undoStack && run.undoStack.length > 0; });
+    editNote.textContent = edited
+      ? "Edited. Brush fixes live only on this seed. A new seed or Reroll starts a fresh map, and coming back to this seed gives the plain seed map."
+      : "Brush fixes live only on this seed. A new seed or Reroll starts a fresh map, and the old seed comes back plain.";
+    editNote.classList.toggle("is-edited", edited);
+  }
+
+  function updateRunHead(run) {
+    var edited = run.undoStack.length > 0;
+    run.editedTag.hidden = !edited;
+    run.undoBtn.disabled = run.undoStack.length === 0;
+    run.redoBtn.disabled = run.redoStack.length === 0;
+    run.panel.classList.toggle("is-edited", edited);
+  }
+
+  function sheetSrc32() {
+    if (!state.sheetSrc) {
+      var d = state.sheet.data;
+      state.sheetSrc = new Uint32Array(d.buffer, d.byteOffset, d.byteLength / 4);
+    }
+    return state.sheetSrc;
+  }
+
+  function cellFromRunEvent(run, e, clamp) {
+    var rect = run.canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    var w = run.map.width, h = run.map.height;
+    var fx = (e.clientX - rect.left) / rect.width;
+    var fy = (e.clientY - rect.top) / rect.height;
+    if (!clamp && (fx < 0 || fx >= 1 || fy < 0 || fy >= 1)) return null;
+    var cx = Math.floor(fx * w), cy = Math.floor(fy * h);
+    cx = Math.max(0, Math.min(w - 1, cx));
+    cy = Math.max(0, Math.min(h - 1, cy));
+    return { cx: cx, cy: cy };
+  }
+
+  function brushCells(cx, cy, w, h) {
+    var n = state.brush.size;
+    var off = -Math.floor((n - 1) / 2);
+    var out = [];
+    for (var y = cy + off; y < cy + off + n; y++) {
+      if (y < 0 || y >= h) continue;
+      for (var x = cx + off; x < cx + off + n; x++) {
+        if (x < 0 || x >= w) continue;
+        out.push(y * w + x);
+      }
+    }
+    return out;
+  }
+
+  /* Add a cell and its 4 neighbours to the set of cells to re-blend. */
+  function markAffected(set, k, w, h) {
+    set.add(k);
+    var x = k % w, y = Math.floor(k / w);
+    if (x > 0) set.add(k - 1);
+    if (x < w - 1) set.add(k + 1);
+    if (y > 0) set.add(k - w);
+    if (y < h - 1) set.add(k + w);
+  }
+
+  /*
+   * Re-blend only the cells in "affected": pick their tile again, copy the
+   * changed tile pixels into the run image, then upload only the box that
+   * holds those cells. The rest of the map is not touched.
+   */
+  function reblend(run, affected) {
+    if (!affected.size) return;
+    var w = run.map.width, h = run.map.height;
+    var ts = state.tileSize;
+    var cols = state.cols;
+    var sheetW = state.sheetW;
+    var tileCount = cols * Math.floor(state.sheet.height / ts);
+    var repaint = [];
+    var minX = w, minY = h, maxX = -1, maxY = -1;
+
+    affected.forEach(function (k) {
+      var x = k % w, y = Math.floor(k / w);
+      var t = MapTiles.chooseCellAt(run.grid, w, h, x, y, run.roleIndex, run.opts);
+      if (t !== run.tiles[k]) {
+        run.tiles[k] = t;
+        repaint.push(k);
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    });
+    if (!repaint.length) return;
+
+    var src = sheetSrc32();
+    var dst = run.pixels;
+    var outW = w * ts;
+    for (var r = 0; r < repaint.length; r++) {
+      var kk = repaint[r];
+      var cx = kk % w, cy = Math.floor(kk / w);
+      var idx = run.tiles[kk];
+      if (idx < 0 || idx >= tileCount) idx = 0;
+      var sx = (idx % cols) * ts, sy = Math.floor(idx / cols) * ts;
+      for (var ty = 0; ty < ts; ty++) {
+        var s = (sy + ty) * sheetW + sx;
+        var d = (cy * ts + ty) * outW + cx * ts;
+        for (var tx = 0; tx < ts; tx++) dst[d + tx] = src[s + tx];
+      }
+    }
+    var ctx = run.canvas.getContext("2d");
+    ctx.putImageData(run.imageData, 0, 0, minX * ts, minY * ts, (maxX - minX + 1) * ts, (maxY - minY + 1) * ts);
+  }
+
+  function paintLine(run, from, to) {
+    var w = run.map.width, h = run.map.height;
+    var value = state.brush.tool === "dirt" ? 1 : 0;
+    var stroke = run.stroke;
+    var affected = new Set();
+    var changed = false;
+
+    var x0 = from.cx, y0 = from.cy, x1 = to.cx, y1 = to.cy;
+    var dx = Math.abs(x1 - x0), dy = Math.abs(y1 - y0);
+    var sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
+    var err = dx - dy;
+
+    while (true) {
+      var cells = brushCells(x0, y0, w, h);
+      for (var i = 0; i < cells.length; i++) {
+        var k = cells[i];
+        if (run.grid[k] === value) continue;
+        if (stroke && !(k in stroke.before)) {
+          stroke.before[k] = run.grid[k];
+          stroke.cells.push(k);
+        }
+        run.grid[k] = value;
+        changed = true;
+        markAffected(affected, k, w, h);
+      }
+      if (x0 === x1 && y0 === y1) break;
+      var e2 = 2 * err;
+      if (e2 > -dy) { err -= dy; x0 += sx; }
+      if (e2 < dx) { err += dx; y0 += sy; }
+    }
+    if (changed) reblend(run, affected);
+  }
+
+  function attachRunBrush(run) {
+    run.canvas.addEventListener("pointerdown", function (e) {
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      if (!run.grid || !run.tiles || !run.pixels) return;
+      var cell = cellFromRunEvent(run, e, false);
+      if (!cell) return;
+      e.preventDefault();
+      run.stroke = { cells: [], before: {}, after: {}, last: cell };
+      try { run.canvas.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+      paintLine(run, cell, cell);
+    });
+    run.canvas.addEventListener("pointermove", function (e) {
+      if (!run.stroke) return;
+      var cell = cellFromRunEvent(run, e, true);
+      if (!cell) return;
+      paintLine(run, run.stroke.last, cell);
+      run.stroke.last = cell;
+    });
+    function finishStroke() {
+      if (!run.stroke) return;
+      var stroke = run.stroke;
+      run.stroke = null;
+      if (!stroke.cells.length) return;
+      for (var i = 0; i < stroke.cells.length; i++) {
+        stroke.after[stroke.cells[i]] = run.grid[stroke.cells[i]];
+      }
+      run.undoStack.push(stroke);
+      if (run.undoStack.length > MAX_UNDO) run.undoStack.shift();
+      run.redoStack = [];
+      updateRunHead(run);
+      updateEditNote();
+    }
+    run.canvas.addEventListener("pointerup", finishStroke);
+    run.canvas.addEventListener("pointercancel", finishStroke);
+  }
+
+  function applyStroke(run, stroke, values) {
+    var w = run.map.width, h = run.map.height;
+    var affected = new Set();
+    var changed = false;
+    for (var i = 0; i < stroke.cells.length; i++) {
+      var k = stroke.cells[i];
+      var v = values[k];
+      if (run.grid[k] === v) continue;
+      run.grid[k] = v;
+      changed = true;
+      markAffected(affected, k, w, h);
+    }
+    if (changed) reblend(run, affected);
+  }
+
+  function undoRun(run) {
+    if (!run.undoStack.length) return;
+    var stroke = run.undoStack.pop();
+    applyStroke(run, stroke, stroke.before);
+    run.redoStack.push(stroke);
+    updateRunHead(run);
+    updateEditNote();
+  }
+
+  function redoRun(run) {
+    if (!run.redoStack.length) return;
+    var stroke = run.redoStack.pop();
+    applyStroke(run, stroke, stroke.after);
+    run.undoStack.push(stroke);
+    updateRunHead(run);
+    updateEditNote();
+  }
+
+  /*
+   * Copy tile pixels straight into one image for the whole map.
+   * Each map keeps one image buffer, so a redraw does not make new memory,
+   * and each tile row is copied in one go.
+   */
+  function drawMapCanvas(run, ts, sheetCols, sheet, sheetW) {
+    var map = run.map;
+    var tiles = run.tiles;
+    var w = map.width;
+    var h = map.height;
+    var outW = w * ts;
+    var outH = h * ts;
+    var canvas = run.canvas;
+    if (canvas.width !== outW || canvas.height !== outH) {
+      canvas.width = outW;
+      canvas.height = outH;
+      run.imageData = null;
+    }
+    var ctx = canvas.getContext("2d");
+    if (!run.imageData || run.imageData.width !== outW || run.imageData.height !== outH) {
+      run.imageData = ctx.createImageData(outW, outH);
+      run.pixels = new Uint32Array(run.imageData.data.buffer);
+    }
+    var dst = run.pixels;
+    var src = sheetSrc32();
+    var tileCount = sheetCols * Math.floor(sheet.height / ts);
+
+    // Write the map image row by row, so the output buffer is filled in order.
+    // This is the fastest of the copy orders tried at 100 x 60 with 32 px tiles.
+    var sxs = new Int32Array(w);
+    var sys = new Int32Array(w);
+    for (var y = 0; y < h; y++) {
+      var row = y * w;
+      for (var cx = 0; cx < w; cx++) {
+        var idx = tiles[row + cx];
+        if (idx < 0 || idx >= tileCount) idx = 0;
+        sxs[cx] = (idx % sheetCols) * ts;
+        sys[cx] = Math.floor(idx / sheetCols) * ts;
+      }
+      for (var ty = 0; ty < ts; ty++) {
+        var drow = (y * ts + ty) * outW;
+        for (var x = 0; x < w; x++) {
+          var s = (sys[x] + ty) * sheetW + sxs[x];
+          var d = drow + x * ts;
+          for (var tx = 0; tx < ts; tx++) dst[d + tx] = src[s + tx];
+        }
+      }
+    }
+    ctx.putImageData(run.imageData, 0, 0);
+  }
+
+  /* Fit each map to its panel. Pixel scale is a whole number when it fits. */
+  function layoutMaps() {
+    if (!state.runs.length) return;
+    var cw = runsGrid.clientWidth || 900;
+    var count = state.runs.length;
+    var cols = count === 1 ? 1 : (cw >= 700 ? 2 : 1);
+    runsGrid.style.gridTemplateColumns = "repeat(" + cols + ", minmax(0, 1fr))";
+
+    var gap = 14;
+    var colW = (cw - gap * (cols - 1)) / cols;
+    var maxH = count === 1 ? 560 : 380;
+
+    state.runs.forEach(function (run) {
+      if (!run.map || !state.tileSize) return;
+      var naturalW = run.map.width * state.tileSize;
+      var naturalH = run.map.height * state.tileSize;
+      var zoom = Math.floor(Math.min(colW / naturalW, maxH / naturalH));
+      if (zoom < 1) zoom = 1;
+      if (zoom > 12) zoom = 12;
+      var shownW = naturalW * zoom;
+      if (shownW <= colW) {
+        run.canvas.style.width = shownW + "px";
+      } else {
+        run.canvas.style.width = "100%";
+      }
+    });
+  }
+
+  /* ---------- Sprite tab (spriteui.js) ---------- */
+
+  if (window.PixelSmithSpriteUI) {
+    window.PixelSmithSpriteUI.init({
+      detectTileSize: detectTileSize,
+      fallbackTileSize: fallbackTileSize
+    });
+  }
+
+  var resizeTimer = 0;
+  window.addEventListener("resize", function () {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(function () {
+      layoutMaps();
+      renderLabelSheet();
+    }, 100);
+  });
+})();
+</script>
+</body>
+</html>
