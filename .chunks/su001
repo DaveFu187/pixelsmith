@@ -1,0 +1,308 @@
+/*
+ * PixelSmith sprite tab: manual part swap.
+ * Load a sprite sheet, guess/change the frame grid, select frames, copy a
+ * patch from one frame, paste it on other frames, nudge it, undo, export.
+ */
+(function () {
+  "use strict";
+
+  var Core = window.PixelSmithSpriteCore;
+  var deps = { detectTileSize: null, fallbackTileSize: null };
+
+  var el = {};
+  var state = {
+    loaded: false,
+    fileName: "",
+    sheetW: 0,
+    sheetH: 0,
+    pixels: null,     // working pixels (patches are painted here)
+    zoom: 1,
+    fw: 16,
+    fh: 16,
+    cols: 1,
+    rows: 1,
+    frames: 0,
+    tool: "select",
+    selected: [],     // frame indices
+    patch: null,      // { w, h, pixels, home: { frame, x, y, relX, relY } } (x/y = sheet pixels, relX/relY = inside the frame)
+    pastePos: { x: 0, y: 0 }, // patch top-left inside a frame
+    ops: [],          // paste ops for undo: { frames, x, y, patch, saved: [{ frame, rect }] }
+    drag: null,
+    copyBox: null,    // { frame, x0, y0, x1, y1 } in sheet pixels while dragging
+    findInfo: null,   // last "Find on all frames" run: { radius, threshold, results: [...] }
+    palette: [],      // most common sheet colours: [{ r, g, b }]
+    color: { r: 255, g: 255, b: 255 },
+    redo: []          // ops taken back by undo, ready to redo
+  };
+
+  function setMessage(text, kind) {
+    if (!el.msg) return;
+    el.msg.textContent = text || "";
+    el.msg.classList.remove("is-error", "is-ok");
+    if (kind === "error") el.msg.classList.add("is-error");
+    if (kind === "ok") el.msg.classList.add("is-ok");
+  }
+
+  /* ---------- load ---------- */
+
+  function readPixels(img) {
+    var c = document.createElement("canvas");
+    c.width = img.naturalWidth;
+    c.height = img.naturalHeight;
+    var ctx = c.getContext("2d", { willReadFrequently: true });
+    ctx.clearRect(0, 0, c.width, c.height);
+    ctx.drawImage(img, 0, 0);
+    return ctx.getImageData(0, 0, c.width, c.height);
+  }
+
+  function loadFile(file) {
+    if (!file.type || file.type.indexOf("image/") !== 0) {
+      setMessage("That file is not an image. Please drop a .png file.", "error");
+      return;
+    }
+    var url = URL.createObjectURL(file);
+    var img = new Image();
+    img.onload = function () {
+      URL.revokeObjectURL(url);
+      if (!img.naturalWidth || !img.naturalHeight) {
+        setMessage("Could not read the image size.", "error");
+        return;
+      }
+      if (img.naturalWidth > 8192 || img.naturalHeight > 8192) {
+        setMessage("This image is too big. Use a sprite sheet no bigger than 8192 x 8192.", "error");
+        return;
+      }
+      var imageData;
+      try {
+        imageData = readPixels(img);
+      } catch (err) {
+        setMessage("Could not read the image pixels. The browser blocked it.", "error");
+        return;
+      }
+      state.loaded = true;
+      state.fileName = file.name || "sheet.png";
+      state.sheetW = img.naturalWidth;
+      state.sheetH = img.naturalHeight;
+      state.pixels = new Uint8ClampedArray(imageData.data);
+      state.selected = [];
+      state.patch = null;
+      state.ops = [];
+      state.redo = [];
+      state.findInfo = null;
+      state.copyBox = null;
+      state.drag = null;
+      state.pastePos = { x: 0, y: 0 };
+      buildPalette();
+
+      // Guess the frame grid with the same tile size detector the Map tab uses.
+      var guess = 16, how = "guessed";
+      if (deps.detectTileSize) {
+        var cands = deps.detectTileSize(state.pixels, state.sheetW, state.sheetH);
+        var best = cands.length ? cands[0] : null;
+        if (best && best.score >= 1.25) guess = best.size;
+        else if (deps.fallbackTileSize) { guess = deps.fallbackTileSize(state.sheetW, state.sheetH); how = "guessed (fallback)"; }
+      }
+      guess = Math.max(1, Math.min(guess, state.sheetW, state.sheetH));
+      el.fw.value = String(guess);
+      el.fh.value = String(guess);
+      el.cols.value = String(Math.max(1, Math.floor(state.sheetW / guess)));
+
+      el.section.hidden = false;
+      setMessage("Loaded " + state.fileName + " (" + state.sheetW + " x " + state.sheetH + " px). Frame grid " + how + ": " + guess + " px. Change the numbers and press Apply grid if it is wrong.", "ok");
+      applyGrid(false);
+      setTool("select");
+    };
+    img.onerror = function () {
+      URL.revokeObjectURL(url);
+      setMessage("Could not open that image.", "error");
+    };
+    img.src = url;
+  }
+
+  /* ---------- grid ---------- */
+
+  function toInt(v, min, max, dflt) {
+    var n = parseInt(v, 10);
+    if (!isFinite(n)) n = dflt;
+    n = Math.round(n);
+    if (n < min) n = min;
+    if (n > max) n = max;
+    return n;
+  }
+
+  function frameRect(i) {
+    var c = i % state.cols, r = Math.floor(i / state.cols);
+    return { x: c * state.fw, y: r * state.fh, w: state.fw, h: state.fh };
+  }
+
+  function applyGrid(announce) {
+    if (!state.loaded) return;
+    var W = state.sheetW, H = state.sheetH;
+    var fw = toInt(el.fw.value, 1, Math.min(512, W), 16);
+    var fh = toInt(el.fh.value, 1, Math.min(512, H), 16);
+    var cols = toInt(el.cols.value, 1, Math.max(1, Math.floor(W / fw)), 1);
+    var rows = Math.max(1, Math.floor(H / fh));
+    state.fw = fw;
+    state.fh = fh;
+    state.cols = cols;
+    state.rows = rows;
+    state.frames = cols * rows;
+    el.fw.value = String(fw);
+    el.fh.value = String(fh);
+    el.cols.value = String(cols);
+
+    state.selected = [];
+    state.patch = null;
+    state.findInfo = null;
+    state.copyBox = null;
+    state.drag = null;
+    el.px.value = "0";
+    el.py.value = "0";
+    state.pastePos = { x: 0, y: 0 };
+
+    var note = "Sheet " + W + " x " + H + " px: " + cols + " columns x " + rows + " rows = " + state.frames + " frames of " + fw + " x " + fh + " px.";
+    if ((W % fw !== 0) || (H % fh !== 0)) {
+      note += " The sheet size is not a whole number of frames. Pixels past the last full frame are left out of the grid.";
+    }
+    el.gridNote.textContent = note;
+    if (announce) setMessage("Applied frame grid: " + cols + " x " + rows + " frames of " + fw + " x " + fh + " px.", "ok");
+    renderAll();
+  }
+
+  /* ---------- drawing ---------- */
+
+  function blendPixel(out, idx, r, g, b, a) {
+    var dr = out[idx], dg = out[idx + 1], db = out[idx + 2];
+    out[idx] = Math.round(dr + (r - dr) * a);
+    out[idx + 1] = Math.round(dg + (g - dg) * a);
+    out[idx + 2] = Math.round(db + (b - db) * a);
+    out[idx + 3] = 255;
+  }
+  function setPixel(out, idx, r, g, b) {
+    out[idx] = r; out[idx + 1] = g; out[idx + 2] = b; out[idx + 3] = 255;
+  }
+
+  /* ---------- draw colour and palette ---------- */
+
+  function hexOf(c) {
+    function two(v) { var s = Math.max(0, Math.min(255, v | 0)).toString(16); return s.length < 2 ? "0" + s : s; }
+    return "#" + two(c.r) + two(c.g) + two(c.b);
+  }
+
+  function parseHex(text) {
+    var s = String(text || "").trim();
+    if (s.charAt(0) === "#") s = s.slice(1);
+    if (/^[0-9a-fA-F]{3}$/.test(s)) {
+      return { r: parseInt(s[0] + s[0], 16), g: parseInt(s[1] + s[1], 16), b: parseInt(s[2] + s[2], 16) };
+    }
+    if (/^[0-9a-fA-F]{6}$/.test(s)) {
+      return { r: parseInt(s.slice(0, 2), 16), g: parseInt(s.slice(2, 4), 16), b: parseInt(s.slice(4, 6), 16) };
+    }
+    return null;
+  }
+
+  /* Most common colours in the loaded sheet, for the quick palette. */
+  function buildPalette() {
+    var counts = {};
+    var px = state.pixels;
+    for (var i = 0; i < px.length; i += 4) {
+      if (px[i + 3] < 128) continue;
+      var key = (px[i] << 16) | (px[i + 1] << 8) | px[i + 2];
+      counts[key] = (counts[key] || 0) + 1;
+    }
+    var keys = Object.keys(counts).map(Number).sort(function (a, b) { return counts[b] - counts[a]; });
+    state.palette = keys.slice(0, 16).map(function (k) {
+      return { r: (k >> 16) & 255, g: (k >> 8) & 255, b: k & 255 };
+    });
+    renderPalette();
+  }
+
+  function renderPalette() {
+    if (!el.palette) return;
+    el.palette.innerHTML = "";
+    state.palette.forEach(function (c) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "sf-swatch" + (hexOf(c) === hexOf(state.color) ? " is-active" : "");
+      b.style.background = hexOf(c);
+      b.title = hexOf(c);
+      b.setAttribute("aria-label", "Colour " + hexOf(c));
+      b.addEventListener("click", function () {
+        setColor(c, true);
+        if (state.tool !== "draw") setTool("draw");
+      });
+      el.palette.appendChild(b);
+    });
+  }
+
+  function setColor(c, redraw) {
+    state.color = { r: c.r, g: c.g, b: c.b };
+    if (el.hex) el.hex.value = hexOf(state.color);
+    if (redraw !== false) renderPalette();
+  }
+
+  function onHexChange() {
+    var c = parseHex(el.hex.value);
+    if (!c) {
+      setMessage("Enter a colour as #rgb or #rrggbb, for example #ffcc00.", "error");
+      el.hex.value = hexOf(state.color);
+      return;
+    }
+    setColor(c);
+    setMessage("Pencil colour set to " + hexOf(c) + ".", "ok");
+  }
+
+  /* ---------- onion skin and drawing on the sheet ---------- */
+
+  function frameAtPixel(x, y) {
+    var c = Math.floor(x / state.fw), r = Math.floor(y / state.fh);
+    if (c < 0 || c >= state.cols || r < 0 || r >= state.rows) return -1;
+    return r * state.cols + c;
+  }
+
+  /* Frames that get onion skin: each selected frame, with its neighbours. */
+  function onionFrames() {
+    if (!el.onion || !el.onion.checked || !state.selected.length || state.frames < 2) return null;
+    var map = {};
+    state.selected.forEach(function (fi) {
+      if (fi < 0 || fi >= state.frames) return;
+      map[fi] = { prev: fi > 0 ? fi - 1 : -1, next: fi < state.frames - 1 ? fi + 1 : -1 };
+    });
+    return Object.keys(map).length ? map : null;
+  }
+
+  /* One sheet pixel with the previous and next frames faintly behind it. */
+  function onionPixel(x, y, of, px, W) {
+    var lx = x % state.fw, ly = y % state.fh;
+    var gr = 0, gg = 0, gb = 0, ga = 0;
+    [of.prev, of.next].forEach(function (sf) {
+      if (sf < 0) return;
+      var r = frameRect(sf);
+      var si = ((r.y + ly) * W + (r.x + lx)) * 4;
+      var sa = (px[si + 3] / 255) * 0.35;
+      if (sa <= 0) return;
+      var na = sa + ga * (1 - sa);
+      gr = (px[si] * sa + gr * ga * (1 - sa)) / na;
+      gg = (px[si + 1] * sa + gg * ga * (1 - sa)) / na;
+      gb = (px[si + 2] * sa + gb * ga * (1 - sa)) / na;
+      ga = na;
+    });
+    var ci = (y * W + x) * 4;
+    var ca = px[ci + 3] / 255;
+    var oa = ca + ga * (1 - ca);
+    if (oa <= 0) return [0, 0, 0, 0];
+    return [
+      Math.round((px[ci] * ca + gr * ga * (1 - ca)) / oa),
+      Math.round((px[ci + 1] * ca + gg * ga * (1 - ca)) / oa),
+      Math.round((px[ci + 2] * ca + gb * ga * (1 - ca)) / oa),
+      Math.round(oa * 255)
+    ];
+  }
+
+  function paintAt(x, y, erase) {
+    var f = frameAtPixel(x, y);
+    if (f < 0) return;
+    var fr = frameRect(f);
+    var size = el.brush ? toInt(el.brush.value, 1, 2, 1) : 1;
+    for (var dy = 0; dy < size; dy++) {
+      for (var dx = 0; dx < size; dx+
