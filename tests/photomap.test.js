@@ -685,6 +685,49 @@ function runPath(photo, cleanUp) {
   check("1-cell path stays thin and unbroken with Clean up " + mode, thinOk && thinPathCells === 16);
 });
 
+/* ---- 14. Plain-ground check: grass tiles with dark strands are not plain. ---- */
+var strandTile14 = function (x, yy) {
+  return ((Math.floor(x / 2) + Math.floor(yy / 2)) % 2 === 0) ? GREEN7 : DARKGREEN7;
+};
+var sheet14 = makeTileSheet(ts, [GREEN7, GREEN7B, strandTile14, BROWN7]);
+var p14 = PhotoMap.buildTileProfiles(sheet14.data, sheet14.width, sheet14.height, ts);
+check("flat green tile is plain ground with plainShare 1",
+  p14[0].plainGround === true && Math.abs(p14[0].plainShare - 1) < 1e-9);
+check("grass tile with dark strands is not plain ground but is not restricted either",
+  p14[2].plainGround === false && p14[2].restricted === false && p14[2].plainShare < 0.55);
+check("brown path tile is plain ground", p14[3].plainGround === true);
+var roles14 = ["grass-fill", "grass-fill", "grass-fill", "dirt-fill"];
+var idx14 = MapTiles.buildRoleIndex(roles14, makeDetails(roles14));
+var flatField14 = makePhoto(96, 96, function () { return GREEN7; });
+function runField14(cleanUp) {
+  return PhotoMap.generatePhotoMap({
+    photo: flatField14,
+    profiles: p14,
+    tileSize: ts,
+    roles: roles14,
+    roleIndex: idx14,
+    cellsW: 16,
+    seed: "1",
+    ground: "grass",
+    path: "dirt",
+    layers: "both",
+    blend: "off",
+    cleanUp: cleanUp,
+    jitter: 20
+  });
+}
+["off", "light", "strong"].forEach(function (mode) {
+  var f14 = runField14(mode);
+  var flatOnly = true, plainCount = 0;
+  for (var fi = 0; fi < f14.tiles.length; fi++) {
+    var ft = f14.tiles[fi];
+    if (ft === 2) flatOnly = false;
+    if (p14[ft].plainGround) plainCount++;
+  }
+  check("flat field with Clean up " + mode + " picks only plain ground tiles, never the dark-strand tile",
+    flatOnly && plainCount === f14.tiles.length);
+});
+
 if (fail) {
   console.log(fail + " check(s) failed.");
   process.exit(1);

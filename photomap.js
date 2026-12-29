@@ -41,6 +41,8 @@
   var ALPHA_CUT = 128;       // pixels below this alpha count as clear
   var ALPHA_MIN_FULL = 0.9;  // tiles under 90% average alpha are prop / cut-out tiles
   var DARK_TILE_LUM = 60;    // tiles under this average brightness are outline / hole tiles
+  var PLAIN_DIFF = 40;       // solid pixels within this RGB distance of the tile main colour
+  var PLAIN_SHARE = 0.55;    // share of solid pixels needed for a plain ground tile
   var EDGE_DIFF = 60;        // RGB distance over this between neighbours counts as an edge
   var DARK_LUM = 85;         // average cell brightness under this = dark line
   var DARK_FRAC = 0.2;       // or this share of very dark pixels
@@ -268,6 +270,18 @@
         var info = analyseSamples(s);
         var lowAlpha = alphaFraction < ALPHA_MIN_FULL;
         var veryDark = s.n > 0 && info.lum < DARK_TILE_LUM;
+        var mainCol = info.colours.length ? info.colours[0] : null;
+        var nearMain = 0;
+        if (mainCol) {
+          for (var pi3 = 0; pi3 < s.n; pi3++) {
+            var mdr = s.rs[pi3] - mainCol.r;
+            var mdg = s.gs[pi3] - mainCol.g;
+            var mdb = s.bs[pi3] - mainCol.b;
+            if (mdr * mdr + mdg * mdg + mdb * mdb <= PLAIN_DIFF * PLAIN_DIFF) nearMain++;
+          }
+        }
+        var plainShare = s.n ? nearMain / s.n : 0;
+        var plainGround = s.n > 0 && !lowAlpha && !veryDark && plainShare >= PLAIN_SHARE;
         profiles.push({
           index: profiles.length,
           cols: cols,
@@ -277,6 +291,8 @@
           lowAlpha: lowAlpha,
           veryDark: veryDark,
           restricted: !s.n || lowAlpha || veryDark,
+          plainShare: plainShare,
+          plainGround: plainGround,
           hasOpaque: s.n > 0,
           colours: info.colours,
           lum: info.lum,
@@ -479,7 +495,8 @@
         profile: p,
         role: role,
         edgeRole: isEdgeRole,
-        restricted: !!p.restricted
+        restricted: !!p.restricted,
+        plainGround: !!p.plainGround
       });
     }
     if (!baseAllowed.length) {
@@ -487,7 +504,7 @@
       for (i = 0; i < opts.profiles.length; i++) {
         p = opts.profiles[i];
         if (!p.hasOpaque) continue;
-        baseAllowed.push({ tileIndex: p.index, profile: p, role: "", edgeRole: false, restricted: !!p.restricted });
+        baseAllowed.push({ tileIndex: p.index, profile: p, role: "", edgeRole: false, restricted: !!p.restricted, plainGround: !!p.plainGround });
       }
       addNote("No " + ground + (layersBoth ? " or " + pathGround : "") + " tiles with pixels were found, so the photo map uses other sheet tiles.");
     }
@@ -661,25 +678,42 @@
         var allowSpecial = cinfo.nearEdge || cinfo.dark;
         var allowRestrictedCell = cinfo.allowRestricted;
         var cand = [];
-        for (i = 0; i < baseAllowed.length; i++) {
-          var b = baseAllowed[i];
-          if (b.restricted) {
-            // Clear props, holes, dark outlines: only on a matching strong side edge.
-            if (!allowRestrictedCell) continue;
-            var reqSide = tileSide[b.tileIndex];
-            if (reqSide && !(cinfo.edgeMask & reqSide)) continue;
-          } else if (!allowSpecial && b.edgeRole) {
-            continue;
-          }
-          cand.push(b);
-        }
-        if (!cand.length) {
-          // Fall back to plain tiles first: restricted tiles stay off flat ground.
+        if (!allowSpecial) {
+          // Flat cell: only plain ground tiles (no dark strands, outlines or stray marks).
           for (i = 0; i < baseAllowed.length; i++) {
-            if (!baseAllowed[i].restricted) cand.push(baseAllowed[i]);
+            var bf = baseAllowed[i];
+            if (bf.restricted || bf.edgeRole || !bf.plainGround) continue;
+            cand.push(bf);
           }
-          if (!cand.length) cand = baseAllowed;
-          usedFallback = true;
+          if (!cand.length) {
+            for (i = 0; i < baseAllowed.length; i++) {
+              if (!baseAllowed[i].restricted && !baseAllowed[i].edgeRole) cand.push(baseAllowed[i]);
+            }
+            if (!cand.length) {
+              for (i = 0; i < baseAllowed.length; i++) {
+                if (!baseAllowed[i].restricted) cand.push(baseAllowed[i]);
+              }
+            }
+            usedFallback = true;
+          }
+        } else {
+          // Edge or dark cell: edge tiles, plain tiles and the prop rule stay as before.
+          for (i = 0; i < baseAllowed.length; i++) {
+            var b = baseAllowed[i];
+            if (b.restricted) {
+              if (!allowRestrictedCell) continue;
+              var reqSide = tileSide[b.tileIndex];
+              if (reqSide && !(cinfo.edgeMask & reqSide)) continue;
+            }
+            cand.push(b);
+          }
+          if (!cand.length) {
+            for (i = 0; i < baseAllowed.length; i++) {
+              if (!baseAllowed[i].restricted) cand.push(baseAllowed[i]);
+            }
+            if (!cand.length) cand = baseAllowed;
+            usedFallback = true;
+          }
         }
         if (!cand.length) {
           tiles[cell] = 0;
@@ -705,7 +739,7 @@
       }
     }
     if (usedFallback) {
-      addNote("The tileset has no plain tiles for some cells, so those cells use another sheet tile.");
+      addNote("The tileset has no plain ground tiles for some flat cells, so those cells use another sheet tile.");
     }
 
     /* 5. Grid: 0 = ground layer, 1 = path layer, from the picked tile roles. */
@@ -782,15 +816,18 @@
 
     function closestPlainTile(colour, layer) {
       var best = -1, bestScore = Infinity;
-      for (var cj = 0; cj < plainAllowed.length; cj++) {
-        var pa = plainAllowed[cj];
-        if (layerOfTile(pa.tileIndex) !== layer) continue;
-        var prole = String(pa.role || "");
-        var isFill = prole === ground + "-fill" || prole === pathGround + "-fill";
-        var sc = (isFill ? 0 : 1000) + (colour ? scoreColours([colour], pa.profile.colours) : 0);
-        if (sc < bestScore || (sc === bestScore && (best < 0 || pa.tileIndex < best))) {
-          bestScore = sc;
-          best = pa.tileIndex;
+      for (var pass = 0; pass < 2 && best < 0; pass++) {
+        for (var cj = 0; cj < plainAllowed.length; cj++) {
+          var pa = plainAllowed[cj];
+          if (layerOfTile(pa.tileIndex) !== layer) continue;
+          if (pass === 0 && !pa.profile.plainGround) continue;
+          var prole = String(pa.role || "");
+          var isFill = prole === ground + "-fill" || prole === pathGround + "-fill";
+          var sc = (isFill ? 0 : 1000) + (colour ? scoreColours([colour], pa.profile.colours) : 0);
+          if (sc < bestScore || (sc === bestScore && (best < 0 || pa.tileIndex < best))) {
+            bestScore = sc;
+            best = pa.tileIndex;
+          }
         }
       }
       return best;
@@ -902,6 +939,7 @@
       var variants = [];
       for (i = 0; i < plainAllowed.length; i++) {
         if (plainAllowed[i].edgeRole) continue;
+        if (!plainAllowed[i].profile.plainGround) continue;
         if (String(plainAllowed[i].role || "") === ground + "-fill") variants.push(plainAllowed[i]);
       }
       if (variants.length > 1) {
