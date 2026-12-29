@@ -1,0 +1,280 @@
++) {
+        var px = x + dx, py = y + dy;
+        if (px < fr.x || px >= fr.x + fr.w || py < fr.y || py >= fr.y + fr.h) continue;
+        var i = (py * state.sheetW + px) * 4;
+        if (erase) {
+          state.pixels[i] = 0; state.pixels[i + 1] = 0; state.pixels[i + 2] = 0; state.pixels[i + 3] = 0;
+        } else {
+          state.pixels[i] = state.color.r; state.pixels[i + 1] = state.color.g;
+          state.pixels[i + 2] = state.color.b; state.pixels[i + 3] = 255;
+        }
+      }
+    }
+  }
+
+  /* Paint every pixel on the line from (x0, y0) to (x1, y1), so fast drags have no gaps. */
+  function paintLine(x0, y0, x1, y1, erase) {
+    var dx = Math.abs(x1 - x0), sx = x0 < x1 ? 1 : -1;
+    var dy = -Math.abs(y1 - y0), sy = y0 < y1 ? 1 : -1;
+    var err = dx + dy;
+    var guard = 0;
+    for (;;) {
+      paintAt(x0, y0, erase);
+      if (x0 === x1 && y0 === y1) break;
+      if (++guard > 100000) break;
+      var e2 = 2 * err;
+      if (e2 >= dy) { err += dy; x0 += sx; }
+      if (e2 <= dx) { err += dx; y0 += sy; }
+    }
+  }
+
+  function renderSheet() {
+    if (!state.loaded) return;
+    var W = state.sheetW, H = state.sheetH, px = state.pixels;
+    var z = Math.floor(Math.min(880 / W, 460 / H));
+    if (z < 1) z = 1;
+    if (z > 8) z = 8;
+    state.zoom = z;
+    var outW = W * z, outH = H * z;
+    el.canvas.width = outW;
+    el.canvas.height = outH;
+    var ctx = el.canvas.getContext("2d");
+    var img = ctx.createImageData(outW, outH);
+    var out = img.data;
+
+    var onion = onionFrames();
+    var rowBuf = new Uint8ClampedArray(outW * 4);
+    for (var y = 0; y < H; y++) {
+      for (var x = 0; x < W; x++) {
+        var si = (y * W + x) * 4, dx = x * z * 4;
+        var col = null;
+        if (onion) {
+          var of = onion[frameAtPixel(x, y)];
+          if (of) col = onionPixel(x, y, of, px, W);
+        }
+        for (var k = 0; k < z; k++) {
+          rowBuf[dx + k * 4] = col ? col[0] : px[si];
+          rowBuf[dx + k * 4 + 1] = col ? col[1] : px[si + 1];
+          rowBuf[dx + k * 4 + 2] = col ? col[2] : px[si + 2];
+          rowBuf[dx + k * 4 + 3] = col ? col[3] : px[si + 3];
+        }
+      }
+      for (var dy = 0; dy < z; dy++) out.set(rowBuf, (y * z + dy) * outW * 4);
+    }
+
+    // Frame grid lines.
+    var fwz = state.fw * z, fhz = state.fh * z;
+    for (var gy = 0; gy < outH; gy++) {
+      var onH = (gy % fhz === 0);
+      for (var gx = 0; gx < outW; gx++) {
+        if (onH || gx % fwz === 0) blendPixel(out, (gy * outW + gx) * 4, 111, 208, 140, 0.45);
+      }
+    }
+
+    // Selected frames: inner border.
+    var bt = Math.max(2, Math.min(4, z));
+    state.selected.forEach(function (fi) {
+      var fr = frameRect(fi);
+      var x0 = fr.x * z, y0 = fr.y * z, x1 = x0 + fr.w * z, y1 = y0 + fr.h * z;
+      for (var yy = y0; yy < y1; yy++) {
+        for (var xx = x0; xx < x1; xx++) {
+          if (xx - x0 < bt || x1 - 1 - xx < bt || yy - y0 < bt || y1 - 1 - yy < bt) {
+            setPixel(out, (yy * outW + xx) * 4, 111, 208, 140);
+          }
+        }
+      }
+    });
+
+    // Patch box: where it was copied from, or the box being dragged now.
+    var box = state.copyBox;
+    if (!box && state.patch) {
+      var h = state.patch.home;
+      box = { x0: h.x, y0: h.y, x1: h.x + state.patch.w - 1, y1: h.y + state.patch.h - 1 };
+    }
+    if (box) {
+      var bx0 = box.x0 * z, by0 = box.y0 * z, bx1 = (box.x1 + 1) * z, by1 = (box.y1 + 1) * z;
+      var bt2 = Math.max(1, Math.min(3, z));
+      for (var py = by0; py < by1; py++) {
+        for (var pxx = bx0; pxx < bx1; pxx++) {
+          if (pxx < 0 || py < 0 || pxx >= outW || py >= outH) continue;
+          if (pxx - bx0 < bt2 || bx1 - 1 - pxx < bt2 || py - by0 < bt2 || by1 - 1 - py < bt2) {
+            setPixel(out, (py * outW + pxx) * 4, 255, 205, 80);
+          }
+        }
+      }
+    }
+
+    ctx.putImageData(img, 0, 0);
+  }
+
+  function renderPreview() {
+    if (!state.loaded) return;
+    el.preview.innerHTML = "";
+    var patched = {};
+    state.ops.forEach(function (op) { op.frames.forEach(function (f) { patched[f] = true; }); });
+    var scores = {};
+    var weak = {};
+    if (state.findInfo) {
+      state.findInfo.results.forEach(function (r) {
+        if (r.example) return;
+        scores[r.frame] = Math.round(r.score * 100);
+        if (r.weak) weak[r.frame] = true;
+      });
+    }
+    var all = {};
+    Object.keys(patched).forEach(function (k) { all[k] = true; });
+    Object.keys(weak).forEach(function (k) { all[k] = true; });
+    var list = Object.keys(all).map(Number).sort(function (a, b) { return a - b; });
+    if (!list.length) {
+      var empty = document.createElement("span");
+      empty.className = "sf-empty";
+      empty.textContent = "No patched frames yet.";
+      el.preview.appendChild(empty);
+      return;
+    }
+    list.forEach(function (fi) {
+      var fr = frameRect(fi);
+      var z = 2;
+      if (fr.w * z > 160 || fr.h * z > 160) z = 1;
+      var wrap = document.createElement("div");
+      wrap.className = "sf-thumb" + (weak[fi] ? " is-weak" : "");
+      var c = document.createElement("canvas");
+      c.width = fr.w * z;
+      c.height = fr.h * z;
+      c.setAttribute("data-frame", String(fi + 1));
+      var ctx = c.getContext("2d");
+      var img = ctx.createImageData(fr.w * z, fr.h * z);
+      for (var y = 0; y < fr.h; y++) {
+        for (var x = 0; x < fr.w; x++) {
+          var si = ((fr.y + y) * state.sheetW + fr.x + x) * 4;
+          for (var dy = 0; dy < z; dy++) {
+            for (var dx = 0; dx < z; dx++) {
+              var di = ((y * z + dy) * fr.w * z + x * z + dx) * 4;
+              img.data[di] = state.pixels[si];
+              img.data[di + 1] = state.pixels[si + 1];
+              img.data[di + 2] = state.pixels[si + 2];
+              img.data[di + 3] = state.pixels[si + 3];
+            }
+          }
+        }
+      }
+      ctx.putImageData(img, 0, 0);
+      var label = document.createElement("span");
+      label.className = "sf-thumb-label";
+      label.textContent = "Frame " + (fi + 1);
+      wrap.appendChild(c);
+      wrap.appendChild(label);
+      if (scores[fi] !== undefined) {
+        var sc = document.createElement("span");
+        sc.className = "sf-thumb-score" + (weak[fi] ? " is-weak" : "");
+        sc.textContent = scores[fi] + "%" + (weak[fi] ? " - weak" : "");
+        wrap.appendChild(sc);
+      }
+      el.preview.appendChild(wrap);
+    });
+  }
+
+  function renderSelectionNote() {
+    var list = state.selected.slice().sort(function (a, b) { return a - b; });
+    var text = list.length === 0 ? "No frame selected." :
+      list.length === 1 ? "Selected: frame " + (list[0] + 1) + "." :
+      "Selected " + list.length + " frames: " + list.map(function (f) { return f + 1; }).join(", ") + ".";
+    if (state.patch) {
+      text += " Patch ready: " + state.patch.w + " x " + state.patch.h + " px (from frame " + (state.patch.home.frame + 1) + ").";
+    }
+    el.selNote.textContent = text;
+  }
+
+  function renderToolNote() {
+    var t = state.tool;
+    var text;
+    if (t === "select") text = "Select frames: click a frame or drag over several frames.";
+    else if (t === "copy") text = "Copy patch: drag a box on one frame to take that part (for example a new face, arm or weapon).";
+    else if (t === "draw") text = "Draw: click and drag on a frame to paint with the pencil colour. Pick a colour from the sheet palette or type a hex value. Brush size is 1 or 2 px.";
+    else if (t === "erase") text = "Eraser: click and drag on a frame to clear pixels to transparent. Brush size is 1 or 2 px.";
+    else text = state.patch
+      ? "Paste patch: click on a selected frame where the patch top-left should go. It is painted on all selected frames. Arrow keys or the x/y boxes nudge the last patch by 1 px."
+      : "Paste patch: first copy a patch with the Copy patch tool.";
+    el.toolNote.textContent = text;
+  }
+
+  function renderButtons() {
+    el.undo.disabled = state.ops.length === 0;
+    if (el.redo) el.redo.disabled = state.redo.length === 0;
+    Array.prototype.forEach.call(el.toolBtns, function (b) {
+      var on = b.getAttribute("data-sf-tool") === state.tool;
+      b.classList.toggle("is-active", on);
+      b.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+  }
+
+  function renderAll() {
+    renderSheet();
+    renderPreview();
+    renderSelectionNote();
+    renderToolNote();
+    renderButtons();
+  }
+
+  function setTool(name) {
+    if (name !== "select" && name !== "copy" && name !== "paste" && name !== "draw" && name !== "erase") return;
+    state.tool = name;
+    state.copyBox = null;
+    state.drag = null;
+    renderToolNote();
+    renderButtons();
+    renderSheet();
+  }
+
+  /* ---------- pointer events on the sheet ---------- */
+
+  function imagePos(e) {
+    var rect = el.canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    var fx = (e.clientX - rect.left) / rect.width;
+    var fy = (e.clientY - rect.top) / rect.height;
+    var x = Math.floor(fx * state.sheetW);
+    var y = Math.floor(fy * state.sheetH);
+    x = Math.max(0, Math.min(state.sheetW - 1, x));
+    y = Math.max(0, Math.min(state.sheetH - 1, y));
+    return { x: x, y: y, fx: fx, fy: fy };
+  }
+
+  function frameAt(x, y) {
+    var c = Math.floor(x / state.fw), r = Math.floor(y / state.fh);
+    if (c < 0 || c >= state.cols || r < 0 || r >= state.rows) return -1;
+    return r * state.cols + c;
+  }
+
+  function framesInRange(a, b) {
+    var ac = a % state.cols, ar = Math.floor(a / state.cols);
+    var bc = b % state.cols, br = Math.floor(b / state.cols);
+    var c0 = Math.min(ac, bc), c1 = Math.max(ac, bc);
+    var r0 = Math.min(ar, br), r1 = Math.max(ar, br);
+    var out = [];
+    for (var r = r0; r <= r1; r++) for (var c = c0; c <= c1; c++) out.push(r * state.cols + c);
+    return out;
+  }
+
+  /*
+   * Paint the patch inside one frame at frame-local (px, py).
+   * With match = true, the patch colours are shifted by one whole-number
+   * brightness offset so the patch mean brightness sits on the brightness of
+   * the frame area it covers (measured before this stamp).
+   */
+  function stampOnFrame(frameIndex, px, py, patch, match) {
+    var fr = frameRect(frameIndex);
+    var shift = match ? Core.colourShift(state.pixels, state.sheetW, state.sheetH, fr, px, py, patch) : 0;
+    var wrote = 0;
+    for (var row = 0; row < patch.h; row++) {
+      var fy = fr.y + py + row;
+      if (fy < fr.y || fy >= fr.y + fr.h) continue;
+      for (var col = 0; col < patch.w; col++) {
+        var fx = fr.x + px + col;
+        if (fx < fr.x || fx >= fr.x + fr.w) continue;
+        var si = (row * patch.w + col) * 4;
+        if (patch.pixels[si + 3] === 0) continue;
+        var di = (fy * state.sheetW + fx) * 4;
+        state.pixels[di] = shift ? Core.clampByte(patch.pixels[si] + shift) : patch.pixels[si];
+        state.pixels[di + 1] = shift ? Core.clampByte(patch.pixels[si + 1] + shift) : patch.pixels[si + 1];
+        state.pixels
