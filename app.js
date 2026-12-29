@@ -1,0 +1,1576 @@
+/* PixelSmith - step 2: app shell, tileset load, seeded map generator. */
+(function () {
+  "use strict";
+
+  var TILE_CANDIDATES = [8, 16, 24, 32, 48, 64, 96, 128];
+  var FALLBACK_TILE = 16;
+
+  var MapGen = window.PixelSmithMap;
+  var Sort = window.PixelSmithSort;
+  var MapTiles = window.PixelSmithMapTiles;
+  var TileExport = window.PixelSmithTileExport;
+
+  var state = {
+    image: null,
+    fileName: "",
+    fileBytes: null,  // the uploaded PNG bytes, kept for the Tiled export zip
+    candidates: [],
+    tileSize: 0,
+    detected: 0,
+    cols: 0,
+    rows: 0,
+    sheet: null,      // ImageData of the whole tileset, kept for map and sort
+    sheetSrc: null,   // Uint32Array view of the sheet pixels
+    sheetHash: 0,
+    brush: { tool: "dirt", size: 1 },
+    sort: null,       // { key, ts, roles, selected, els }
+    runs: [],         // { seed, map, canvas, panel }
+    runCount: 0
+  };
+
+  /* ---------- Tabs ---------- */
+
+  var tabs = document.querySelectorAll(".tab");
+  var panels = {
+    map: document.getElementById("panel-map"),
+    sprite: document.getElementById("panel-sprite")
+  };
+
+  tabs.forEach(function (tab) {
+    tab.addEventListener("click", function () {
+      var name = tab.getAttribute("data-tab");
+      tabs.forEach(function (t) {
+        var active = t === tab;
+        t.classList.toggle("is-active", active);
+        t.setAttribute("aria-selected", active ? "true" : "false");
+      });
+      Object.keys(panels).forEach(function (key) {
+        var p = panels[key];
+        var active = key === name;
+        p.classList.toggle("is-active", active);
+        p.hidden = !active;
+      });
+      if (name === "map") layoutMaps();
+    });
+  });
+
+  /* ---------- Drop zone and file input ---------- */
+
+  var dropzone = document.getElementById("dropzone");
+  var fileInput = document.getElementById("file-input");
+  var messageEl = document.getElementById("message");
+
+  dropzone.addEventListener("click", function () {
+    fileInput.click();
+  });
+  dropzone.addEventListener("keydown", function (e) {
+    if (e.key === "Enter" || e.key === " ") {
+      e.preventDefault();
+      fileInput.click();
+    }
+  });
+  fileInput.addEventListener("change", function () {
+    if (fileInput.files && fileInput.files[0]) {
+      loadFile(fileInput.files[0]);
+    }
+    fileInput.value = "";
+  });
+
+  ["dragenter", "dragover"].forEach(function (type) {
+    dropzone.addEventListener(type, function (e) {
+      e.preventDefault();
+      dropzone.classList.add("is-drag");
+    });
+  });
+  ["dragleave", "dragend"].forEach(function (type) {
+    dropzone.addEventListener(type, function () {
+      dropzone.classList.remove("is-drag");
+    });
+  });
+  dropzone.addEventListener("drop", function (e) {
+    e.preventDefault();
+    dropzone.classList.remove("is-drag");
+    var file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
+    if (file) loadFile(file);
+  });
+
+  /* Also accept a drop anywhere on the window, so a miss does nothing bad. */
+  window.addEventListener("dragover", function (e) { e.preventDefault(); });
+  window.addEventListener("drop", function (e) { e.preventDefault(); });
+
+  /* ---------- Load ---------- */
+
+  function setMessage(el, text, kind) {
+    el.textContent = text || "";
+    el.classList.remove("is-error", "is-ok");
+    if (kind === "error") el.classList.add("is-error");
+    if (kind === "ok") el.classList.add("is-ok");
+  }
+
+  function loadFile(file) {
+    if (!file.type || file.type.indexOf("image/") !== 0) {
+      setMessage(messageEl, "That file is not an image. Please drop a .png file.", "error");
+      return;
+    }
+    if (file.type !== "image/png") {
+      setMessage(messageEl, "This is not a PNG. PixelSmith expects a .png tileset, but will try it anyway.");
+    } else {
+      setMessage(messageEl, "");
+    }
+
+    state.fileBytes = null;
+    readFileBytes(file, function (bytes) { state.fileBytes = bytes; });
+
+    var url = URL.createObjectURL(file);
+    var img = new Image();
+    img.onload = function () {
+      URL.revokeObjectURL(url);
+      if (!img.naturalWidth || !img.naturalHeight) {
+        setMessage(messageEl, "Could not read the image size.", "error");
+        return;
+      }
+      if (img.naturalWidth > 8192 || img.naturalHeight > 8192) {
+        setMessage(messageEl, "This image is too big. Use a tileset no bigger than 8192 x 8192.", "error");
+        return;
+      }
+      state.image = img;
+      state.fileName = file.name || "tileset";
+      state.runs = [];
+      state.runCount = 0;
+      runsGrid.innerHTML = "";
+      analyzeAndShow();
+    };
+    img.onerror = function () {
+      URL.revokeObjectURL(url);
+      setMessage(messageEl, "Could not open that image.", "error");
+    };
+    img.src = url;
+  }
+
+  function readFileBytes(file, done) {
+    try {
+      if (file && typeof file.arrayBuffer === "function") {
+        file.arrayBuffer().then(function (buf) { done(new Uint8Array(buf)); }, function () { done(null); });
+      } else if (typeof FileReader !== "undefined") {
+        var fr = new FileReader();
+        fr.onload = function () { done(new Uint8Array(fr.result)); };
+        fr.onerror = function () { done(null); };
+        fr.readAsArrayBuffer(file);
+      } else {
+        done(null);
+      }
+    } catch (err) {
+      done(null);
+    }
+  }
+
+  /* ---------- Tile size detection ---------- */
+
+  function readPixels(img) {
+    var c = document.createElement("canvas");
+    c.width = img.naturalWidth;
+    c.height = img.naturalHeight;
+    var ctx = c.getContext("2d", { willReadFrequently: true });
+    ctx.clearRect(0, 0, c.width, c.height);
+    ctx.drawImage(img, 0, 0);
+    return ctx.getImageData(0, 0, c.width, c.height);
+  }
+
+  /*
+   * Tiles usually do not continue across a grid line: colors change sharply
+   * where one tile ends and the next starts. So we measure the color change
+   * on each pixel column and row, then see which tile size puts its grid
+   * lines on the strongest changes.
+   */
+  function detectTileSize(data, width, height) {
+    var vDiff = new Float64Array(width + 1);   // change across column x (between x-1 and x)
+    var hDiff = new Float64Array(height + 1);  // change across row y (between y-1 and y)
+
+    for (var y = 1; y < height; y++) {
+      for (var x = 1; x < width; x++) {
+        var i = (y * width + x) * 4;
+        var iLeft = i - 4;
+        var iUp = i - width * 4;
+        vDiff[x] += colorDiff(data, i, iLeft);
+        hDiff[y] += colorDiff(data, i, iUp);
+      }
+    }
+    for (var x2 = 1; x2 < width; x2++) vDiff[x2] /= (height - 1);
+    for (var y2 = 1; y2 < height; y2++) hDiff[y2] /= (width - 1);
+
+    var candidates = [];
+    for (var ci = 0; ci < TILE_CANDIDATES.length; ci++) {
+      var size = TILE_CANDIDATES[ci];
+      if (size > width || size > height) continue;
+      if (width % size !== 0 || height % size !== 0) continue;
+
+      var xLine = gridLineMask(width, size);
+      var yLine = gridLineMask(height, size);
+
+      var onSum = 0, onCount = 0;
+      var offSum = 0, offCount = 0;
+
+      // A tile border can be 1 or 2 px thick, so allow +-1 px around each line.
+      // Columns beside a line count as "on" the line, not as background.
+      for (var x3 = 1; x3 < width; x3++) {
+        if (xLine[x3]) { onSum += Math.max(vDiff[x3], nearDiff(vDiff, x3, width)); onCount++; }
+        else if (!xLine[x3 - 1] && !xLine[x3 + 1]) { offSum += vDiff[x3]; offCount++; }
+      }
+      for (var y3 = 1; y3 < height; y3++) {
+        if (yLine[y3]) { onSum += Math.max(hDiff[y3], nearDiff(hDiff, y3, height)); onCount++; }
+        else if (!yLine[y3 - 1] && !yLine[y3 + 1]) { offSum += hDiff[y3]; offCount++; }
+      }
+
+      var on = onCount ? onSum / onCount : 0;
+      var off = offCount ? offSum / offCount : 0;
+      var score = on / (off + 0.5);
+
+      candidates.push({
+        size: size,
+        score: score,
+        cols: width / size,
+        rows: height / size
+      });
+    }
+
+    candidates.sort(function (a, b) {
+      if (Math.abs(b.score - a.score) > 0.02) return b.score - a.score;
+      return b.size - a.size;
+    });
+
+    return candidates;
+  }
+
+  function gridLineMask(length, size) {
+    var mask = new Uint8Array(length + 1);
+    for (var p = size; p < length; p += size) mask[p] = 1;
+    return mask;
+  }
+
+  function nearDiff(diff, p, length) {
+    // Also look at the two lines just beside the grid line, so thick tile
+    // borders still count.
+    // p itself is handled by the caller; check p+1 and p-1.
+    return Math.max(
+      p + 1 < length ? diff[p + 1] : 0,
+      p - 1 >= 1 ? diff[p - 1] : 0
+    );
+  }
+
+  function colorDiff(data, a, b) {
+    var dr = data[a] - data[b];
+    var dg = data[a + 1] - data[b + 1];
+    var db = data[a + 2] - data[b + 2];
+    var da = data[a + 3] - data[b + 3];
+    return (Math.abs(dr) + Math.abs(dg) + Math.abs(db) + Math.abs(da)) / 4;
+  }
+
+  function fallbackTileSize(width, height) {
+    var best = 1;
+    for (var s = 1; s <= Math.min(width, height, 64); s++) {
+      if (width % s === 0 && height % s === 0) best = s;
+    }
+    if (best >= 8) return best;
+    if (width % FALLBACK_TILE === 0 && height % FALLBACK_TILE === 0) return FALLBACK_TILE;
+    return best;
+  }
+
+  /* ---------- Analyze and show ---------- */
+
+  function analyzeAndShow() {
+    var img = state.image;
+    var w = img.naturalWidth;
+    var h = img.naturalHeight;
+    var imageData;
+    try {
+      imageData = readPixels(img);
+    } catch (err) {
+      setMessage(messageEl, "Could not read the image pixels. The browser blocked it.", "error");
+      return;
+    }
+    state.sheet = imageData;
+    state.sheetSrc = null;
+    state.sheetW = w;
+    state.sheetHash = hashPixels(imageData.data);
+
+    var candidates = detectTileSize(imageData.data, w, h);
+    state.candidates = candidates;
+
+    var best = candidates.length ? candidates[0] : null;
+    var detected = best && best.score >= 1.25 ? best.size : fallbackTileSize(w, h);
+    state.detected = detected;
+    state.tileSize = detected;
+
+    buildSizeSelect(state.image.naturalWidth, state.image.naturalHeight, candidates, detected);
+    renderResult(detected);
+    showMapSection();
+  }
+
+  function buildSizeSelect(w, h, candidates, detected) {
+    var select = document.getElementById("tile-size");
+    select.innerHTML = "";
+
+    var sizes = candidates.map(function (c) { return c.size; });
+    if (sizes.indexOf(detected) === -1) sizes.push(detected);
+
+    // Allow common sizes that fit the image, even if detection skipped them.
+    TILE_CANDIDATES.forEach(function (s) {
+      if (sizes.indexOf(s) === -1 && w % s === 0 && h % s === 0) sizes.push(s);
+    });
+    sizes.sort(function (a, b) { return a - b; });
+
+    sizes.forEach(function (s) {
+      var opt = document.createElement("option");
+      opt.value = String(s);
+      opt.textContent = s + " px";
+      if (s === detected) opt.selected = true;
+      select.appendChild(opt);
+    });
+
+    select.onchange = function () {
+      var size = parseInt(select.value, 10);
+      if (!size) return;
+      state.tileSize = size;
+      renderResult(size);
+      renderMaps();
+    };
+  }
+
+  function renderResult(size) {
+    var img = state.image;
+    var w = img.naturalWidth;
+    var h = img.naturalHeight;
+    var cols = Math.floor(w / size);
+    var rows = Math.floor(h / size);
+    var count = cols * rows;
+    state.cols = cols;
+    state.rows = rows;
+
+    document.getElementById("stat-file").textContent = state.fileName;
+    document.getElementById("stat-size").textContent = w + " x " + h + " px";
+    document.getElementById("stat-count").textContent = count + " tiles (" + cols + " x " + rows + ")";
+
+    var note = "";
+    if (size === state.detected) {
+      note = "Tile size " + size + " px was found automatically.";
+    } else {
+      note = "Tile size set by hand to " + size + " px." + (size % state.detected === 0 ? "" : " Some pixels at the right or bottom edge are left out.");
+    }
+    if (w % size !== 0 || h % size !== 0) {
+      note += " The image does not divide evenly, so " + (w % size) + " x " + (h % size) + " px are left out.";
+    }
+    document.getElementById("tile-note").textContent = note;
+
+    drawTiles(img, size, cols, rows);
+    document.getElementById("result").hidden = false;
+    setupSort();
+  }
+
+  /* ---------- Draw tile grid ---------- */
+
+  function drawTiles(img, size, cols, rows) {
+    var canvas = document.getElementById("tile-canvas");
+    var zoom = size <= 16 ? 4 : size <= 32 ? 3 : 2;
+    var pad = 4;
+    var cell = size * zoom;
+    var step = cell + pad;
+
+    canvas.width = cols * step + pad;
+    canvas.height = rows * step + pad;
+    canvas.style.width = canvas.width + "px";
+    canvas.style.height = canvas.height + "px";
+
+    var ctx = canvas.getContext("2d");
+    ctx.imageSmoothingEnabled = false;
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+
+    // Checkerboard under each tile, so transparent pixels are easy to see.
+    for (var r = 0; r < rows; r++) {
+      for (var c = 0; c < cols; c++) {
+        var x = pad + c * step;
+        var y = pad + r * step;
+        drawChecker(ctx, x, y, cell, Math.max(4, zoom * 2));
+        ctx.drawImage(img, c * size, r * size, size, size, x, y, size * zoom, size * zoom);
+      }
+    }
+  }
+
+  function drawChecker(ctx, x, y, size, sq) {
+    var light = "#3a3f4f";
+    var dark = "#2b2f3c";
+    for (var yy = 0; yy < size; yy += sq) {
+      for (var xx = 0; xx < size; xx += sq) {
+        ctx.fillStyle = ((xx / sq + yy / sq) % 2 === 0) ? light : dark;
+        ctx.fillRect(x + xx, y + yy, Math.min(sq, size - xx), Math.min(sq, size - yy));
+      }
+    }
+  }
+
+  /* ---------- Tile sort panel ---------- */
+
+  var sortSection = document.getElementById("sort-section");
+  var sortNote = document.getElementById("sort-note");
+  var sortGroupsEl = document.getElementById("sort-groups");
+  var moveBar = document.getElementById("move-bar");
+  var autoSortBtn = document.getElementById("auto-sort");
+  var labelSection = document.getElementById("label-section");
+  var labelWrap = document.getElementById("label-wrap");
+  var labelCanvas = document.getElementById("label-canvas");
+  var labelBoxesEl = document.getElementById("label-boxes");
+  var labelBar = document.getElementById("label-bar");
+  var labelToolBtn = document.getElementById("label-tool");
+  var labelDrag = null;
+  var SORT_STORE_PREFIX = "pixelsmith.sort.v1:";
+
+  function hashPixels(data) {
+    var h = 2166136261 >>> 0;
+    for (var i = 0; i < data.length; i++) {
+      h ^= data[i];
+      h = Math.imul(h, 16777619);
+    }
+    return h >>> 0;
+  }
+
+  function sortKeyForCurrentSheet() {
+    return SORT_STORE_PREFIX + state.sheet.width + "x" + state.sheet.height + ":" + state.tileSize + ":" + state.sheetHash.toString(16);
+  }
+
+  function sanitizeLabels(raw, cols, rows) {
+    if (!Array.isArray(raw)) return [];
+    var out = [];
+    raw.forEach(function (b) {
+      if (!b || typeof b !== "object") return;
+      if (Sort.GROUP_IDS.indexOf(b.group) === -1) return;
+      var x = Math.floor(Number(b.x)), y = Math.floor(Number(b.y));
+      var w = Math.floor(Number(b.w)), h = Math.floor(Number(b.h));
+      if (!isFinite(x) || !isFinite(y) || !isFinite(w) || !isFinite(h) || w < 1 || h < 1) return;
+      var x0 = Math.max(0, Math.min(cols - 1, x));
+      var y0 = Math.max(0, Math.min(rows - 1, y));
+      var x1 = Math.max(x0, Math.min(cols - 1, x + w - 1));
+      var y1 = Math.max(y0, Math.min(rows - 1, y + h - 1));
+      out.push({ x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1, group: b.group });
+    });
+    return out;
+  }
+
+  function loadSavedSort(key, count, cols, rows) {
+    try {
+      var raw = window.localStorage.getItem(key);
+      if (!raw) return null;
+      var obj = JSON.parse(raw);
+      if (!obj || !Array.isArray(obj.roles) || obj.roles.length !== count) return null;
+      for (var i = 0; i < count; i++) {
+        if (Sort.GROUP_IDS.indexOf(obj.roles[i]) === -1) return null;
+      }
+      return { roles: obj.roles, labels: sanitizeLabels(obj.labels, cols, rows) };
+    } catch (err) {
+      return null;
+    }
+  }
+
+  function saveSort() {
+    if (!state.sort) return false;
+    try {
+      var labels = state.sort.labels.map(function (b) {
+        return { x: b.x, y: b.y, w: b.w, h: b.h, group: b.group };
+      });
+      window.localStorage.setItem(state.sort.key, JSON.stringify({ v: 2, roles: state.sort.roles, labels: labels }));
+      return true;
+    } catch (err) {
+      return false;
+    }
+  }
+
+  function setupSort() {
+    if (!state.sheet) return;
+    var ts = state.tileSize;
+    var cols = state.cols, rows = state.rows;
+    var count = cols * rows;
+    var key = sortKeyForCurrentSheet();
+    var auto = Sort.autoSortTiles(state.sheet.data, state.sheet.width, state.sheet.height, ts);
+    var saved = loadSavedSort(key, count, cols, rows);
+
+    var labels = [];
+    var roles;
+    if (saved) {
+      saved.labels.forEach(function (b, i) {
+        labels.push({ id: i + 1, x: b.x, y: b.y, w: b.w, h: b.h, group: b.group });
+      });
+      roles = saved.roles.slice();
+      if (labels.length) roles = Sort.applyLabels(roles, cols, rows, labels);
+    } else {
+      roles = auto.roles.slice();
+    }
+
+    state.sort = {
+      key: key,
+      ts: ts,
+      cols: cols,
+      rows: rows,
+      autoRoles: auto.roles.slice(),
+      autoDetails: auto.details,
+      roles: roles,
+      labels: labels,
+      nextBoxId: labels.length + 1,
+      selectedBoxId: null,
+      pendingBox: null,
+      selected: -1,
+      els: [],
+      toolOn: true
+    };
+    labelDrag = null;
+
+    sortSection.hidden = false;
+    labelSection.hidden = false;
+    labelToolBtn.setAttribute("aria-pressed", "true");
+    labelToolBtn.textContent = "Label tiles: on";
+    labelToolBtn.classList.remove("is-off");
+    labelBoxesEl.classList.add("is-tool-on");
+
+    setMessage(sortNote, saved ? "Loaded your saved sort for this tileset." : "Sorted " + count + " tiles automatically.", saved ? "ok" : "");
+    renderLabelSheet();
+    renderLabelBoxes();
+    renderLabelBar();
+    renderSortPanel();
+  }
+
+  function groupLabel(id) {
+    for (var i = 0; i < Sort.GROUPS.length; i++) {
+      if (Sort.GROUPS[i].id === id) return Sort.GROUPS[i].label;
+    }
+    return id;
+  }
+
+  /* ---------- Label tiles: sheet with grid, drag boxes, name them ---------- */
+
+  function renderLabelSheet() {
+    if (!state.sheet || !state.sort) return;
+    var sheetW = state.sheet.width, sheetH = state.sheet.height;
+    var ts = state.sort.ts;
+    var availW = Math.max(240, labelWrap.clientWidth || 900);
+    var maxH = 460;
+    var zoom = Math.floor(Math.min(availW / sheetW, maxH / sheetH));
+    if (zoom < 1) zoom = 1;
+    if (zoom > 12) zoom = 12;
+    var cw = sheetW * zoom, ch = sheetH * zoom;
+
+    labelCanvas.width = cw;
+    labelCanvas.height = ch;
+    labelCanvas.style.width = cw <= availW ? cw + "px" : "100%";
+
+    var ctx = labelCanvas.getContext("2d");
+    ctx.imageSmoothingEnabled = false;
+    ctx.clearRect(0, 0, cw, ch);
+    ctx.drawImage(state.image, 0, 0, sheetW, sheetH, 0, 0, cw, ch);
+
+    // Tile grid lines.
+    var cols = state.sort.cols, rows = state.sort.rows;
+    var stepX = ts * zoom, stepY = ts * zoom;
+    ctx.fillStyle = "rgba(255,255,255,0.32)";
+    for (var c = 1; c < cols; c++) ctx.fillRect(Math.round(c * stepX), 0, 1, ch);
+    for (var r = 1; r < rows; r++) ctx.fillRect(0, Math.round(r * stepY), cw, 1);
+    ctx.fillStyle = "rgba(255,255,255,0.5)";
+    ctx.fillRect(0, 0, cw, 1);
+    ctx.fillRect(0, ch - 1, cw, 1);
+    ctx.fillRect(0, 0, 1, ch);
+    ctx.fillRect(cw - 1, 0, 1, ch);
+  }
+
+  function boxStyle(el, box) {
+    var cols = state.sort.cols, rows = state.sort.rows;
+    el.style.left = (box.x / cols * 100) + "%";
+    el.style.top = (box.y / rows * 100) + "%";
+    el.style.width = (box.w / cols * 100) + "%";
+    el.style.height = (box.h / rows * 100) + "%";
+  }
+
+  function renderLabelBoxes() {
+    if (!state.sort) return;
+    labelBoxesEl.innerHTML = "";
+
+    state.sort.labels.forEach(function (box) {
+      var div = document.createElement("div");
+      div.className = "label-box" + (state.sort.selectedBoxId === box.id ? " is-selected" : "");
+      div.setAttribute("data-id", String(box.id));
+      div.setAttribute("data-group", box.group);
+      boxStyle(div, box);
+      var tag = document.createElement("span");
+      tag.className = "label-tag";
+      tag.textContent = groupLabel(box.group);
+      div.appendChild(tag);
+      labelBoxesEl.appendChild(div);
+    });
+
+    if (state.sort.pendingBox) {
+      var pd = document.createElement("div");
+      pd.className = "label-box is-pending";
+      boxStyle(pd, state.sort.pendingBox);
+      var pt = document.createElement("span");
+      pt.className = "label-tag";
+      pt.textContent = "New box";
+      pd.appendChild(pt);
+      labelBoxesEl.appendChild(pd);
+    }
+
+    if (labelDrag && labelDrag.moved && labelDrag.box) {
+      var dd = document.createElement("div");
+      dd.className = "label-box is-preview";
+      boxStyle(dd, labelDrag.box);
+      labelBoxesEl.appendChild(dd);
+    }
+  }
+
+  function cellFromEvent(e) {
+    var rect = labelBoxesEl.getBoundingClientRect();
+    var cols = state.sort.cols, rows = state.sort.rows;
+    var fx = (e.clientX - rect.left) / rect.width;
+    var fy = (e.clientY - rect.top) / rect.height;
+    return {
+      cx: Math.max(0, Math.min(cols - 1, Math.floor(fx * cols))),
+      cy: Math.max(0, Math.min(rows - 1, Math.floor(fy * rows)))
+    };
+  }
+
+  function cellsToBox(a, b) {
+    return {
+      x: Math.min(a.cx, b.cx),
+      y: Math.min(a.cy, b.cy),
+      w: Math.abs(a.cx - b.cx) + 1,
+      h: Math.abs(a.cy - b.cy) + 1
+    };
+  }
+
+  labelBoxesEl.addEventListener("pointerdown", function (e) {
+    if (!state.sort) return;
+    if (e.pointerType === "mouse" && e.button !== 0) return;
+    var el = e.target && e.target.closest ? e.target.closest(".label-box") : null;
+    var boxId = el && el.hasAttribute("data-id") ? Number(el.getAttribute("data-id")) : null;
+    labelDrag = {
+      startX: e.clientX,
+      startY: e.clientY,
+      startCell: cellFromEvent(e),
+      box: null,
+      moved: false,
+      boxId: boxId
+    };
+    try { labelBoxesEl.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+    e.preventDefault();
+  });
+
+  labelBoxesEl.addEventListener("pointermove", function (e) {
+    if (!labelDrag || !state.sort) return;
+    var dx = e.clientX - labelDrag.startX;
+    var dy = e.clientY - labelDrag.startY;
+    if (!labelDrag.moved && dx * dx + dy * dy > 30) labelDrag.moved = true;
+    if (labelDrag.moved && state.sort.toolOn) {
+      labelDrag.box = cellsToBox(labelDrag.startCell, cellFromEvent(e));
+      renderLabelBoxes();
+    }
+  });
+
+  function endLabelDrag() {
+    if (!labelDrag || !state.sort) return;
+    var d = labelDrag;
+    labelDrag = null;
+    if (d.moved && state.sort.toolOn && d.box) {
+      state.sort.pendingBox = d.box;
+      state.sort.selectedBoxId = null;
+    } else if (d.boxId !== null) {
+      state.sort.selectedBoxId = state.sort.selectedBoxId === d.boxId ? null : d.boxId;
+      state.sort.pendingBox = null;
+    } else {
+      state.sort.selectedBoxId = null;
+      state.sort.pendingBox = null;
+    }
+    renderLabelBoxes();
+    renderLabelBar();
+  }
+
+  labelBoxesEl.addEventListener("pointerup", endLabelDrag);
+  labelBoxesEl.addEventListener("pointercancel", function () {
+    labelDrag = null;
+    renderLabelBoxes();
+  });
+
+  function findLabel(id) {
+    if (!state.sort) return null;
+    for (var i = 0; i < state.sort.labels.length; i++) {
+      if (state.sort.labels[i].id === id) return state.sort.labels[i];
+    }
+    return null;
+  }
+
+  function renderLabelBar() {
+    labelBar.innerHTML = "";
+    if (!state.sort) { labelBar.hidden = true; return; }
+    var pending = state.sort.pendingBox;
+    var sel = state.sort.selectedBoxId !== null ? findLabel(state.sort.selectedBoxId) : null;
+    if (!pending && !sel) {
+      labelBar.hidden = true;
+      return;
+    }
+    labelBar.hidden = false;
+
+    var label = document.createElement("span");
+    label.className = "move-label";
+    labelBar.appendChild(label);
+
+    if (pending) {
+      label.textContent = "Name this box (" + pending.w + " x " + pending.h + " tiles):";
+      Sort.GROUPS.forEach(function (group) {
+        var b = document.createElement("button");
+        b.type = "button";
+        b.className = "btn-move";
+        b.textContent = group.label;
+        b.setAttribute("data-label-group", group.id);
+        b.addEventListener("click", function () { addLabel(pending, group.id); });
+        labelBar.appendChild(b);
+      });
+      var cancel = document.createElement("button");
+      cancel.type = "button";
+      cancel.className = "btn-move btn-cancel";
+      cancel.textContent = "Cancel";
+      cancel.addEventListener("click", function () {
+        state.sort.pendingBox = null;
+        renderLabelBoxes();
+        renderLabelBar();
+      });
+      labelBar.appendChild(cancel);
+      return;
+    }
+
+    label.textContent = "Box: " + groupLabel(sel.group) + " (" + sel.w + " x " + sel.h + " tiles). Rename or delete:";
+    Sort.GROUPS.forEach(function (group) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "btn-move";
+      b.textContent = group.label;
+      b.setAttribute("data-label-group", group.id);
+      if (group.id === sel.group) b.disabled = true;
+      b.addEventListener("click", function () { renameLabel(sel.id, group.id); });
+      labelBar.appendChild(b);
+    });
+    var del = document.createElement("button");
+    del.type = "button";
+    del.className = "btn-move btn-delete";
+    del.textContent = "Delete box";
+    del.setAttribute("data-action", "delete");
+    del.addEventListener("click", function () { deleteLabel(sel.id); });
+    labelBar.appendChild(del);
+    var cancel2 = document.createElement("button");
+    cancel2.type = "button";
+    cancel2.className = "btn-move btn-cancel";
+    cancel2.textContent = "Cancel";
+    cancel2.addEventListener("click", function () {
+      state.sort.selectedBoxId = null;
+      renderLabelBoxes();
+      renderLabelBar();
+    });
+    labelBar.appendChild(cancel2);
+  }
+
+  /* Rebuild roles from auto sort plus the labeled boxes, then save. */
+  function applyLabelsAndSave(noteText) {
+    state.sort.roles = Sort.applyLabels(state.sort.autoRoles.slice(), state.sort.cols, state.sort.rows, state.sort.labels);
+    state.sort.selected = -1;
+    var saved = saveSort();
+    setMessage(sortNote, noteText + (saved ? " Saved." : " This browser did not let PixelSmith save it."), saved ? "ok" : "error");
+    renderLabelBoxes();
+    renderLabelBar();
+    renderSortPanel();
+    renderMaps();
+  }
+
+  function addLabel(box, groupId) {
+    var b = { id: state.sort.nextBoxId++, x: box.x, y: box.y, w: box.w, h: box.h, group: groupId };
+    state.sort.labels.push(b);
+    state.sort.pendingBox = null;
+    state.sort.selectedBoxId = null;
+    var n = b.w * b.h;
+    applyLabelsAndSave("Labeled " + n + (n === 1 ? " tile" : " tiles") + " as " + groupLabel(groupId) + ".");
+  }
+
+  function renameLabel(id, groupId) {
+    var box = findLabel(id);
+    if (!box) return;
+    box.group = groupId;
+    applyLabelsAndSave("Renamed the box to " + groupLabel(groupId) + ".");
+  }
+
+  function deleteLabel(id) {
+    state.sort.labels = state.sort.labels.filter(function (b) { return b.id !== id; });
+    state.sort.selectedBoxId = null;
+    applyLabelsAndSave("Deleted the box. Those tiles are auto sorted again.");
+  }
+
+  labelToolBtn.addEventListener("click", function () {
+    if (!state.sort) return;
+    state.sort.toolOn = !state.sort.toolOn;
+    labelToolBtn.setAttribute("aria-pressed", String(state.sort.toolOn));
+    labelToolBtn.textContent = "Label tiles: " + (state.sort.toolOn ? "on" : "off");
+    labelToolBtn.classList.toggle("is-off", !state.sort.toolOn);
+    labelBoxesEl.classList.toggle("is-tool-on", state.sort.toolOn);
+    if (!state.sort.toolOn) {
+      state.sort.pendingBox = null;
+      labelDrag = null;
+      renderLabelBoxes();
+      renderLabelBar();
+    }
+  });
+
+  document.addEventListener("keydown", function (e) {
+    if (e.key !== "Escape" || !state.sort) return;
+    if (state.sort.pendingBox || state.sort.selectedBoxId !== null) {
+      state.sort.pendingBox = null;
+      state.sort.selectedBoxId = null;
+      labelDrag = null;
+      renderLabelBoxes();
+      renderLabelBar();
+    }
+  });
+
+  function renderSortPanel() {
+    if (!state.sort) return;
+    sortGroupsEl.innerHTML = "";
+    state.sort.els = [];
+
+    var roles = state.sort.roles;
+    var ts = state.sort.ts;
+    var cols = state.cols;
+
+    Sort.GROUPS.forEach(function (group) {
+      var indices = [];
+      for (var i = 0; i < roles.length; i++) {
+        if (roles[i] === group.id) indices.push(i);
+      }
+
+      var block = document.createElement("div");
+      block.className = "sort-group";
+
+      var head = document.createElement("div");
+      head.className = "sort-group-head";
+      var name = document.createElement("span");
+      name.className = "sort-group-name";
+      name.textContent = group.label;
+      var countEl = document.createElement("span");
+      countEl.className = "sort-count";
+      countEl.textContent = String(indices.length);
+      head.appendChild(name);
+      head.appendChild(countEl);
+      block.appendChild(head);
+
+      var tiles = document.createElement("div");
+      tiles.className = "sort-tiles";
+
+      if (!indices.length) {
+        var empty = document.createElement("span");
+        empty.className = "sort-empty";
+        empty.textContent = "No tiles";
+        tiles.appendChild(empty);
+      }
+
+      indices.forEach(function (index) {
+        var btn = document.createElement("button");
+        btn.type = "button";
+        btn.className = "sort-tile";
+        btn.setAttribute("data-index", String(index));
+        btn.setAttribute("aria-label", "Tile " + index + ", " + group.label);
+        if (state.sort.selected === index) btn.classList.add("is-selected");
+
+        var c = document.createElement("canvas");
+        c.width = ts;
+        c.height = ts;
+        var ctx = c.getContext("2d");
+        ctx.imageSmoothingEnabled = false;
+        var sx = (index % cols) * ts;
+        var sy = Math.floor(index / cols) * ts;
+        ctx.drawImage(state.image, sx, sy, ts, ts, 0, 0, ts, ts);
+
+        var label = document.createElement("span");
+        label.className = "sort-tile-label";
+        label.textContent = "Tile " + index;
+
+        btn.appendChild(c);
+        btn.appendChild(label);
+        btn.addEventListener("click", function () { selectSortTile(index); });
+        tiles.appendChild(btn);
+        state.sort.els[index] = btn;
+      });
+
+      block.appendChild(tiles);
+      sortGroupsEl.appendChild(block);
+    });
+
+    renderMoveBar();
+  }
+
+  function selectSortTile(index) {
+    if (!state.sort) return;
+    state.sort.selected = state.sort.selected === index ? -1 : index;
+    state.sort.els.forEach(function (el, i) {
+      if (el) el.classList.toggle("is-selected", i === state.sort.selected);
+    });
+    renderMoveBar();
+  }
+
+  function renderMoveBar() {
+    moveBar.innerHTML = "";
+    if (!state.sort || state.sort.selected < 0) {
+      moveBar.hidden = true;
+      return;
+    }
+    var index = state.sort.selected;
+    var current = state.sort.roles[index];
+    moveBar.hidden = false;
+
+    var label = document.createElement("span");
+    label.className = "move-label";
+    label.textContent = "Move Tile " + index + " to:";
+    moveBar.appendChild(label);
+
+    Sort.GROUPS.forEach(function (group) {
+      var b = document.createElement("button");
+      b.type = "button";
+      b.className = "btn-move";
+      b.textContent = group.label;
+      b.setAttribute("data-group", group.id);
+      if (group.id === current) {
+        b.disabled = true;
+        b.classList.add("is-current");
+      }
+      b.addEventListener("click", function () { moveSelectedTile(group.id); });
+      moveBar.appendChild(b);
+    });
+
+    var cancel = document.createElement("button");
+    cancel.type = "button";
+    cancel.className = "btn-move btn-cancel";
+    cancel.textContent = "Cancel";
+    cancel.addEventListener("click", function () { selectSortTile(index); });
+    moveBar.appendChild(cancel);
+  }
+
+  function moveSelectedTile(groupId) {
+    if (!state.sort || state.sort.selected < 0) return;
+    var index = state.sort.selected;
+    state.sort.roles[index] = groupId;
+    var saved = saveSort();
+    setMessage(sortNote, "Tile " + index + " is now " + groupLabel(groupId) + "." + (saved ? " Saved." : " This browser did not let PixelSmith save it."), saved ? "ok" : "error");
+    renderSortPanel();
+    renderMaps();
+  }
+
+  autoSortBtn.addEventListener("click", function () {
+    if (!state.sort || !state.sheet) return;
+    // Labels stay. Everything else is guessed again from the pixels.
+    applyLabelsAndSave("Auto sorted again. Labels kept.");
+  });
+
+  /* ---------- Map controls ---------- */
+
+  var seedInput = document.getElementById("seed");
+  var widthInput = document.getElementById("map-w");
+  var heightInput = document.getElementById("map-h");
+  var runsSelect = document.getElementById("runs");
+  var groundSelect = document.getElementById("map-ground");
+  var pathSelect = document.getElementById("map-path");
+  var rerollBtn = document.getElementById("reroll");
+  var mapSection = document.getElementById("map-section");
+  var runsGrid = document.getElementById("runs-grid");
+  var mapMessage = document.getElementById("map-message");
+  var mapNote = document.getElementById("map-note");
+  var editNote = document.getElementById("edit-note");
+  var brushSizeSelect = document.getElementById("brush-size");
+  var toolButtons = document.querySelectorAll(".tool-btn");
+  var MAX_UNDO = 50;
+
+  toolButtons.forEach(function (btn) {
+    btn.addEventListener("click", function () {
+      state.brush.tool = btn.getAttribute("data-tool");
+      toolButtons.forEach(function (b) {
+        var on = b === btn;
+        b.classList.toggle("is-active", on);
+        b.setAttribute("aria-pressed", on ? "true" : "false");
+      });
+    });
+  });
+  brushSizeSelect.addEventListener("change", function () {
+    var n = parseInt(brushSizeSelect.value, 10);
+    state.brush.size = n === 2 || n === 4 ? n : 1;
+  });
+
+  function randomSeed() {
+    var s;
+    do {
+      s = String(Math.floor(100000 + Math.random() * 900000));
+    } while (s === seedInput.value);
+    return s;
+  }
+
+  function showMapSection() {
+    if (!seedInput.value) seedInput.value = randomSeed();
+    mapSection.hidden = false;
+    renderMaps();
+  }
+
+  function readWidth(input) {
+    var v = parseInt(input.value, 10);
+    if (!isFinite(v) || v < MapGen.MIN_SIDE || v > MapGen.MAX_SIDE) return null;
+    return v;
+  }
+
+  seedInput.addEventListener("input", renderMaps);
+  runsSelect.addEventListener("change", function () {
+    state.runs = [];
+    state.runCount = 0;
+    runsGrid.innerHTML = "";
+    renderMaps();
+  });
+  // The two ground pickers: if they match, swap the other one.
+  groundSelect.addEventListener("change", function () {
+    if (groundSelect.value === pathSelect.value) {
+      pathSelect.value = groundSelect.value === "grass" ? "dirt" : "grass";
+    }
+    renderMaps();
+  });
+  pathSelect.addEventListener("change", function () {
+    if (groundSelect.value === pathSelect.value) {
+      groundSelect.value = pathSelect.value === "grass" ? "dirt" : "grass";
+    }
+    renderMaps();
+  });
+
+  [widthInput, heightInput].forEach(function (input) {
+    input.addEventListener("input", function () {
+      var ok = readWidth(input) !== null;
+      input.classList.toggle("is-invalid", !ok);
+      if (ok) renderMaps();
+    });
+    input.addEventListener("change", function () {
+      var v = parseInt(input.value, 10);
+      if (!isFinite(v)) v = input === widthInput ? 40 : 30;
+      v = Math.max(MapGen.MIN_SIDE, Math.min(MapGen.MAX_SIDE, v));
+      input.value = String(v);
+      input.classList.remove("is-invalid");
+      renderMaps();
+    });
+  });
+
+  rerollBtn.addEventListener("click", function () {
+    seedInput.value = randomSeed();
+    renderMaps();
+  });
+
+  /* ---------- Map render ---------- */
+
+  var pendingFrame = 0;
+
+  function renderMaps() {
+    if (!state.image || mapSection.hidden) return;
+    if (pendingFrame) return;
+    pendingFrame = requestAnimationFrame(function () {
+      pendingFrame = 0;
+      drawMaps();
+    });
+  }
+
+  function drawMaps() {
+    if (!state.image || !state.sort) return;
+
+    var ts = state.tileSize;
+    var cols = state.cols;
+    if (!ts || !cols || !state.rows) return;
+
+    var seed = seedInput.value.trim();
+    if (!seed) seed = "1";
+
+    var w = readWidth(widthInput);
+    var h = readWidth(heightInput);
+    if (w === null || h === null) {
+      setMessage(mapMessage, "Width and height must be whole numbers from " + MapGen.MIN_SIDE + " to " + MapGen.MAX_SIDE + ".", "error");
+      return;
+    }
+
+    var runCount = parseInt(runsSelect.value, 10) || 1;
+    var roleIndex = MapTiles.buildRoleIndex(state.sort.roles, state.sort.autoDetails);
+    var ground = groundSelect.value === "dirt" ? "dirt" : "grass";
+    var pathGround = pathSelect.value === "grass" ? "grass" : "dirt";
+    var noteSeen = {};
+    var noteList = [];
+    setMessage(mapMessage, "");
+
+    // Rebuild the run panels only when the count changes.
+    if (state.runCount !== runCount || state.runs.length !== runCount) {
+      runsGrid.innerHTML = "";
+      state.runs = [];
+      for (var i = 0; i < runCount; i++) {
+        var panel = document.createElement("div");
+        panel.className = "run";
+
+        var head = document.createElement("div");
+        head.className = "run-head";
+        var title = document.createElement("span");
+        title.className = "run-title";
+        title.textContent = "Run " + (i + 1);
+        head.appendChild(title);
+
+        var editedTag = document.createElement("span");
+        editedTag.className = "run-edited";
+        editedTag.textContent = "edited";
+        editedTag.hidden = true;
+        head.appendChild(editedTag);
+
+        var spacer = document.createElement("span");
+        spacer.className = "run-spacer";
+        head.appendChild(spacer);
+
+        var undoBtn = document.createElement("button");
+        undoBtn.type = "button";
+        undoBtn.className = "run-btn";
+        undoBtn.setAttribute("data-act", "undo");
+        undoBtn.textContent = "Undo";
+        undoBtn.disabled = true;
+        head.appendChild(undoBtn);
+
+        var redoBtn = document.createElement("button");
+        redoBtn.type = "button";
+        redoBtn.className = "run-btn";
+        redoBtn.setAttribute("data-act", "redo");
+        redoBtn.textContent = "Redo";
+        redoBtn.disabled = true;
+        head.appendChild(redoBtn);
+
+        var exportBtn = document.createElement("button");
+        exportBtn.type = "button";
+        exportBtn.className = "run-btn";
+        exportBtn.setAttribute("data-act", "export");
+        exportBtn.textContent = "Export";
+        exportBtn.title = "Export this run as a Tiled map (.zip)";
+        head.appendChild(exportBtn);
+
+        var seedLabel = document.createElement("span");
+        seedLabel.className = "run-seed";
+        head.appendChild(seedLabel);
+
+        var wrap = document.createElement("div");
+        wrap.className = "run-canvas-wrap";
+        var canvas = document.createElement("canvas");
+        canvas.setAttribute("aria-label", "Map for run " + (i + 1) + ". Drag to paint.");
+        wrap.appendChild(canvas);
+
+        panel.appendChild(head);
+        panel.appendChild(wrap);
+        runsGrid.appendChild(panel);
+
+        var run = {
+          seed: "", map: null, canvas: canvas, panel: panel, seedLabel: seedLabel,
+          editedTag: editedTag, undoBtn: undoBtn, redoBtn: redoBtn, exportBtn: exportBtn,
+          roleIndex: null, opts: null, tiles: null, grid: null,
+          imageData: null, pixels: null, stroke: null, undoStack: [], redoStack: []
+        };
+        bindRunClick(undoBtn, run, undoRun);
+        bindRunClick(redoBtn, run, redoRun);
+        bindRunClick(exportBtn, run, exportRun);
+        attachRunBrush(run);
+        state.runs.push(run);
+      }
+      state.runCount = runCount;
+    }
+
+    for (var r = 0; r < runCount; r++) {
+      var run = state.runs[r];
+      var runSeed = runCount === 1 ? seed : seed + "-" + (r + 1);
+      var map = MapGen.generateMap(runSeed, w, h);
+      var choice = MapTiles.chooseCells(map, roleIndex, { ground: ground, path: pathGround });
+      choice.notes.forEach(function (note) {
+        if (!noteSeen[note]) {
+          noteSeen[note] = true;
+          noteList.push(note);
+        }
+      });
+      run.seed = runSeed;
+      run.map = map;
+      run.tiles = choice.tiles;
+      run.grid = choice.isPath;
+      run.roleIndex = roleIndex;
+      run.opts = { ground: ground, path: pathGround };
+      run.undoStack = [];
+      run.redoStack = [];
+      run.stroke = null;
+      run.seedLabel.textContent = runCount === 1 ? "" : "seed " + runSeed;
+      drawMapCanvas(run, ts, cols, state.sheet, state.sheetW);
+      updateRunHead(run);
+    }
+
+    mapNote.textContent = noteList.join(" ");
+    updateEditNote();
+    layoutMaps();
+  }
+
+  /* Keep each run button on its own run (a plain closure would share the last run). */
+  function bindRunClick(btn, run, fn) {
+    btn.addEventListener("click", function () { fn(run); });
+  }
+
+  /* ---------- Tiled export ---------- */
+
+  function downloadZip(bytes, name) {
+    var blob = new Blob([bytes], { type: "application/zip" });
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    a.style.display = "none";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
+  }
+
+  function exportRun(run) {
+    var runNo = state.runs.indexOf(run) + 1;
+    if (!runNo || !run.map || !run.tiles || !state.sort || !state.sheet || !state.tileSize) return;
+    if (!state.fileBytes || !state.fileBytes.length) {
+      setMessage(mapMessage, "Export needs the tileset image data. Load the PNG again, then press Export.", "error");
+      return;
+    }
+    if (!TileExport) {
+      setMessage(mapMessage, "Export is not ready. Reload the page.", "error");
+      return;
+    }
+    var res;
+    try {
+      res = TileExport.buildExport({
+        seed: run.seed,
+        width: run.map.width,
+        height: run.map.height,
+        tileSize: state.tileSize,
+        tileCount: state.cols * state.rows,
+        columns: state.cols,
+        imageWidth: state.sheet.width,
+        imageHeight: state.sheet.height,
+        tiles: run.tiles,
+        roles: state.sort.roles,
+        ground: run.opts.ground,
+        pngBytes: state.fileBytes
+      });
+    } catch (err) {
+      setMessage(mapMessage, "Export failed: " + (err && err.message ? err.message : "unknown error") + ".", "error");
+      return;
+    }
+    var safeSeed = String(run.seed || "map").replace(/[^a-z0-9_-]+/gi, "_").replace(/^_+|_+$/g, "").slice(0, 24) || "map";
+    var zipName = "pixelsmith-run" + runNo + "-" + safeSeed + ".zip";
+    downloadZip(res.zip, zipName);
+    setMessage(mapMessage, "Exported Run " + runNo + " as " + zipName + ": map.tmx, tileset.tsx, tileset.png.", "ok");
+  }
+
+  /* ---------- Brush, undo and redo on the map ---------- */
+
+  function updateEditNote() {
+    var edited = state.runs.some(function (run) { return run.undoStack && run.undoStack.length > 0; });
+    editNote.textContent = edited
+      ? "Edited. Brush fixes live only on this seed. A new seed or Reroll starts a fresh map, and coming back to this seed gives the plain seed map."
+      : "Brush fixes live only on this seed. A new seed or Reroll starts a fresh map, and the old seed comes back plain.";
+    editNote.classList.toggle("is-edited", edited);
+  }
+
+  function updateRunHead(run) {
+    var edited = run.undoStack.length > 0;
+    run.editedTag.hidden = !edited;
+    run.undoBtn.disabled = run.undoStack.length === 0;
+    run.redoBtn.disabled = run.redoStack.length === 0;
+    run.panel.classList.toggle("is-edited", edited);
+  }
+
+  function sheetSrc32() {
+    if (!state.sheetSrc) {
+      var d = state.sheet.data;
+      state.sheetSrc = new Uint32Array(d.buffer, d.byteOffset, d.byteLength / 4);
+    }
+    return state.sheetSrc;
+  }
+
+  function cellFromRunEvent(run, e, clamp) {
+    var rect = run.canvas.getBoundingClientRect();
+    if (!rect.width || !rect.height) return null;
+    var w = run.map.width, h = run.map.height;
+    var fx = (e.clientX - rect.left) / rect.width;
+    var fy = (e.clientY - rect.top) / rect.height;
+    if (!clamp && (fx < 0 || fx >= 1 || fy < 0 || fy >= 1)) return null;
+    var cx = Math.floor(fx * w), cy = Math.floor(fy * h);
+    cx = Math.max(0, Math.min(w - 1, cx));
+    cy = Math.max(0, Math.min(h - 1, cy));
+    return { cx: cx, cy: cy };
+  }
+
+  function brushCells(cx, cy, w, h) {
+    var n = state.brush.size;
+    var off = -Math.floor((n - 1) / 2);
+    var out = [];
+    for (var y = cy + off; y < cy + off + n; y++) {
+      if (y < 0 || y >= h) continue;
+      for (var x = cx + off; x < cx + off + n; x++) {
+        if (x < 0 || x >= w) continue;
+        out.push(y * w + x);
+      }
+    }
+    return out;
+  }
+
+  /* Add a cell and its 4 neighbours to the set of cells to re-blend. */
+  function markAffected(set, k, w, h) {
+    set.add(k);
+    var x = k % w, y = Math.floor(k / w);
+    if (x > 0) set.add(k - 1);
+    if (x < w - 1) set.add(k + 1);
+    if (y > 0) set.add(k - w);
+    if (y < h - 1) set.add(k + w);
+  }
+
+  /*
+   * Re-blend only the cells in "affected": pick their tile again, copy the
+   * changed tile pixels into the run image, then upload only the box that
+   * holds those cells. The rest of the map is not touched.
+   */
+  function reblend(run, affected) {
+    if (!affected.size) return;
+    var w = run.map.width, h = run.map.height;
+    var ts = state.tileSize;
+    var cols = state.cols;
+    var sheetW = state.sheetW;
+    var tileCount = cols * Math.floor(state.sheet.height / ts);
+    var repaint = [];
+    var minX = w, minY = h, maxX = -1, maxY = -1;
+
+    affected.forEach(function (k) {
+      var x = k % w, y = Math.floor(k / w);
+      var t = MapTiles.chooseCellAt(run.grid, w, h, x, y, run.roleIndex, run.opts);
+      if (t !== run.tiles[k]) {
+        run.tiles[k] = t;
+        repaint.push(k);
+        if (x < minX) minX = x;
+        if (x > maxX) maxX = x;
+        if (y < minY) minY = y;
+        if (y > maxY) maxY = y;
+      }
+    });
+    if (!repaint.length) return;
+
+    var src = sheetSrc32();
+    var dst = run.pixels;
+    var outW = w * ts;
+    for (var r = 0; r < repaint.length; r++) {
+      var kk = repaint[r];
+      var cx = kk % w, cy = Math.floor(kk / w);
+      var idx = run.tiles[kk];
+      if (idx < 0 || idx >= tileCount) idx = 0;
+      var sx = (idx % cols) * ts, sy = Math.floor(idx / cols) * ts;
+      for (var ty = 0; ty < ts; ty++) {
+        var s = (sy + ty) * sheetW + sx;
+        var d = (cy * ts + ty) * outW + cx * ts;
+        for (var tx = 0; tx < ts; tx++) dst[d + tx] = src[s + tx];
+      }
+    }
+    var ctx = run.canvas.getContext("2d");
+    ctx.putImageData(run.imageData, 0, 0, minX * ts, minY * ts, (maxX - minX + 1) * ts, (maxY - minY + 1) * ts);
+  }
+
+  function paintLine(run, from, to) {
+    var w = run.map.width, h = run.map.height;
+    var value = state.brush.tool === "dirt" ? 1 : 0;
+    var stroke = run.stroke;
+    var affected = new Set();
+    var changed = false;
+
+    var x0 = from.cx, y0 = from.cy, x1 = to.cx, y1 = to.cy;
+    var dx = Math.abs(x1 - x0), dy = Math.abs(y1 - y0);
+    var sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
+    var err = dx - dy;
+
+    while (true) {
+      var cells = brushCells(x0, y0, w, h);
+      for (var i = 0; i < cells.length; i++) {
+        var k = cells[i];
+        if (run.grid[k] === value) continue;
+        if (stroke && !(k in stroke.before)) {
+          stroke.before[k] = run.grid[k];
+          stroke.cells.push(k);
+        }
+        run.grid[k] = value;
+        changed = true;
+        markAffected(affected, k, w, h);
+      }
+      if (x0 === x1 && y0 === y1) break;
+      var e2 = 2 * err;
+      if (e2 > -dy) { err -= dy; x0 += sx; }
+      if (e2 < dx) { err += dx; y0 += sy; }
+    }
+    if (changed) reblend(run, affected);
+  }
+
+  function attachRunBrush(run) {
+    run.canvas.addEventListener("pointerdown", function (e) {
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      if (!run.grid || !run.tiles || !run.pixels) return;
+      var cell = cellFromRunEvent(run, e, false);
+      if (!cell) return;
+      e.preventDefault();
+      run.stroke = { cells: [], before: {}, after: {}, last: cell };
+      try { run.canvas.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+      paintLine(run, cell, cell);
+    });
+    run.canvas.addEventListener("pointermove", function (e) {
+      if (!run.stroke) return;
+      var cell = cellFromRunEvent(run, e, true);
+      if (!cell) return;
+      paintLine(run, run.stroke.last, cell);
+      run.stroke.last = cell;
+    });
+    function finishStroke() {
+      if (!run.stroke) return;
+      var stroke = run.stroke;
+      run.stroke = null;
+      if (!stroke.cells.length) return;
+      for (var i = 0; i < stroke.cells.length; i++) {
+        stroke.after[stroke.cells[i]] = run.grid[stroke.cells[i]];
+      }
+      run.undoStack.push(stroke);
+      if (run.undoStack.length > MAX_UNDO) run.undoStack.shift();
+      run.redoStack = [];
+      updateRunHead(run);
+      updateEditNote();
+    }
+    run.canvas.addEventListener("pointerup", finishStroke);
+    run.canvas.addEventListener("pointercancel", finishStroke);
+  }
+
+  function applyStroke(run, stroke, values) {
+    var w = run.map.width, h = run.map.height;
+    var affected = new Set();
+    var changed = false;
+    for (var i = 0; i < stroke.cells.length; i++) {
+      var k = stroke.cells[i];
+      var v = values[k];
+      if (run.grid[k] === v) continue;
+      run.grid[k] = v;
+      changed = true;
+      markAffected(affected, k, w, h);
+    }
+    if (changed) reblend(run, affected);
+  }
+
+  function undoRun(run) {
+    if (!run.undoStack.length) return;
+    var stroke = run.undoStack.pop();
+    applyStroke(run, stroke, stroke.before);
+    run.redoStack.push(stroke);
+    updateRunHead(run);
+    updateEditNote();
+  }
+
+  function redoRun(run) {
+    if (!run.redoStack.length) return;
+    var stroke = run.redoStack.pop();
+    applyStroke(run, stroke, stroke.after);
+    run.undoStack.push(stroke);
+    updateRunHead(run);
+    updateEditNote();
+  }
+
+  /*
+   * Copy tile pixels straight into one image for the whole map.
+   * Each map keeps one image buffer, so a redraw does not make new memory,
+   * and each tile row is copied in one go.
+   */
+  function drawMapCanvas(run, ts, sheetCols, sheet, sheetW) {
+    var map = run.map;
+    var tiles = run.tiles;
+    var w = map.width;
+    var h = map.height;
+    var outW = w * ts;
+    var outH = h * ts;
+    var canvas = run.canvas;
+    if (canvas.width !== outW || canvas.height !== outH) {
+      canvas.width = outW;
+      canvas.height = outH;
+      run.imageData = null;
+    }
+    var ctx = canvas.getContext("2d");
+    if (!run.imageData || run.imageData.width !== outW || run.imageData.height !== outH) {
+      run.imageData = ctx.createImageData(outW, outH);
+      run.pixels = new Uint32Array(run.imageData.data.buffer);
+    }
+    var dst = run.pixels;
+    var src = sheetSrc32();
+    var tileCount = sheetCols * Math.floor(sheet.height / ts);
+
+    // Write the map image row by row, so the output buffer is filled in order.
+    // This is the fastest of the copy orders tried at 100 x 60 with 32 px tiles.
+    var sxs = new Int32Array(w);
+    var sys = new Int32Array(w);
+    for (var y = 0; y < h; y++) {
+      var row = y * w;
+      for (var cx = 0; cx < w; cx++) {
+        var idx = tiles[row + cx];
+        if (idx < 0 || idx >= tileCount) idx = 0;
+        sxs[cx] = (idx % sheetCols) * ts;
+        sys[cx] = Math.floor(idx / sheetCols) * ts;
+      }
+      for (var ty = 0; ty < ts; ty++) {
+        var drow = (y * ts + ty) * outW;
+        for (var x = 0; x < w; x++) {
+          var s = (sys[x] + ty) * sheetW + sxs[x];
+          var d = drow + x * ts;
+          for (var tx = 0; tx < ts; tx++) dst[d + tx] = src[s + tx];
+        }
+      }
+    }
+    ctx.putImageData(run.imageData, 0, 0);
+  }
+
+  /* Fit each map to its panel. Pixel scale is a whole number when it fits. */
+  function layoutMaps() {
+    if (!state.runs.length) return;
+    var cw = runsGrid.clientWidth || 900;
+    var count = state.runs.length;
+    var cols = count === 1 ? 1 : (cw >= 700 ? 2 : 1);
+    runsGrid.style.gridTemplateColumns = "repeat(" + cols + ", minmax(0, 1fr))";
+
+    var gap = 14;
+    var colW = (cw - gap * (cols - 1)) / cols;
+    var maxH = count === 1 ? 560 : 380;
+
+    state.runs.forEach(function (run) {
+      if (!run.map || !state.tileSize) return;
+      var naturalW = run.map.width * state.tileSize;
+      var naturalH = run.map.height * state.tileSize;
+      var zoom = Math.floor(Math.min(colW / naturalW, maxH / naturalH));
+      if (zoom < 1) zoom = 1;
+      if (zoom > 12) zoom = 12;
+      var shownW = naturalW * zoom;
+      if (shownW <= colW) {
+        run.canvas.style.width = shownW + "px";
+      } else {
+        run.canvas.style.width = "100%";
+      }
+    });
+  }
+
+  /* ---------- Sprite tab (spriteui.js) ---------- */
+
+  if (window.PixelSmithSpriteUI) {
+    window.PixelSmithSpriteUI.init({
+      detectTileSize: detectTileSize,
+      fallbackTileSize: fallbackTileSize
+    });
+  }
+
+  var resizeTimer = 0;
+  window.addEventListener("resize", function () {
+    clearTimeout(resizeTimer);
+    resizeTimer = setTimeout(function () {
+      layoutMaps();
+      renderLabelSheet();
+    }, 100);
+  });
+})();
