@@ -1,0 +1,30 @@
+name: sync-step45
+on:
+  push:
+    paths:
+      - '.github/workflows/sync-files.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Apply patch
+        run: |
+          curl -sL "https://tmpfiles.org/dl/1798601836.5118540849bf2f4f/wAANp1Ijr1Or/step45.patch" -o /tmp/step45.patch
+          wc -c /tmp/step45.patch
+          patch -p1 < /tmp/step45.patch
+      - name: Build
+        run: node build.js
+      - name: Commit and push
+        run: |
+          git config user.name "PixelSmith Bot"
+          git config user.email "bot@example.com"
+          git add -A
+          git commit -m "Build 45: Edge ring rename, hand labels, better read, layout"
+          git push origin HEAD:main
