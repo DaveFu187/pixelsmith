@@ -623,6 +623,17 @@ main {
   pointer-events: none;
 }
 .cross-cell.is-manual .cross-label { background: #ffd166; color: #101217; }
+.cross-cell.has-label::after {
+  content: "";
+  display: block;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #9ee6b0;
+  box-shadow: 0 0 0 1px rgba(16, 18, 23, 0.75);
+  pointer-events: none;
+}
+.cross-cell.has-label.is-manual::after { background: #ffd166; }
 .cross-zoom {
   position: relative;
   display: inline-block;
@@ -637,7 +648,7 @@ main {
 .cross-zoom[hidden] { display: none; }
 .cross-zoom canvas { display: block; image-rendering: pixelated; image-rendering: crisp-edges; }
 .cross-zoom-grid { position: absolute; inset: 0; display: grid; }
-.cross-zoom .cross-label { font-size: 10px; padding: 2px 3px; letter-spacing: 0; }
+.cross-zoom .cross-label { font-size: 9px; padding: 2px 2px; letter-spacing: 0; }
 .cross-menu {
   position: fixed;
   z-index: 80;
@@ -11103,11 +11114,17 @@ main {
           cellEl.title = "Sheet tile " + cIdx + ": " + (cInfo && cInfo.label ? cInfo.label : "no label") +
             (cInfo && cInfo.manual ? " (set by hand)" : "") + ". Click or right-click to set the label.";
           if (cInfo && cInfo.label) {
-            var chip = document.createElement("span");
-            chip.className = "cross-label";
-            chip.textContent = cInfo.label;
-            if (cInfo.manual) cellEl.classList.add("is-manual");
-            cellEl.appendChild(chip);
+            if (labelBoxesEl.clientWidth / state.sort.cols < 12) {
+              /* Too small for text on the sheet: show a dot; the zoom box below has the labels. */
+              cellEl.classList.add("has-label");
+              if (cInfo.manual) cellEl.classList.add("is-manual");
+            } else {
+              var chip = document.createElement("span");
+              chip.className = "cross-label";
+              chip.textContent = cInfo.label;
+              if (cInfo.manual) cellEl.classList.add("is-manual");
+              cellEl.appendChild(chip);
+            }
           }
           grid.appendChild(cellEl);
         }

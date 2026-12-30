@@ -573,11 +573,17 @@
           cellEl.title = "Sheet tile " + cIdx + ": " + (cInfo && cInfo.label ? cInfo.label : "no label") +
             (cInfo && cInfo.manual ? " (set by hand)" : "") + ". Click or right-click to set the label.";
           if (cInfo && cInfo.label) {
-            var chip = document.createElement("span");
-            chip.className = "cross-label";
-            chip.textContent = cInfo.label;
-            if (cInfo.manual) cellEl.classList.add("is-manual");
-            cellEl.appendChild(chip);
+            if (labelBoxesEl.clientWidth / state.sort.cols < 12) {
+              /* Too small for text on the sheet: show a dot; the zoom box below has the labels. */
+              cellEl.classList.add("has-label");
+              if (cInfo.manual) cellEl.classList.add("is-manual");
+            } else {
+              var chip = document.createElement("span");
+              chip.className = "cross-label";
+              chip.textContent = cInfo.label;
+              if (cInfo.manual) cellEl.classList.add("is-manual");
+              cellEl.appendChild(chip);
+            }
           }
           grid.appendChild(cellEl);
         }

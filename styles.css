@@ -616,6 +616,17 @@ main {
   pointer-events: none;
 }
 .cross-cell.is-manual .cross-label { background: #ffd166; color: #101217; }
+.cross-cell.has-label::after {
+  content: "";
+  display: block;
+  width: 5px;
+  height: 5px;
+  border-radius: 50%;
+  background: #9ee6b0;
+  box-shadow: 0 0 0 1px rgba(16, 18, 23, 0.75);
+  pointer-events: none;
+}
+.cross-cell.has-label.is-manual::after { background: #ffd166; }
 .cross-zoom {
   position: relative;
   display: inline-block;
@@ -630,7 +641,7 @@ main {
 .cross-zoom[hidden] { display: none; }
 .cross-zoom canvas { display: block; image-rendering: pixelated; image-rendering: crisp-edges; }
 .cross-zoom-grid { position: absolute; inset: 0; display: grid; }
-.cross-zoom .cross-label { font-size: 10px; padding: 2px 3px; letter-spacing: 0; }
+.cross-zoom .cross-label { font-size: 9px; padding: 2px 2px; letter-spacing: 0; }
 .cross-menu {
   position: fixed;
   z-index: 80;
