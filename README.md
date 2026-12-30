@@ -58,7 +58,7 @@ The **Layers** panel sits under the map. It lists the layers top to bottom: **Up
 - **Tile brush** shows the sheet tile chosen for drawing. Press **Pick tile in Tile picker**, scroll to the **Tile picker**, then click a tile to choose it. Right-click still opens the label menu. You can also open the Tile picker menu and press **Paint with this tile on <layer>**.
 - Pick the **Tile** brush, then drag on the map to draw the chosen tile on the chosen layer only. Brush size 1, 2 or 4 works.
 - **Dirt** and **Grass** change the **Ground** layer only (a warning shows if another layer is chosen). **Eraser** clears the chosen layer: on Ground it sets the cell back to grass as before; on Edges, Props and Upper it removes the tile from that layer only.
-- Each brush stroke on a layer is one undo step, the same as before. Undo and Redo work per change. **Box select**, rotate and flip act on the chosen layer only.
+- Each brush stroke on a layer is one undo step, the same as before. Undo and Redo work per change. **Box select**, rotate and flip act on the chosen layer only. Adding, renaming, reordering, hiding or deleting layers is not part of undo.
 - Hiding a layer redraws the map without it. Showing it again brings it back. Layer tiles are kept until a new seed, Reroll or a new tileset rebuilds the map.
 
 Layer rules:
@@ -167,7 +167,7 @@ The zip holds four files:
 - `map.tmx` - Tiled map with CSV layer data. Build 47 writes one Tiled layer for each layer in the Layers panel, bottom to top, with the panel names: **Ground**, **Edges**, **Props**, **Upper**, plus any layers you added. A hidden layer is written with `visible="0"`. An empty cell is 0; a tile is gid = sheet tile index + 1. The generated map tiles (ground, paths and their edge/corner blends) sit on **Ground**. A turned or flipped cell has the Tiled flip flags in the top bits of its gid.
 - `tileset.tsx` - external tileset, `firstgid` 1, pointing at `tileset.png`. It always lists the full tileset image (all tiles, all columns), also when tiles have labels.
 - `tileset.png` - a byte copy of the uploaded tileset PNG.
-- `cross-table.txt` - the Edge ring label table, when labels are set.
+- `cross-table.txt` - the Edge ring label table, or `No Edge ring box set.` when no box or hand label is set.
 
 The map carries a `seed` property. Hidden layers are still in the file so the game or Tiled can use them. The **Export marked PNG** button draws the visible map layers plus the marks and notes. Edits are in the exported file; undo history and sheet labels are not.
 

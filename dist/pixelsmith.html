@@ -14439,8 +14439,8 @@ main {
   function updateEditNote() {
     var edited = state.runs.some(function (run) { return run.undoStack && run.undoStack.length > 0; });
     editNote.textContent = edited
-      ? "Edited. Brush and box fixes live only on this seed. A new seed or Reroll starts a fresh map, and coming back to this seed gives the plain seed map."
-      : "Brush and box fixes live only on this seed. A new seed or Reroll starts a fresh map, and the old seed comes back plain.";
+      ? "Edited. Brush, layer and box fixes live only on this seed. A new seed or Reroll starts a fresh map, and coming back to this seed gives the plain seed map."
+      : "Brush, layer and box fixes live only on this seed. A new seed or Reroll starts a fresh map, and the old seed comes back plain.";
     editNote.classList.toggle("is-edited", edited);
   }
 
@@ -14620,9 +14620,13 @@ main {
     }
     if (changed.length) redrawRunCells(run, changed);
     if (blockedMsg) setLayerNote(blockedMsg, "error");
-    else if (changed.length && state.brush.tool === "eraser") {
+    else if (changed.length) {
       var cnt = new Set(changed).size;
-      setLayerNote("Erased " + cnt + " cell" + (cnt === 1 ? "" : "s") + " on layer " + def.name + ".", "ok");
+      if (state.brush.tool === "eraser") {
+        setLayerNote("Erased " + cnt + " cell" + (cnt === 1 ? "" : "s") + " on layer " + def.name + ".", "ok");
+      } else {
+        setLayerNote("Painted tile " + tile + " on " + cnt + " cell" + (cnt === 1 ? "" : "s") + " of layer " + def.name + ".", "ok");
+      }
     }
   }
 
