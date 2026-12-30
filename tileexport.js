@@ -2,7 +2,10 @@
  * PixelSmith Tiled export. No DOM here, so Node can test it alone.
  *
  * Writes, from one map:
- *   map.tmx      Tiled map (CSV layer data), two layers:
+ *   map.tmx      Tiled map (CSV layer data). With opts.layers it writes one
+ *                Tiled layer per layer panel layer (bottom to top, names kept;
+ *                hidden layers get visible="0"). Without opts.layers it keeps
+ *                the older two-layer split for old callers:
  *                "Ground" - tiles whose role ground is the map ground
  *                "Paths"  - path tiles and their blend tiles
  *   tileset.tsx  external tileset, firstgid 1, full tileset image
@@ -82,31 +85,63 @@
     return rows.join(",\n");
   }
 
+  function layerCsvValues(layer, n) {
+    var vals = new Array(n);
+    var tiles = layer && layer.tiles ? layer.tiles : [];
+    var flips = layer && layer.flips ? layer.flips : [];
+    for (var i = 0; i < n; i++) {
+      var ti = tiles[i];
+      if (typeof ti !== "number" || !isFinite(ti) || ti !== Math.floor(ti) || ti < 0) {
+        vals[i] = 0;
+        continue;
+      }
+      var gid = ti + 1;
+      if (flips[i]) gid = (gid | orientationFlags(flips[i])) >>> 0;
+      vals[i] = gid;
+    }
+    return vals;
+  }
+
   function makeTmx(opts) {
     var w = opts.width, h = opts.height, ts = opts.tileSize;
-    var split = splitLayers(opts.tiles, opts.roles, w, h, opts.ground === "dirt" ? "dirt" : "grass", opts.flips);
     var tsxName = opts.tsxName || "tileset.tsx";
-    var groundName = opts.groundLayerName || "Ground";
-    var pathName = opts.pathLayerName || "Paths";
     var out = [];
+    var useLayers = Array.isArray(opts.layers) && opts.layers.length > 0;
+    var layerCount = useLayers ? opts.layers.length : 2;
     out.push('<?xml version="1.0" encoding="UTF-8"?>');
-    out.push('<map version="1.10" tiledversion="1.10.2" orientation="orthogonal" renderorder="right-down" width="' + w + '" height="' + h + '" tilewidth="' + ts + '" tileheight="' + ts + '" infinite="0" nextlayerid="3" nextobjectid="1">');
+    out.push('<map version="1.10" tiledversion="1.10.2" orientation="orthogonal" renderorder="right-down" width="' + w + '" height="' + h + '" tilewidth="' + ts + '" tileheight="' + ts + '" infinite="0" nextlayerid="' + (layerCount + 1) + '" nextobjectid="1">');
     if (opts.seed !== undefined && opts.seed !== null) {
       out.push(" <properties>");
       out.push('  <property name="seed" value="' + xmlEscape(opts.seed) + '"/>');
       out.push(" </properties>");
     }
     out.push(' <tileset firstgid="1" source="' + xmlEscape(tsxName) + '"/>');
-    out.push(' <layer id="1" name="' + xmlEscape(groundName) + '" width="' + w + '" height="' + h + '">');
-    out.push('  <data encoding="csv">');
-    out.push(csvData(split.ground, w, h));
-    out.push("  </data>");
-    out.push(" </layer>");
-    out.push(' <layer id="2" name="' + xmlEscape(pathName) + '" width="' + w + '" height="' + h + '">');
-    out.push('  <data encoding="csv">');
-    out.push(csvData(split.paths, w, h));
-    out.push("  </data>");
-    out.push(" </layer>");
+    if (useLayers) {
+      for (var li = 0; li < opts.layers.length; li++) {
+        var layer = opts.layers[li];
+        var layerName = layer.name || ("Layer " + (li + 1));
+        var vis = layer.visible === false ? ' visible="0"' : "";
+        out.push(' <layer id="' + (li + 1) + '" name="' + xmlEscape(layerName) + '" width="' + w + '" height="' + h + '"' + vis + '>');
+        out.push('  <data encoding="csv">');
+        out.push(csvData(layerCsvValues(layer, w * h), w, h));
+        out.push("  </data>");
+        out.push(" </layer>");
+      }
+    } else {
+      var split = splitLayers(opts.tiles, opts.roles, w, h, opts.ground === "dirt" ? "dirt" : "grass", opts.flips);
+      var groundName = opts.groundLayerName || "Ground";
+      var pathName = opts.pathLayerName || "Paths";
+      out.push(' <layer id="1" name="' + xmlEscape(groundName) + '" width="' + w + '" height="' + h + '">');
+      out.push('  <data encoding="csv">');
+      out.push(csvData(split.ground, w, h));
+      out.push("  </data>");
+      out.push(" </layer>");
+      out.push(' <layer id="2" name="' + xmlEscape(pathName) + '" width="' + w + '" height="' + h + '">');
+      out.push('  <data encoding="csv">');
+      out.push(csvData(split.paths, w, h));
+      out.push("  </data>");
+      out.push(" </layer>");
+    }
     out.push("</map>");
     return out.join("\n") + "\n";
   }
@@ -238,6 +273,7 @@
       roles: opts.roles,
       flips: opts.flips,
       ground: opts.ground,
+      layers: opts.layers,
       tsxName: tsxName
     });
     var tsx = makeTsx({

@@ -5,6 +5,7 @@
   var MapGen = window.PixelSmithMap;
   var Sort = window.PixelSmithSort;
   var MapTiles = window.PixelSmithMapTiles;
+  var MapLayers = window.PixelSmithMapLayers;
   var MapEdit = window.PixelSmithMapEdit;
   var TileExport = window.PixelSmithTileExport;
   var PhotoMap = window.PixelSmithPhotoMap;
@@ -23,6 +24,11 @@
     sheetHash: 0,
     brush: { tool: "dirt", size: 1 },
     mapTool: "brush", // "brush" paints tiles, "box" drags a selection box
+    layerDefs: null,  // map layers bottom to top, shared by runs (build 47)
+    activeLayerId: "",
+    layerSeq: 5,
+    paintTile: -1,
+    paintPick: false,
     markup: { on: false, color: "red", shape: "circle", sig: "", activeRun: 0, nextId: 1 }, // marks over the map
     sort: null,       // { key, ts, roles, selected, els }
     runs: [],         // { seed, map, canvas, panel }
@@ -159,6 +165,7 @@
       state.markup.sig = "";
       state.markup.activeRun = 0;
       state.markup.nextId = 1;
+      resetLayerDefs();
       analyzeAndShow();
     };
     img.onerror = function () {
@@ -785,6 +792,10 @@
     if (!state.sort) return "";
     var cols = state.sort.cols, rows = state.sort.rows;
     if (!isFinite(idx) || idx < 0 || idx >= cols * rows) return "";
+    if (state.paintPick) {
+      var pdef = activeLayerDef();
+      return "Tile " + idx + " (col " + (idx % cols) + ", row " + Math.floor(idx / cols) + "): click to choose it for painting on layer " + (pdef ? pdef.name : "") + ". Right-click sets its label.";
+    }
     var info = (pickerCache.labels || {})[String(idx)];
     var cur = state.sort.crossLabels ? state.sort.crossLabels[String(idx)] : undefined;
     var txt = "no label";
@@ -812,6 +823,7 @@
       if (idx < 0) return;
       e.preventDefault();
       e.stopPropagation();
+      if (state.paintPick) { choosePaintTile(idx); return; }
       openCrossMenu(idx, e.clientX, e.clientY);
     });
     tilePickerCanvas.addEventListener("contextmenu", function (e) {
@@ -828,7 +840,7 @@
     });
     tilePickerCanvas.addEventListener("pointerleave", function () {
       pickerHoverEvent = null;
-      if (pickerStatusEl) pickerStatusEl.textContent = "Point at a tile to see its column, row, and label.";
+      if (pickerStatusEl) pickerStatusEl.textContent = defaultPickerStatus();
       tilePickerCanvas.removeAttribute("title");
     });
   }
@@ -1270,6 +1282,18 @@
     else curTxt = "no label";
     head.textContent = "Tile " + idx + " (col " + (idx % cols) + ", row " + Math.floor(idx / cols) + ") - " + curTxt;
     menu.appendChild(head);
+    var pdef = activeLayerDef();
+    var paintBtn = document.createElement("button");
+    paintBtn.type = "button";
+    paintBtn.className = "cross-menu-btn cross-menu-paint";
+    paintBtn.textContent = "Paint with this tile on " + (pdef ? pdef.name : "the map");
+    paintBtn.title = "Choose this tile for the map Tile brush on the active layer";
+    paintBtn.addEventListener("click", function (ev) {
+      ev.preventDefault();
+      ev.stopPropagation();
+      choosePaintTile(idx);
+    });
+    menu.appendChild(paintBtn);
     var list = document.createElement("div");
     list.className = "cross-menu-list";
     var opts = [["", "Auto (sheet read)"], ["Fill", "Fill"], ["Ground", "Ground"], ["N", "N"], ["NE", "NE"], ["E", "E"], ["SE", "SE"], ["S", "S"], ["SW", "SW"], ["W", "W"], ["NW", "NW"], ["IN_NW", "IN_NW"], ["IN_NE", "IN_NE"], ["IN_SE", "IN_SE"], ["IN_SW", "IN_SW"], ["drop", "Ignore"]];
@@ -1460,15 +1484,24 @@
   var boxFlipVBtn = document.getElementById("box-flip-v");
   var MAX_UNDO = 50;
 
+  function setBrushTool(name) {
+    state.brush.tool = name;
+    toolButtons.forEach(function (b) {
+      var on = b.getAttribute("data-tool") === name;
+      b.classList.toggle("is-active", on);
+      b.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+  }
   toolButtons.forEach(function (btn) {
     btn.addEventListener("click", function () {
-      state.brush.tool = btn.getAttribute("data-tool");
-      toolButtons.forEach(function (b) {
-        var on = b === btn;
-        b.classList.toggle("is-active", on);
-        b.setAttribute("aria-pressed", on ? "true" : "false");
-      });
+      setBrushTool(btn.getAttribute("data-tool"));
       setMapTool("brush");
+      var def = activeLayerDef();
+      if (state.brush.tool === "tile" && !paintTileIsValid()) {
+        setLayerNote("No paint tile chosen. Press Pick tile in Tile picker, or use Paint with this tile in the Tile picker menu.", "error");
+      } else if ((state.brush.tool === "dirt" || state.brush.tool === "grass") && def && !isGroundLayer(def)) {
+        setLayerNote("Dirt and Grass change the Ground layer. Pick Ground to use them, or use Tile or Eraser on " + def.name + ".", "error");
+      }
     });
   });
   mapToolButtons.forEach(function (btn) {
@@ -1835,6 +1868,350 @@
     if (photoIsActive()) renderMaps();
   });
 
+  /* ---------- Map layers (build 47) ---------- */
+
+  var layersListEl = document.getElementById("layers-list");
+  var layerAddBtn = document.getElementById("layer-add");
+  var layerPickTileBtn = document.getElementById("layer-pick-tile");
+  var paintTileSwatch = document.getElementById("paint-tile-swatch");
+  var paintTileLabelEl = document.getElementById("paint-tile-label");
+  var layerNoteEl = document.getElementById("layer-note");
+
+  function setLayerNote(text, kind) {
+    if (layerNoteEl) setMessage(layerNoteEl, text, kind);
+  }
+
+  function resetLayerDefs() {
+    state.layerDefs = MapLayers ? MapLayers.createDefaultDefs() : [];
+    state.activeLayerId = state.layerDefs.length ? state.layerDefs[0].id : "";
+    state.layerSeq = 5;
+    state.paintTile = -1;
+    state.paintPick = false;
+  }
+
+  function getLayerDef(id) {
+    if (!state.layerDefs) return null;
+    for (var i = 0; i < state.layerDefs.length; i++) {
+      if (state.layerDefs[i].id === id) return state.layerDefs[i];
+    }
+    return null;
+  }
+
+  function ensureLayerDefs() {
+    if (!state.layerDefs || !state.layerDefs.length) resetLayerDefs();
+    if (state.layerDefs.length && !getLayerDef(state.activeLayerId)) state.activeLayerId = state.layerDefs[0].id;
+  }
+
+  function layerIndex(id) {
+    if (!state.layerDefs) return -1;
+    for (var i = 0; i < state.layerDefs.length; i++) {
+      if (state.layerDefs[i].id === id) return i;
+    }
+    return -1;
+  }
+
+  function activeLayerDef() {
+    ensureLayerDefs();
+    return getLayerDef(state.activeLayerId) || (state.layerDefs.length ? state.layerDefs[0] : null);
+  }
+
+  function groundLayerDef() {
+    ensureLayerDefs();
+    if (!state.layerDefs.length) return null;
+    return MapLayers ? MapLayers.groundDef(state.layerDefs) : state.layerDefs[0];
+  }
+
+  function isGroundLayer(def) {
+    var g = groundLayerDef();
+    return !!(def && g && def.id === g.id);
+  }
+
+  function paintTileIsValid() {
+    if (!state.sort || !state.sort.cols || !state.sort.rows) return false;
+    var idx = state.paintTile;
+    return typeof idx === "number" && isFinite(idx) && idx >= 0 && idx < state.sort.cols * state.sort.rows;
+  }
+
+  function renderPaintTileUI() {
+    if (!paintTileSwatch) return;
+    var ts = state.tileSize || (state.sort && state.sort.ts) || 32;
+    paintTileSwatch.width = ts;
+    paintTileSwatch.height = ts;
+    var ctx = paintTileSwatch.getContext("2d");
+    ctx.imageSmoothingEnabled = false;
+    ctx.clearRect(0, 0, ts, ts);
+    var ok = false;
+    if (state.image && state.sort && paintTileIsValid()) {
+      var idx = state.paintTile;
+      var sx = (idx % state.sort.cols) * ts;
+      var sy = Math.floor(idx / state.sort.cols) * ts;
+      try { ctx.drawImage(state.image, sx, sy, ts, ts, 0, 0, ts, ts); ok = true; } catch (err) { /* preview only */ }
+    }
+    if (paintTileLabelEl) {
+      if (ok) {
+        paintTileLabelEl.textContent = "Tile " + state.paintTile + " (col " + (state.paintTile % state.sort.cols) + ", row " + Math.floor(state.paintTile / state.sort.cols) + ")";
+      } else {
+        paintTileLabelEl.textContent = "No tile chosen.";
+      }
+    }
+    if (layerPickTileBtn) {
+      layerPickTileBtn.textContent = state.paintPick ? "Cancel tile pick" : "Pick tile in Tile picker";
+      layerPickTileBtn.classList.toggle("is-active", !!state.paintPick);
+      layerPickTileBtn.setAttribute("aria-pressed", state.paintPick ? "true" : "false");
+    }
+  }
+
+  function defaultPickerStatus() {
+    if (state.paintPick) {
+      var d = activeLayerDef();
+      return "Click a tile to choose the paint tile for layer " + (d ? d.name : "") + ". Right-click still sets its label.";
+    }
+    return "Point at a tile to see its column, row, and label.";
+  }
+
+  function choosePaintTile(idx) {
+    if (!state.sort || !state.sheet) return;
+    var cols = state.sort.cols, rows = state.sort.rows;
+    if (!isFinite(idx) || idx < 0 || idx >= cols * rows) return;
+    state.paintTile = idx;
+    state.paintPick = false;
+    setBrushTool("tile");
+    setMapTool("brush");
+    renderPaintTileUI();
+    closeCrossMenu();
+    var def = activeLayerDef();
+    var msg = "Paint tile: tile " + idx + " (col " + (idx % cols) + ", row " + Math.floor(idx / cols) + "). Drag on the map to draw it on layer " + (def ? def.name : "?") + ".";
+    if (def && !def.visible) setLayerNote(msg + " Layer " + def.name + " is hidden. Show it first.", "error");
+    else setLayerNote(msg, "ok");
+    if (pickerStatusEl) pickerStatusEl.textContent = defaultPickerStatus();
+  }
+
+  function resetRunLayers(run, w, h, baseTiles, baseFlips) {
+    ensureLayerDefs();
+    run.layers = MapLayers ? MapLayers.makeRunLayers(state.layerDefs, w, h, baseTiles, baseFlips) : {};
+    var gd = run.layers && run.layers[groundLayerDef().id];
+    run.tiles = gd ? gd.tiles : new Int32Array(w * h).fill(-1);
+    run.flips = gd ? gd.flips : new Uint8Array(w * h);
+  }
+
+  function redrawAllRuns() {
+    if (!state.image || !state.sheet || !state.tileSize) return;
+    state.runs.forEach(function (run) {
+      if (!run.map || !run.layers) return;
+      drawMapCanvas(run, state.tileSize, state.cols, state.sheet, state.sheetW);
+    });
+  }
+
+  function setActiveLayer(id) {
+    var def = getLayerDef(id);
+    if (!def) return;
+    state.activeLayerId = id;
+    if (layersListEl) {
+      var rows = layersListEl.querySelectorAll(".layer-row");
+      for (var i = 0; i < rows.length; i++) {
+        var on = rows[i].getAttribute("data-layer-id") === id;
+        rows[i].classList.toggle("is-active", on);
+        var tag = rows[i].querySelector(".layer-active-tag");
+        if (tag) tag.hidden = !on;
+      }
+    }
+    renderPaintTileUI();
+    if (state.paintPick && pickerStatusEl) pickerStatusEl.textContent = defaultPickerStatus();
+    setLayerNote("Drawing on layer " + def.name + (def.visible ? "." : " (hidden). Show it to draw on it."), def.visible ? "" : "error");
+  }
+
+  function renderLayersPanel() {
+    ensureLayerDefs();
+    if (!layersListEl) return;
+    layersListEl.innerHTML = "";
+    var defs = state.layerDefs;
+    for (var i = defs.length - 1; i >= 0; i--) {
+      (function (def, index) {
+        var row = document.createElement("div");
+        row.className = "layer-row" + (def.id === state.activeLayerId ? " is-active" : "") + (!def.visible ? " is-hidden" : "");
+        row.setAttribute("data-layer-id", def.id);
+        row.setAttribute("role", "listitem");
+
+        var eye = document.createElement("button");
+        eye.type = "button";
+        eye.className = "layer-eye";
+        eye.textContent = def.visible ? "On" : "Off";
+        eye.setAttribute("aria-pressed", def.visible ? "true" : "false");
+        eye.setAttribute("aria-label", (def.visible ? "Hide" : "Show") + " layer " + def.name);
+        eye.title = def.visible ? "Layer is shown. Click to hide." : "Layer is hidden. Click to show.";
+        eye.addEventListener("click", function (e) { e.stopPropagation(); toggleLayerVisible(def.id); });
+        row.appendChild(eye);
+
+        var name = document.createElement("input");
+        name.type = "text";
+        name.className = "layer-name";
+        name.value = def.name;
+        name.maxLength = 24;
+        name.setAttribute("aria-label", "Layer name: " + def.name);
+        name.addEventListener("click", function (e) { e.stopPropagation(); setActiveLayer(def.id); });
+        name.addEventListener("focus", function () { setActiveLayer(def.id); });
+        name.addEventListener("keydown", function (e) {
+          if (e.key === "Enter") { e.preventDefault(); name.blur(); }
+          else if (e.key === "Escape") { name.value = def.name; name.blur(); }
+        });
+        name.addEventListener("change", function () { commitLayerName(def.id, name.value); });
+        row.appendChild(name);
+
+        var tag = document.createElement("span");
+        tag.className = "layer-active-tag";
+        tag.textContent = "Drawing";
+        if (def.id !== state.activeLayerId) tag.hidden = true;
+        row.appendChild(tag);
+
+        var up = document.createElement("button");
+        up.type = "button";
+        up.className = "layer-btn layer-up";
+        up.textContent = "Up";
+        up.disabled = index === defs.length - 1;
+        up.title = "Move layer up (draw later)";
+        up.setAttribute("aria-label", "Move layer " + def.name + " up");
+        up.addEventListener("click", function (e) { e.stopPropagation(); moveLayer(def.id, 1); });
+        row.appendChild(up);
+
+        var down = document.createElement("button");
+        down.type = "button";
+        down.className = "layer-btn layer-down";
+        down.textContent = "Down";
+        down.disabled = index === 0;
+        down.title = "Move layer down (draw earlier)";
+        down.setAttribute("aria-label", "Move layer " + def.name + " down");
+        down.addEventListener("click", function (e) { e.stopPropagation(); moveLayer(def.id, -1); });
+        row.appendChild(down);
+
+        var del = document.createElement("button");
+        del.type = "button";
+        del.className = "layer-btn layer-del";
+        del.textContent = "Delete";
+        del.disabled = defs.length <= 1;
+        del.title = "Delete this layer and its tiles";
+        del.setAttribute("aria-label", "Delete layer " + def.name);
+        del.addEventListener("click", function (e) { e.stopPropagation(); deleteLayer(def.id); });
+        row.appendChild(del);
+
+        row.addEventListener("click", function () { setActiveLayer(def.id); });
+        layersListEl.appendChild(row);
+      })(defs[i], i);
+    }
+    renderPaintTileUI();
+  }
+
+  function commitLayerName(id, raw) {
+    var def = getLayerDef(id);
+    if (!def) return;
+    var txt = MapLayers ? MapLayers.normalizeName(raw, "") : String(raw || "").trim().slice(0, 24);
+    if (!txt) {
+      renderLayersPanel();
+      setLayerNote("Layer name cannot be empty.", "error");
+      return;
+    }
+    if (txt === def.name) { renderLayersPanel(); return; }
+    def.name = txt;
+    renderLayersPanel();
+    if (state.paintPick && pickerStatusEl) pickerStatusEl.textContent = defaultPickerStatus();
+    setLayerNote("Layer renamed to " + txt + ".", "ok");
+  }
+
+  function toggleLayerVisible(id) {
+    var def = getLayerDef(id);
+    if (!def) return;
+    def.visible = !def.visible;
+    renderLayersPanel();
+    redrawAllRuns();
+    if (def.id === state.activeLayerId) {
+      setLayerNote(def.visible ? "Layer " + def.name + " is shown. Drawing on " + def.name + "." : "Layer " + def.name + " is hidden. Show it to draw on it.", def.visible ? "ok" : "error");
+    } else {
+      setLayerNote("Layer " + def.name + " is " + (def.visible ? "shown" : "hidden") + ".", "ok");
+    }
+  }
+
+  function moveLayer(id, delta) {
+    var def = getLayerDef(id);
+    if (!def || !MapLayers) return;
+    if (!MapLayers.moveLayer(state.layerDefs, id, delta)) return;
+    renderLayersPanel();
+    redrawAllRuns();
+    setLayerNote("Moved layer " + def.name + (delta > 0 ? " up." : " down."), "ok");
+  }
+
+  function addLayer() {
+    ensureLayerDefs();
+    var seq = state.layerSeq || 5;
+    var name = "Layer " + seq;
+    while (state.layerDefs.some(function (d) { return d.name === name; })) { seq++; name = "Layer " + seq; }
+    var idNum = seq;
+    var id = "layer-" + idNum;
+    while (getLayerDef(id)) { idNum++; id = "layer-" + idNum; }
+    state.layerSeq = Math.max(seq, state.layerSeq || 5) + 1;
+    var def = { id: id, name: name, role: "", visible: true };
+    state.layerDefs.push(def);
+    state.runs.forEach(function (run) {
+      if (!run.map || !run.layers || !MapLayers) return;
+      MapLayers.addLayerData(run.layers, id, run.map.width, run.map.height);
+    });
+    state.activeLayerId = id;
+    renderLayersPanel();
+    setLayerNote("Added layer " + name + " on top. Drawing on " + name + ".", "ok");
+  }
+
+  function deleteLayer(id) {
+    var def = getLayerDef(id);
+    if (!def) return;
+    if (state.layerDefs.length <= 1) {
+      setLayerNote("Keep at least one layer.", "error");
+      return;
+    }
+    var idx = layerIndex(id);
+    var wasActive = state.activeLayerId === id;
+    var removed = MapLayers ? MapLayers.removeLayer(state.layerDefs, id) : state.layerDefs.splice(idx, 1)[0];
+    if (!removed) return;
+    state.runs.forEach(function (run) {
+      if (run.layers) delete run.layers[id];
+      run.stroke = null;
+      run.drag = null;
+      var keep = function (entry) { return !(entry && entry.layerId === id); };
+      if (run.undoStack) run.undoStack = run.undoStack.filter(keep);
+      if (run.redoStack) run.redoStack = run.redoStack.filter(keep);
+      var gd = run.layers && groundLayerDef() ? run.layers[groundLayerDef().id] : null;
+      if (gd) { run.tiles = gd.tiles; run.flips = gd.flips; }
+      updateRunHead(run);
+    });
+    if (wasActive || !getLayerDef(state.activeLayerId)) {
+      var next = state.layerDefs[Math.min(idx, state.layerDefs.length - 1)];
+      state.activeLayerId = next.id;
+    }
+    renderLayersPanel();
+    redrawAllRuns();
+    updateEditNote();
+    setLayerNote("Deleted layer " + def.name + ". Drawing on " + activeLayerDef().name + ".", "ok");
+  }
+
+  if (layerAddBtn) layerAddBtn.addEventListener("click", addLayer);
+  if (layerPickTileBtn) {
+    layerPickTileBtn.addEventListener("click", function () {
+      if (!state.sort || !state.sheet) {
+        setLayerNote("Load a tileset first, then pick a tile.", "error");
+        return;
+      }
+      state.paintPick = !state.paintPick;
+      renderPaintTileUI();
+      if (pickerStatusEl) pickerStatusEl.textContent = defaultPickerStatus();
+      if (state.paintPick) {
+        var def = activeLayerDef();
+        setMessage(sortNote, "Click a tile in the Tile picker to choose the paint tile for layer " + (def ? def.name : "") + ". Right-click still opens the label menu.", "ok");
+        if (labelSection && labelSection.scrollIntoView) {
+          try { labelSection.scrollIntoView({ block: "start" }); } catch (err) { labelSection.scrollIntoView(); }
+        }
+      } else {
+        setMessage(sortNote, "Tile pick cancelled.", "");
+      }
+    });
+  }
+
   /* ---------- Map render ---------- */
 
   var pendingFrame = 0;
@@ -1883,6 +2260,7 @@
       }
     }
 
+    ensureLayerDefs();
     var runCount = parseInt(runsSelect.value, 10) || 1;
     var roleIndex = MapTiles.buildRoleIndex(state.sort.roles, state.sort.autoDetails);
     var ground = groundSelect.value === "dirt" ? "dirt" : "grass";
@@ -1993,7 +2371,7 @@
           editedTag: editedTag, undoBtn: undoBtn, redoBtn: redoBtn, exportBtn: exportBtn,
           selBox: selBox, sel: null, drag: null,
           overlay: overlay, canvasBox: canvasBox, marks: [], markupDraft: null, markupStart: null,
-          roleIndex: null, opts: null, tiles: null, grid: null, flips: null,
+          roleIndex: null, opts: null, tiles: null, grid: null, flips: null, layers: null,
           imageData: null, pixels: null, stroke: null, undoStack: [], redoStack: []
         };
         bindRunClick(undoBtn, run, undoRun);
@@ -2024,10 +2402,8 @@
         var nSeed = runCount === 1 ? seed : seed + "-" + (nc + 1);
         nrun.seed = nSeed;
         nrun.map = { seed: nSeed, width: w, height: h, grid: new Uint8Array(w * h) };
-        nrun.tiles = new Int32Array(w * h);
-        nrun.tiles.fill(-1);
         nrun.grid = new Uint8Array(w * h);
-        nrun.flips = new Uint8Array(w * h);
+        resetRunLayers(nrun, w, h, null, null);
         nrun.roleIndex = null;
         nrun.opts = { ground: ground, path: pathGround };
         nrun.cross = null;
@@ -2054,6 +2430,7 @@
       renderAllMarkup();
       renderMarkupList();
       updateMarkupUI();
+      renderLayersPanel();
       return;
     }
 
@@ -2118,9 +2495,8 @@
       });
       run.seed = runSeed;
       run.map = map;
-      run.tiles = tiles;
       run.grid = isPath;
-      run.flips = new Uint8Array(w * h);
+      resetRunLayers(run, w, h, tiles, new Uint8Array(w * h));
       run.roleIndex = roleIndex;
       run.cross = crossRes;
       run.crossLayersBoth = crossLayersBoth;
@@ -2149,6 +2525,7 @@
     renderAllMarkup();
     renderMarkupList();
     updateMarkupUI();
+    renderLayersPanel();
   }
 
   /* Keep each run button on its own run (a plain closure would share the last run). */
@@ -2193,16 +2570,11 @@
       tableBody = "No Edge ring box set.";
     }
     var crossTable = "Edge ring\n" + tableBody;
-    /* STEP 41: with an Edge ring, the Tiled layer split comes from the cross
-     * labels too (Ground label = path layer, all other labels = ground layer).
-     * Saved sort roles and tile picks are not used for the export. */
-    var exportRoles = state.sort.roles;
-    if (run.cross && run.cross.ok && run.cross.byLabel) {
-      var gsel = run.opts.ground === "dirt" ? "dirt" : "grass";
-      var otherGround = gsel === "dirt" ? "grass" : "dirt";
-      exportRoles = new Array(state.cols * state.rows);
-      for (var ri = 0; ri < exportRoles.length; ri++) exportRoles[ri] = gsel + "-fill";
-      if (run.cross.byLabel.Ground !== undefined) exportRoles[run.cross.byLabel.Ground] = otherGround + "-fill";
+    /* Build 47: every layer panel layer goes to the Tiled map as its own
+     * layer, bottom to top, with the panel names. Ground holds the map tiles. */
+    var exportLayers = [];
+    if (MapLayers && run.layers) {
+      exportLayers = MapLayers.exportLayers(state.layerDefs, run.layers, run.map.width, run.map.height);
     }
     var res;
     try {
@@ -2216,8 +2588,9 @@
         imageWidth: state.sheet.width,
         imageHeight: state.sheet.height,
         tiles: run.tiles,
-        roles: exportRoles,
+        roles: state.sort.roles,
         flips: run.flips,
+        layers: exportLayers,
         ground: run.opts.ground,
         pngBytes: state.fileBytes,
         crossTable: crossTable
@@ -2230,7 +2603,8 @@
     var zipName = "pixelsmith-run" + runNo + "-" + safeSeed + ".zip";
     downloadZip(res.zip, zipName);
     var exportEmpty = !state.sort.cross && !(activeExport && activeExport.ok);
-    setMessage(mapMessage, "Exported Run " + runNo + " as " + zipName + ": map.tmx, tileset.tsx, tileset.png, cross-table.txt." +
+    var layerNames = exportLayers.map(function (l) { return l.name; }).join(", ");
+    setMessage(mapMessage, "Exported Run " + runNo + " as " + zipName + ": map.tmx (" + exportLayers.length + " layer" + (exportLayers.length === 1 ? "" : "s") + (layerNames ? ": " + layerNames : "") + "), tileset.tsx, tileset.png, cross-table.txt." +
       (exportEmpty ? " The map is empty: no Edge ring box set." : (!state.sort.cross ? " Map built from hand-set labels." : "")),
       exportEmpty ? "error" : "ok");
   }
@@ -2308,10 +2682,11 @@
     var w = run.map.width, h = run.map.height;
     var ts = state.tileSize;
     var cols = state.cols;
-    var sheetW = state.sheetW;
     var tileCount = cols * Math.floor(state.sheet.height / ts);
+    var gdef = groundLayerDef();
+    var gd = (run.layers && gdef) ? run.layers[gdef.id] : null;
+    if (!gd || !gd.tiles) return;
     var repaint = [];
-    var minX = w, minY = h, maxX = -1, maxY = -1;
 
     affected.forEach(function (k) {
       var x = k % w, y = Math.floor(k / w);
@@ -2323,45 +2698,24 @@
       } else {
         t = MapTiles.chooseCellAt(run.grid, w, h, x, y, run.roleIndex, run.opts);
       }
-      var hadFlip = run.flips && run.flips[k];
-      if (hadFlip) run.flips[k] = 0; // a re-blended cell is drawn as the sheet tile
-      if (t !== run.tiles[k] || hadFlip) {
-        run.tiles[k] = t;
+      var hadFlip = gd.flips && gd.flips[k];
+      if (hadFlip) gd.flips[k] = 0; // a re-blended cell is drawn as the sheet tile
+      if (t !== gd.tiles[k] || hadFlip) {
+        gd.tiles[k] = t;
         repaint.push(k);
-        if (x < minX) minX = x;
-        if (x > maxX) maxX = x;
-        if (y < minY) minY = y;
-        if (y > maxY) maxY = y;
       }
     });
     if (!repaint.length) return;
-
-    var src = sheetSrc32();
-    var dst = run.pixels;
-    var outW = w * ts;
-    for (var r = 0; r < repaint.length; r++) {
-      var kk = repaint[r];
-      var cx = kk % w, cy = Math.floor(kk / w);
-      var idx = run.tiles[kk];
-      if (idx < 0 || idx >= tileCount) idx = 0;
-      var sx = (idx % cols) * ts, sy = Math.floor(idx / cols) * ts;
-      for (var ty = 0; ty < ts; ty++) {
-        var s = (sy + ty) * sheetW + sx;
-        var d = (cy * ts + ty) * outW + cx * ts;
-        for (var tx = 0; tx < ts; tx++) dst[d + tx] = src[s + tx];
-      }
-    }
-    var ctx = run.canvas.getContext("2d");
-    ctx.putImageData(run.imageData, 0, 0, minX * ts, minY * ts, (maxX - minX + 1) * ts, (maxY - minY + 1) * ts);
+    run.tiles = gd.tiles;
+    run.flips = gd.flips;
+    redrawRunCells(run, repaint);
   }
 
-  function paintLine(run, from, to) {
+  function paintTerrainLine(run, from, to, value) {
     var w = run.map.width, h = run.map.height;
-    var value = state.brush.tool === "dirt" ? 1 : 0;
     var stroke = run.stroke;
     var affected = new Set();
     var changed = false;
-
     var x0 = from.cx, y0 = from.cy, x1 = to.cx, y1 = to.cy;
     var dx = Math.abs(x1 - x0), dy = Math.abs(y1 - y0);
     var sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
@@ -2388,15 +2742,111 @@
     if (changed) reblend(run, affected);
   }
 
+  function conflictMessage(run, def, k) {
+    if (!MapLayers) return "";
+    var c = MapLayers.layerConflict(state.layerDefs, run.layers, def.id, k);
+    if (!c) return "";
+    var other = getLayerDef(c.otherId);
+    var w = run.map.width;
+    var pos = "col " + (k % w) + ", row " + Math.floor(k / w);
+    if (c.kind === "cover") {
+      return "Blocked at " + pos + ": " + (other ? other.name : "Edges") + " has a wall or cliff tile here. " + def.name + " cannot cover it.";
+    }
+    return "Blocked at " + pos + ": " + (other ? other.name : "a higher layer") + " has a tile here. " + def.name + " cannot sit under it.";
+  }
+
+  function paintTileLine(run, from, to, def, tile) {
+    var w = run.map.width, h = run.map.height;
+    var data = run.layers ? run.layers[def.id] : null;
+    if (!data) return;
+    var stroke = run.stroke;
+    var changed = [];
+    var blockedMsg = "";
+    var x0 = from.cx, y0 = from.cy, x1 = to.cx, y1 = to.cy;
+    var dx = Math.abs(x1 - x0), dy = Math.abs(y1 - y0);
+    var sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
+    var err = dx - dy;
+
+    while (true) {
+      var cells = brushCells(x0, y0, w, h);
+      for (var i = 0; i < cells.length; i++) {
+        var k = cells[i];
+        if (tile >= 0 && MapLayers) {
+          var conf = MapLayers.layerConflict(state.layerDefs, run.layers, def.id, k);
+          if (conf) {
+            if (!blockedMsg) blockedMsg = conflictMessage(run, def, k);
+            continue;
+          }
+        }
+        var oldT = data.tiles[k], oldF = data.flips[k];
+        if (oldT === tile && oldF === 0) continue;
+        if (stroke && !(k in stroke.before)) {
+          stroke.before[k] = { t: oldT, f: oldF };
+          stroke.cells.push(k);
+        }
+        data.tiles[k] = tile;
+        data.flips[k] = 0;
+        changed.push(k);
+      }
+      if (x0 === x1 && y0 === y1) break;
+      var e2 = 2 * err;
+      if (e2 > -dy) { err -= dy; x0 += sx; }
+      if (e2 < dx) { err += dx; y0 += sy; }
+    }
+    if (changed.length) redrawRunCells(run, changed);
+    if (blockedMsg) setLayerNote(blockedMsg, "error");
+    else if (changed.length && state.brush.tool === "eraser") {
+      var cnt = new Set(changed).size;
+      setLayerNote("Erased " + cnt + " cell" + (cnt === 1 ? "" : "s") + " on layer " + def.name + ".", "ok");
+    }
+  }
+
+  function paintLine(run, from, to) {
+    var def = activeLayerDef();
+    if (!def) return;
+    if (!def.visible) {
+      setLayerNote("Layer " + def.name + " is hidden. Show it to draw on it.", "error");
+      return;
+    }
+    var tool = state.brush.tool;
+    if (tool === "dirt" || tool === "grass") {
+      if (!isGroundLayer(def)) {
+        setLayerNote("Dirt and Grass change the Ground layer. Pick Ground to use them, or use Tile or Eraser on " + def.name + ".", "error");
+        return;
+      }
+      paintTerrainLine(run, from, to, tool === "dirt" ? 1 : 0);
+      return;
+    }
+    if (tool === "eraser") {
+      if (isGroundLayer(def)) {
+        paintTerrainLine(run, from, to, 0);
+        return;
+      }
+      paintTileLine(run, from, to, def, -1);
+      return;
+    }
+    if (tool === "tile") {
+      if (!paintTileIsValid()) {
+        setLayerNote("No paint tile chosen. Press Pick tile in Tile picker, or use Paint with this tile in the Tile picker menu.", "error");
+        return;
+      }
+      paintTileLine(run, from, to, def, state.paintTile);
+      return;
+    }
+  }
+
   function attachRunBrush(run) {
     run.canvas.addEventListener("pointerdown", function (e) {
       if (state.mapTool === "box") return;
       if (e.pointerType === "mouse" && e.button !== 0) return;
-      if (!run.grid || !run.tiles || !run.pixels) return;
+      if (!run.layers || !run.pixels) return;
       var cell = cellFromRunEvent(run, e, false);
       if (!cell) return;
       e.preventDefault();
-      run.stroke = { type: "stroke", cells: [], before: {}, after: {}, last: cell };
+      var def = activeLayerDef();
+      var isTerrain = state.brush.tool === "dirt" || state.brush.tool === "grass" ||
+        (state.brush.tool === "eraser" && def && isGroundLayer(def));
+      run.stroke = { type: isTerrain ? "stroke" : "paint", layerId: def ? def.id : "", cells: [], before: {}, after: {}, last: cell };
       try { run.canvas.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
       paintLine(run, cell, cell);
     });
@@ -2412,8 +2862,17 @@
       var stroke = run.stroke;
       run.stroke = null;
       if (!stroke.cells.length) return;
-      for (var i = 0; i < stroke.cells.length; i++) {
-        stroke.after[stroke.cells[i]] = run.grid[stroke.cells[i]];
+      if (stroke.type === "paint") {
+        var data = run.layers ? run.layers[stroke.layerId] : null;
+        if (!data) return;
+        for (var i = 0; i < stroke.cells.length; i++) {
+          var k = stroke.cells[i];
+          stroke.after[k] = { t: data.tiles[k], f: data.flips[k] };
+        }
+      } else {
+        for (var j = 0; j < stroke.cells.length; j++) {
+          stroke.after[stroke.cells[j]] = run.grid[stroke.cells[j]];
+        }
       }
       run.undoStack.push(stroke);
       if (run.undoStack.length > MAX_UNDO) run.undoStack.shift();
@@ -2440,20 +2899,45 @@
     if (changed) reblend(run, affected);
   }
 
-  function mapAdapter(run) {
+  function applyLayerStroke(run, stroke, values) {
+    var data = run.layers ? run.layers[stroke.layerId] : null;
+    if (!data) return;
+    var cells = [];
+    for (var i = 0; i < stroke.cells.length; i++) {
+      var k = stroke.cells[i];
+      var v = values[k];
+      if (!v) continue;
+      if (data.tiles[k] === v.t && data.flips[k] === v.f) continue;
+      data.tiles[k] = v.t;
+      data.flips[k] = v.f;
+      cells.push(k);
+    }
+    if (cells.length) redrawRunCells(run, cells);
+  }
+
+  function mapAdapter(run, def) {
+    def = def || activeLayerDef();
+    var n = run.map.width * run.map.height;
+    var data = (def && run.layers) ? run.layers[def.id] : null;
+    if (!data) data = { tiles: new Int32Array(n).fill(-1), flips: new Uint8Array(n) };
+    var ground = isGroundLayer(def);
     return {
       width: run.map.width,
       height: run.map.height,
-      grid: run.grid,
-      tiles: run.tiles,
-      flips: run.flips
+      grid: ground ? run.grid : (run._boxGrid || (run._boxGrid = new Uint8Array(n))),
+      tiles: data.tiles,
+      flips: data.flips
     };
   }
 
   /* Put back a box edit snapshot ("before" for undo, "after" for redo). */
   function restoreBoxEntry(run, entry, which) {
+    var def = getLayerDef(entry.layerId) || activeLayerDef();
+    if (!def) return;
     var snap = which === "before" ? entry.before : entry.after;
-    MapEdit.restoreRect(mapAdapter(run), snap);
+    MapEdit.restoreRect(mapAdapter(run, def), snap);
+    var gd = run.layers && groundLayerDef() ? run.layers[groundLayerDef().id] : null;
+    if (gd) { run.tiles = gd.tiles; run.flips = gd.flips; }
     run.sel = which === "before" ? entry.boxBefore : entry.boxAfter;
     drawMapCanvas(run, state.tileSize, state.cols, state.sheet, state.sheetW);
     updateSelectionUI(run);
@@ -2464,6 +2948,7 @@
     if (!run.undoStack.length) return;
     var entry = run.undoStack.pop();
     if (entry.type === "box") restoreBoxEntry(run, entry, "before");
+    else if (entry.type === "paint") applyLayerStroke(run, entry, entry.before);
     else applyStroke(run, entry, entry.before);
     run.redoStack.push(entry);
     updateRunHead(run);
@@ -2474,29 +2959,18 @@
     if (!run.redoStack.length) return;
     var entry = run.redoStack.pop();
     if (entry.type === "box") restoreBoxEntry(run, entry, "after");
+    else if (entry.type === "paint") applyLayerStroke(run, entry, entry.after);
     else applyStroke(run, entry, entry.after);
     run.undoStack.push(entry);
     updateRunHead(run);
     updateEditNote();
   }
 
-  /*
-   * Copy tile pixels straight into one image for the whole map.
-   * Each map keeps one image buffer, so a redraw does not make new memory,
-   * and each tile row is copied in one go.
-   */
-  function drawMapCanvas(run, ts, sheetCols, sheet, sheetW) {
-    var map = run.map;
-    var tiles = run.tiles;
-    var flips = run.flips;
-    if (!sheet || !sheet.data || !state.image) {
-      run.blankCells = (run.blankCells || 0) + map.width * map.height;
-      return;
-    }
-    var w = map.width;
-    var h = map.height;
-    var outW = w * ts;
-    var outH = h * ts;
+  /* ---------- Layer compositor and map redraw (build 47) ---------- */
+
+  function ensureRunImage(run, ts) {
+    var outW = run.map.width * ts;
+    var outH = run.map.height * ts;
     var canvas = run.canvas;
     if (canvas.width !== outW || canvas.height !== outH) {
       canvas.width = outW;
@@ -2508,11 +2982,37 @@
       run.imageData = ctx.createImageData(outW, outH);
       run.pixels = new Uint32Array(run.imageData.data.buffer);
     }
-    var dst = run.pixels;
+    return { ctx: ctx, outW: outW, outH: outH, out: run.pixels };
+  }
+
+  /* Draw one semi see-through source pixel over a destination pixel. */
+  function blendPixel(dst, i, sv) {
+    var sa = sv >>> 24;
+    if (!sa) return;
+    if (sa === 255) { dst[i] = sv; return; }
+    var dv = dst[i];
+    var da = dv >>> 24;
+    if (!da) { dst[i] = sv; return; }
+    var sr = sv & 255, sg = (sv >>> 8) & 255, sb = (sv >>> 16) & 255;
+    var dr = dv & 255, dg = (dv >>> 8) & 255, db = (dv >>> 16) & 255;
+    var outA = sa + da * (255 - sa) / 255;
+    var r = Math.round((sr * sa + dr * da * (255 - sa) / 255) / outA);
+    var g = Math.round((sg * sa + dg * da * (255 - sa) / 255) / outA);
+    var b = Math.round((sb * sa + db * da * (255 - sa) / 255) / outA);
+    dst[i] = ((Math.round(outA) & 255) << 24) | ((b & 255) << 16) | ((g & 255) << 8) | (r & 255);
+  }
+
+  /*
+   * Make one cell painter for a run. Visible layers draw bottom to top:
+   * Ground, Edges, Props, Upper (in panel order). A higher layer only paints
+   * its own pixels; clear pixels in a tile show the layers below.
+   */
+  function makeCellCompositor(run, ts, sheetCols, sheet, sheetW) {
     var src = sheetSrc32();
     var tileCount = sheetCols * Math.floor(sheet.height / ts);
-
-    // For each dest pixel in a turned tile, the source pixel offset in the sheet.
+    var w = run.map.width;
+    var outW = w * ts;
+    var dst = run.pixels;
     var orient = {};
     function orientOffsets(code) {
       if (orient[code]) return orient[code];
@@ -2525,50 +3025,98 @@
       orient[code] = srcForDest;
       return srcForDest;
     }
-
-    // Write the map image row by row, so the output buffer is filled in order.
-    // This is the fastest of the copy orders tried at 100 x 60 with 32 px tiles.
-    var sxs = new Int32Array(w);
-    var sys = new Int32Array(w);
-    var ors = new Uint8Array(w);
-    for (var y = 0; y < h; y++) {
-      var row = y * w;
-      for (var cx = 0; cx < w; cx++) {
-        var idx = tiles[row + cx];
+    var defs = state.layerDefs || [];
+    var visible = [];
+    for (var i = 0; i < defs.length; i++) {
+      if (!defs[i].visible) continue;
+      var ld = run.layers ? run.layers[defs[i].id] : null;
+      if (ld) visible.push(ld);
+    }
+    return function composeCell(k, result) {
+      var cx = k % w, cy = Math.floor(k / w);
+      var dRowBase = cy * ts * outW + cx * ts;
+      for (var ty = 0; ty < ts; ty++) {
+        var drow = dRowBase + ty * outW;
+        for (var tx = 0; tx < ts; tx++) dst[drow + tx] = 0;
+      }
+      for (var li = 0; li < visible.length; li++) {
+        var data = visible[li];
+        var idx = data.tiles[k];
+        if (idx === -1 || idx === undefined || idx === null) continue;
         if (typeof idx !== "number" || !isFinite(idx) || idx !== Math.floor(idx) || idx < 0 || idx >= tileCount) {
-          /* Not a sheet cell on the loaded tileset: leave this cell blank. */
-          sxs[cx] = -1;
-          sys[cx] = 0;
-          ors[cx] = 0;
-          run.blankCells = (run.blankCells || 0) + 1;
+          if (result && typeof idx === "number" && isFinite(idx) && idx >= tileCount) result.blank = (result.blank || 0) + 1;
           continue;
         }
-        sxs[cx] = (idx % sheetCols) * ts;
-        sys[cx] = Math.floor(idx / sheetCols) * ts;
-        ors[cx] = flips ? flips[row + cx] : 0;
-      }
-      for (var ty = 0; ty < ts; ty++) {
-        var drow = (y * ts + ty) * outW;
-        for (var x = 0; x < w; x++) {
-          var dBase = drow + x * ts;
-          if (sxs[x] < 0) {
-            for (var bx = 0; bx < ts; bx++) dst[dBase + bx] = 0;
-            continue;
+        var flip = data.flips ? data.flips[k] : 0;
+        var sx = (idx % sheetCols) * ts, sy = Math.floor(idx / sheetCols) * ts;
+        var sBase = sy * sheetW + sx;
+        if (!flip) {
+          for (var y2 = 0; y2 < ts; y2++) {
+            var drow2 = dRowBase + y2 * outW;
+            var srow = sBase + y2 * sheetW;
+            for (var x2 = 0; x2 < ts; x2++) {
+              var sv = src[srow + x2];
+              var sa = sv >>> 24;
+              if (sa === 0) continue;
+              if (sa === 255) { dst[drow2 + x2] = sv; continue; }
+              blendPixel(dst, drow2 + x2, sv);
+            }
           }
-          var sBase = (sys[x] + ty) * sheetW + sxs[x];
-          if (!ors[x]) {
-            for (var tx = 0; tx < ts; tx++) dst[dBase + tx] = src[sBase + tx];
-          } else {
-            var off = orientOffsets(ors[x]);
-            var tBase = sys[x] * sheetW + sxs[x];
-            var dRow = dBase;
-            var sRow = ty * ts;
-            for (var tx = 0; tx < ts; tx++) dst[dRow + tx] = src[tBase + off[sRow + tx]];
+        } else {
+          var off = orientOffsets(flip);
+          for (var y3 = 0; y3 < ts; y3++) {
+            var drow3 = dRowBase + y3 * outW;
+            var srowIdx = y3 * ts;
+            for (var x3 = 0; x3 < ts; x3++) {
+              var tv = src[sBase + off[srowIdx + x3]];
+              var ta = tv >>> 24;
+              if (ta === 0) continue;
+              if (ta === 255) { dst[drow3 + x3] = tv; continue; }
+              blendPixel(dst, drow3 + x3, tv);
+            }
           }
         }
       }
+    };
+  }
+
+  /* Redraw a few changed cells only, then upload only their bounding box. */
+  function redrawRunCells(run, cells) {
+    if (!state.image || !state.sheet || !state.tileSize || !run.map || !run.layers || !run.pixels) return;
+    var ts = state.tileSize, w = run.map.width, h = run.map.height;
+    var box = ensureRunImage(run, ts);
+    var compose = makeCellCompositor(run, ts, state.cols, state.sheet, state.sheetW);
+    var seen = new Set();
+    var minX = w, minY = h, maxX = -1, maxY = -1;
+    for (var i = 0; i < cells.length; i++) {
+      var k = cells[i];
+      if (k < 0 || k >= w * h || seen.has(k)) continue;
+      seen.add(k);
+      compose(k);
+      var x = k % w, y = Math.floor(k / w);
+      if (x < minX) minX = x;
+      if (x > maxX) maxX = x;
+      if (y < minY) minY = y;
+      if (y > maxY) maxY = y;
     }
-    ctx.putImageData(run.imageData, 0, 0);
+    if (maxX < 0) return;
+    box.ctx.putImageData(run.imageData, 0, 0, minX * ts, minY * ts, (maxX - minX + 1) * ts, (maxY - minY + 1) * ts);
+  }
+
+  /* Redraw the whole map: all visible layers, bottom to top, into one image. */
+  function drawMapCanvas(run, ts, sheetCols, sheet, sheetW) {
+    var map = run.map;
+    if (!sheet || !sheet.data || !state.image) {
+      run.blankCells = (run.blankCells || 0) + map.width * map.height;
+      return;
+    }
+    var w = map.width, h = map.height;
+    var box = ensureRunImage(run, ts);
+    var compose = makeCellCompositor(run, ts, sheetCols, sheet, sheetW);
+    var result = { blank: 0 };
+    for (var k = 0; k < w * h; k++) compose(k, result);
+    run.blankCells = result.blank || 0;
+    box.ctx.putImageData(run.imageData, 0, 0);
   }
 
   /* Fit each map to its panel. Pixel scale is a whole number when it fits. */
@@ -2681,6 +3229,21 @@
     run.canvas.addEventListener("pointercancel", endDrag);
   }
 
+  function boxLayerConflict(run, def, box) {
+    if (!MapLayers || !run.layers || !box) return "";
+    var w = run.map.width;
+    var data = run.layers[def.id];
+    if (!data) return "";
+    for (var y = box.y; y < box.y + box.h; y++) {
+      for (var x = box.x; x < box.x + box.w; x++) {
+        var k = y * w + x;
+        if (data.tiles[k] < 0) continue;
+        if (MapLayers.layerConflict(state.layerDefs, run.layers, def.id, k)) return conflictMessage(run, def, k);
+      }
+    }
+    return "";
+  }
+
   function runBoxAction(kind, doneText) {
     var run = currentBoxRun();
     if (!run) {
@@ -2691,11 +3254,27 @@
       setMessage(boxNote, "Box edits are not ready. Reload the page.", "error");
       return;
     }
-    var res = MapEdit.applyBoxEdit(mapAdapter(run), kind, run.sel);
+    var def = activeLayerDef();
+    if (!def) return;
+    if (!def.visible) {
+      setMessage(boxNote, "Layer " + def.name + " is hidden. Show it to edit it.", "error");
+      return;
+    }
+    var adapter = mapAdapter(run, def);
+    var res = MapEdit.applyBoxEdit(adapter, kind, run.sel);
     if (!res.ok) {
       setMessage(boxNote, res.error, "error");
       return;
     }
+    var blocked = boxLayerConflict(run, def, res.op.boxAfter);
+    if (blocked) {
+      MapEdit.restoreRect(adapter, res.op.before);
+      setMessage(boxNote, blocked, "error");
+      return;
+    }
+    res.op.layerId = def.id;
+    var gd = run.layers && groundLayerDef() ? run.layers[groundLayerDef().id] : null;
+    if (gd) { run.tiles = gd.tiles; run.flips = gd.flips; }
     run.undoStack.push(res.op);
     if (run.undoStack.length > MAX_UNDO) run.undoStack.shift();
     run.redoStack = [];
@@ -2704,7 +3283,7 @@
     updateSelectionUI(run);
     updateRunHead(run);
     updateEditNote();
-    setMessage(boxNote, doneText + " Selected box: " + run.sel.w + " x " + run.sel.h + " tiles at x " + run.sel.x + ", y " + run.sel.y + ".", "ok");
+    setMessage(boxNote, doneText + " Selected box: " + run.sel.w + " x " + run.sel.h + " tiles at x " + run.sel.x + ", y " + run.sel.y + " on layer " + def.name + ".", "ok");
   }
 
   boxRotateCwBtn.addEventListener("click", function () {

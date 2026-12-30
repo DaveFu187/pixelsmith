@@ -3,7 +3,7 @@
 PixelSmith is a small pixel art tool for 2D top-down games.
 It runs as a plain web page. No install. No internet needed.
 
-Current state: step 22. The Map tab works (tileset loader, seeded map generator, photo to map, tile sorter, labeling window, blended map drawing, brush fix, box select with rotate and flip, Tiled export). The Sprite tab has the manual part swap, the one-press whole-sheet apply, colour matching, a compressed PNG export, the part finder (Find on all frames), a draw mode (pencil, eraser, colour picker, brush 1 or 2 px), frame flip left-right and up-down, onion skin, undo/redo, whole-sheet recolour to a palette (nearest colour or ramp/shade mode), a 1 pixel outline (outside or inside, full or partly see-through), an animation preview (play, pause, scrub, speed, tiled strip, checker or flat background), a soft drop shadow made from the sprite shape, and a Photo to sprite panel that turns a photo or pen sketch into a small pixel sprite in the palette (a pixel converter, no AI model). The Cut & Pack tab cuts loose PNGs into pieces and packs many small PNGs into one sheet with a JSON index. The Tile Maker tab makes 3 to 6 seamless edge variants of one square tile. A small command line tool (`cli.js`) runs the map and sort core without a browser.
+Current state: build 47. The Map tab works (tileset loader, seeded map generator, photo to map, labeling window, blended map drawing, brush fix, a layers panel with Ground, Edges, Props and Upper, layer tile drawing from the Tile picker, box select with rotate and flip, layered Tiled export). The Sprite tab has the manual part swap, the one-press whole-sheet apply, colour matching, a compressed PNG export, the part finder (Find on all frames), a draw mode (pencil, eraser, colour picker, brush 1 or 2 px), frame flip left-right and up-down, onion skin, undo/redo, whole-sheet recolour to a palette (nearest colour or ramp/shade mode), a 1 pixel outline (outside or inside, full or partly see-through), an animation preview (play, pause, scrub, speed, tiled strip, checker or flat background), a soft drop shadow made from the sprite shape, and a Photo to sprite panel that turns a photo or pen sketch into a small pixel sprite in the palette (a pixel converter, no AI model). The Cut & Pack tab cuts loose PNGs into pieces and packs many small PNGs into one sheet with a JSON index. The Tile Maker tab makes 3 to 6 seamless edge variants of one square tile. A small command line tool (`cli.js`) runs the map and sort core without a browser.
 
 ## How to open it in a browser
 
@@ -47,6 +47,27 @@ The map now uses the sort: the ground uses grass fill tiles, the paths use dirt 
 - The sorter works out which way each edge and corner tile faces from its pixels, so the right tile is picked for each of the 8 cases (4 edges + 4 corners).
 - Single-tile dots are cleaned first: a lone path tile becomes ground, and a ground tile with path on all 4 sides becomes path. This keeps the map free of single-tile holes and stray specks.
 - If a shape group is empty (for example no corner tiles found or labeled), those spots use the fill tile and a small note under the map controls says so.
+
+### Layers (build 47)
+
+The **Layers** panel sits under the map. It lists the layers top to bottom: **Upper**, **Props**, **Edges**, **Ground**.
+
+- **On / Off** beside a layer shows or hides it. The map redraws at once with only the shown layers. The canvas shows a checker behind empty cells.
+- Click a layer row or its name box to pick the layer you draw on. A green **Drawing** tag marks it.
+- Type in a layer name box to rename the layer (up to 24 letters). **Add layer** adds a new empty layer on top. **Up** and **Down** move a layer. **Delete** removes the layer and its tiles; the last layer cannot be deleted.
+- **Tile brush** shows the sheet tile chosen for drawing. Press **Pick tile in Tile picker**, scroll to the **Tile picker**, then click a tile to choose it. Right-click still opens the label menu. You can also open the Tile picker menu and press **Paint with this tile on <layer>**.
+- Pick the **Tile** brush, then drag on the map to draw the chosen tile on the chosen layer only. Brush size 1, 2 or 4 works.
+- **Dirt** and **Grass** change the **Ground** layer only (a warning shows if another layer is chosen). **Eraser** clears the chosen layer: on Ground it sets the cell back to grass as before; on Edges, Props and Upper it removes the tile from that layer only.
+- Each brush stroke on a layer is one undo step, the same as before. Undo and Redo work per change. **Box select**, rotate and flip act on the chosen layer only.
+- Hiding a layer redraws the map without it. Showing it again brings it back. Layer tiles are kept until a new seed, Reroll or a new tileset rebuilds the map.
+
+Layer rules:
+
+- Ground is the base. It can sit under any layer.
+- Edges hold walls, cliff tops and cliff faces. Edges can sit over Ground.
+- Props and Upper can draw over Ground, but not over a cell that has an **Edges** tile. A tree or rock on Props or Upper never lands on a wall or cliff.
+- Edges cannot be placed on a cell that already has a Props or Upper tile. Nothing on a higher layer covers a wall or cliff.
+- These rules also hold after layers are renamed or reordered. The line under the layer buttons says why a blocked cell was refused.
 
 ### From photo
 
@@ -109,9 +130,9 @@ When a ring box or hand label set is present, the photo map works out each cell'
 
 ### Brush fix
 
-Under the map controls there is a brush row:
+Under the layers panel and map controls there is a brush row:
 
-- **Brush**: pick **Dirt**, **Grass** or **Eraser**. The eraser sets the ground back to grass.
+- **Brush**: pick **Dirt**, **Grass**, **Tile** or **Eraser**. Dirt and Grass change the Ground layer. Tile draws the tile chosen in the Tile picker on the chosen layer. Eraser clears the chosen layer: on Ground it sets the ground back to grass; on another layer it removes the tile from that layer only.
 - **Brush size**: 1, 2 or 4 tiles.
 
 Drag on any run map to paint. A fast drag paints a straight line between the cells under the mouse, so the stroke has no gaps.
@@ -141,13 +162,14 @@ How the box works:
 
 Each run panel has an **Export** button. It exports that run (painted and box fixes included) as one `.zip` download. With several runs, press the Export button of the run you want. No server is used.
 
-The zip holds three files:
+The zip holds four files:
 
-- `map.tmx` - Tiled map with CSV layer data and two layers: **Ground** (ground tiles, with their edge and corner blends) and **Paths** (path tiles and their blend tiles). Each cell has its tile on one layer; the other layer is empty (0) there.
+- `map.tmx` - Tiled map with CSV layer data. Build 47 writes one Tiled layer for each layer in the Layers panel, bottom to top, with the panel names: **Ground**, **Edges**, **Props**, **Upper**, plus any layers you added. A hidden layer is written with `visible="0"`. An empty cell is 0; a tile is gid = sheet tile index + 1. The generated map tiles (ground, paths and their edge/corner blends) sit on **Ground**. A turned or flipped cell has the Tiled flip flags in the top bits of its gid.
 - `tileset.tsx` - external tileset, `firstgid` 1, pointing at `tileset.png`. It always lists the full tileset image (all tiles, all columns), also when tiles have labels.
 - `tileset.png` - a byte copy of the uploaded tileset PNG.
+- `cross-table.txt` - the Edge ring label table, when labels are set.
 
-Tile ids: gid = sheet tile index + 1 (the sheet is counted left to right, top to bottom). A turned or flipped cell has the Tiled flip flags in the top bits of its gid (see **Box select, rotate and flip** above); the layer is still chosen by the plain tile index, so grass ground stays on **Ground** and path tiles stay on **Paths**. The layer names, map size, tile size, ground and path choices come from the current map. The map carries a `seed` property. Edits are in the exported file; undo history and sort labels are not.
+The map carries a `seed` property. Hidden layers are still in the file so the game or Tiled can use them. The **Export marked PNG** button draws the visible map layers plus the marks and notes. Edits are in the exported file; undo history and sheet labels are not.
 
 ## Label tiles and the Tile picker
 
@@ -158,7 +180,7 @@ The **Label tiles** section has two parts: the **Edge ring** tools with the **Ti
 The Tile picker shows the whole sheet in its **original layout**: the same column count, the same row count and the same column and row order as the sheet image. Every sheet cell has its own place, including empty or transparent cells. It never repacks or reorders tiles when labels change or when the map is drawn.
 
 - The sheet tiles are drawn once on a cached canvas. Labels, chips and **?** badges are drawn on a second layer on top, so they never move a tile.
-- Click or right-click any picker tile to open the label menu: **Auto (sheet read)**, **Fill**, **Ground**, all compass labels, and **Ignore**.
+- Click or right-click any picker tile to open the label menu: **Paint with this tile on <layer>** (for the map Tile brush), **Auto (sheet read)**, **Fill**, **Ground**, all compass labels, and **Ignore**. Press **Pick tile in Tile picker** in the Layers panel, then click a picker tile to choose it for drawing without opening the label menu; right-click still opens the label menu.
 - The line under the picker shows the tile number, column, row and label for the tile under the mouse pointer.
 - **Clear hand labels** removes all hand-set labels for this tile size and grid, after the picker fills its window with the sheet grid again. The Edge ring box is kept. Use **Auto (sheet read)** in the menu to clear one tile only.
 - **Ignore** in the menu keeps that sheet tile out of the auto read. It shows as a grey chip on the picker and on the sheet.

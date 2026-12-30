@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="pixelsmith-build" content="46">
+  <meta name="pixelsmith-build" content="47">
   <title>PixelSmith</title>
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -16,13 +16,13 @@
       <button class="tab" role="tab" aria-selected="false" data-tab="cut" id="tab-cut">Cut &amp; Pack</button>
       <button class="tab" role="tab" aria-selected="false" data-tab="tilemaker" id="tab-tilemaker">Tile Maker</button>
     </nav>
-    <span class="build-stamp" id="build-stamp" title="PixelSmith build loaded in this page">Build 46</span>
+    <span class="build-stamp" id="build-stamp" title="PixelSmith build loaded in this page">Build 47</span>
   </header>
 
   <main>
     <section class="panel is-active" id="panel-map" role="tabpanel" aria-labelledby="tab-map">
       <p class="intro">Drop a raw tileset <code>.png</code> here. PixelSmith finds the tile size and cuts the grid.</p>
-      <p class="build-line" id="build-line">PixelSmith build 46 is loaded.</p>
+      <p class="build-line" id="build-line">PixelSmith build 47 is loaded.</p>
 
       <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Drop a tileset PNG or click to choose a file">
         <input type="file" id="file-input" accept="image/png,image/*" hidden>
@@ -49,6 +49,23 @@
         <p class="map-note" id="map-note" role="status" aria-live="polite"></p>
         <p class="cross-table" id="map-cross-table">Tile table: no Edge ring box set.</p>
         <p class="message" id="map-message" role="status" aria-live="polite"></p>
+
+        <section class="layers-panel" id="layers-panel" aria-label="Map layers">
+          <div class="layers-head">
+            <h3 class="photo-title">Layers</h3>
+            <button id="layer-add" class="btn btn-small" type="button">Add layer</button>
+            <span class="layers-hint">Top layer draws last. Pick a layer to draw on it.</span>
+          </div>
+          <div class="layers-list" id="layers-list" role="list"></div>
+          <div class="layers-paint-row">
+            <span class="field-label">Tile brush</span>
+            <canvas id="paint-tile-swatch" width="32" height="32" aria-label="Tile chosen for map drawing"></canvas>
+            <span id="paint-tile-label" class="layers-paint-label">No tile chosen.</span>
+            <button id="layer-pick-tile" class="btn btn-small" type="button" aria-pressed="false">Pick tile in Tile picker</button>
+          </div>
+          <p class="layers-help">Ground is the base. Edges hold walls, cliff tops and cliff faces. Props and Upper can draw over Ground, but not over an Edges tile. Edges cannot sit under a Props or Upper tile. Eraser clears only the chosen layer (on Ground it resets the cell to grass).</p>
+          <p class="message layers-note" id="layer-note" role="status" aria-live="polite"></p>
+        </section>
 
         <div class="controls">
           <div class="field field-seed">
@@ -159,6 +176,7 @@
             <div class="brush-tools" role="group" aria-label="Brush tool">
               <button type="button" class="tool-btn is-active" data-tool="dirt" id="tool-dirt" aria-pressed="true">Dirt</button>
               <button type="button" class="tool-btn" data-tool="grass" id="tool-grass" aria-pressed="false">Grass</button>
+              <button type="button" class="tool-btn" data-tool="tile" id="tool-tile" aria-pressed="false">Tile</button>
               <button type="button" class="tool-btn" data-tool="eraser" id="tool-eraser" aria-pressed="false">Eraser</button>
             </div>
           </div>
@@ -767,20 +785,21 @@
 
   <footer class="footer">PixelSmith · works offline · no install</footer>
 
-  <script src="mapgen.js?v=46"></script>
-  <script src="tilesort.js?v=46"></script>
-  <script src="maptiles.js?v=46"></script>
-  <script src="photomap.js?v=46"></script>
-  <script src="mapedit.js?v=46"></script>
-  <script src="tileexport.js?v=46"></script>
-  <script src="spritecore.js?v=46"></script>
-  <script src="spriteconvert.js?v=46"></script>
-  <script src="spriteanim.js?v=46"></script>
-  <script src="spriteui.js?v=46"></script>
-  <script src="sheetcut.js?v=46"></script>
-  <script src="sheetcutui.js?v=46"></script>
-  <script src="tilemaker.js?v=46"></script>
-  <script src="tilemakerui.js?v=46"></script>
-  <script src="app.js?v=46"></script>
+  <script src="mapgen.js?v=47"></script>
+  <script src="tilesort.js?v=47"></script>
+  <script src="maptiles.js?v=47"></script>
+  <script src="maplayers.js?v=47"></script>
+  <script src="photomap.js?v=47"></script>
+  <script src="mapedit.js?v=47"></script>
+  <script src="tileexport.js?v=47"></script>
+  <script src="spritecore.js?v=47"></script>
+  <script src="spriteconvert.js?v=47"></script>
+  <script src="spriteanim.js?v=47"></script>
+  <script src="spriteui.js?v=47"></script>
+  <script src="sheetcut.js?v=47"></script>
+  <script src="sheetcutui.js?v=47"></script>
+  <script src="tilemaker.js?v=47"></script>
+  <script src="tilemakerui.js?v=47"></script>
+  <script src="app.js?v=47"></script>
 </body>
 </html>

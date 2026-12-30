@@ -423,6 +423,12 @@ main {
   position: relative;
   display: inline-block;
   line-height: 0;
+  background-color: #1a1d25;
+  background-image:
+    linear-gradient(45deg, #242936 25%, transparent 25%, transparent 75%, #242936 75%),
+    linear-gradient(45deg, #242936 25%, transparent 25%, transparent 75%, #242936 75%);
+  background-size: 12px 12px;
+  background-position: 0 0, 6px 6px;
 }
 .map-selection {
   position: absolute;
@@ -442,7 +448,7 @@ main {
   image-rendering: pixelated;
   image-rendering: crisp-edges;
   height: auto;
-  background: #101217;
+  background: transparent;
 }
 
 .btn-small { padding: 5px 12px; font-size: 13px; }
@@ -1453,6 +1459,139 @@ main {
   .map-stage { flex-direction: column; }
   .photo-side { flex: 0 0 auto; }
 }
+
+/* ---------- Map layers (build 47) ---------- */
+.layers-panel {
+  margin: 10px 0 12px;
+  padding: 10px 12px;
+  background: #15171d;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.layers-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+}
+.layers-head .photo-title { margin: 0; }
+.layers-hint { flex: 1 1 220px; font-size: 12px; color: var(--muted); }
+.layers-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  margin-top: 8px;
+}
+.layer-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 6px;
+  background: #101217;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.layer-row.is-active {
+  border-color: var(--accent);
+  background: #16211b;
+}
+.layer-row.is-hidden { opacity: 0.78; }
+.layer-row.is-hidden .layer-name {
+  color: var(--muted);
+  text-decoration: line-through;
+}
+.layer-eye {
+  min-width: 42px;
+  padding: 4px 8px;
+  font: inherit;
+  font-size: 12px;
+  font-weight: 700;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--panel-2);
+  color: var(--accent);
+  cursor: pointer;
+}
+.layer-row.is-hidden .layer-eye { color: var(--muted); background: #1b1d24; }
+.layer-name {
+  flex: 1 1 120px;
+  min-width: 0;
+  padding: 4px 8px;
+  font: inherit;
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--text);
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 5px;
+}
+.layer-name:hover { border-color: var(--line); }
+.layer-name:focus { outline: 2px solid var(--accent); outline-offset: 1px; background: #0b0d11; }
+.layer-active-tag {
+  padding: 2px 7px;
+  font-size: 11px;
+  font-weight: 700;
+  color: #101217;
+  background: var(--accent);
+  border-radius: 999px;
+  white-space: nowrap;
+}
+.layer-active-tag[hidden] { display: none; }
+.layer-btn {
+  padding: 4px 8px;
+  font: inherit;
+  font-size: 12px;
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  background: var(--panel-2);
+  color: var(--text);
+  cursor: pointer;
+}
+.layer-btn:hover:not(:disabled) { border-color: var(--accent); }
+.layer-btn:disabled { opacity: 0.4; cursor: default; }
+.layer-btn.layer-del { color: var(--danger); }
+.layer-eye:focus-visible, .layer-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.layers-paint-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 8px;
+  margin-top: 8px;
+  padding-top: 8px;
+  border-top: 1px solid var(--line);
+}
+#paint-tile-swatch {
+  width: 32px;
+  height: 32px;
+  flex: 0 0 auto;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  background-color: #1a1d25;
+  background-image:
+    linear-gradient(45deg, #242936 25%, transparent 25%, transparent 75%, #242936 75%),
+    linear-gradient(45deg, #242936 25%, transparent 25%, transparent 75%, #242936 75%);
+  background-size: 8px 8px;
+  background-position: 0 0, 4px 4px;
+}
+.layers-paint-label { flex: 1 1 150px; font-size: 12px; color: var(--muted); }
+.layers-help { margin: 8px 0 0; font-size: 12px; color: var(--muted); }
+.layers-note { margin: 6px 0 0; min-height: 16px; font-size: 13px; }
+#layer-pick-tile.is-active {
+  background: var(--accent);
+  color: #101217;
+  border-color: var(--accent);
+}
+.cross-menu-btn.cross-menu-paint {
+  background: var(--accent);
+  color: #101217;
+  font-weight: 700;
+  margin-bottom: 4px;
+  width: 100%;
+}
+.cross-menu-btn.cross-menu-paint:hover { background: #8de3a5; }
 
 /* ---------- Map markup layer (step 40) ---------- */
 .markup-bar {
