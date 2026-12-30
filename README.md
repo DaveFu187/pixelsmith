@@ -3,7 +3,7 @@
 PixelSmith is a small pixel art tool for 2D top-down games.
 It runs as a plain web page. No install. No internet needed.
 
-Current state: build 47. The Map tab works (tileset loader, seeded map generator, photo to map, labeling window, blended map drawing, brush fix, a layers panel with Ground, Edges, Props and Upper, layer tile drawing from the Tile picker, box select with rotate and flip, layered Tiled export). The Sprite tab has the manual part swap, the one-press whole-sheet apply, colour matching, a compressed PNG export, the part finder (Find on all frames), a draw mode (pencil, eraser, colour picker, brush 1 or 2 px), frame flip left-right and up-down, onion skin, undo/redo, whole-sheet recolour to a palette (nearest colour or ramp/shade mode), a 1 pixel outline (outside or inside, full or partly see-through), an animation preview (play, pause, scrub, speed, tiled strip, checker or flat background), a soft drop shadow made from the sprite shape, and a Photo to sprite panel that turns a photo or pen sketch into a small pixel sprite in the palette (a pixel converter, no AI model). The Cut & Pack tab cuts loose PNGs into pieces and packs many small PNGs into one sheet with a JSON index. The Tile Maker tab makes 3 to 6 seamless edge variants of one square tile. A small command line tool (`cli.js`) runs the map and sort core without a browser.
+Current state: build 48. The Map tab works (tileset loader, seeded map generator, photo to map, labeling window, blended map drawing, brush fix, a layers panel with Ground, Edges, Props and Upper, layer tile drawing from the Tile picker, box select with rotate and flip, layered Tiled export, opening an existing Tiled .tmx map with all its tilesets and layers, layer focus greying, and a dedicated Notes layer with notes-only PNG and JSON export). The Sprite tab has the manual part swap, the one-press whole-sheet apply, colour matching, a compressed PNG export, the part finder (Find on all frames), a draw mode (pencil, eraser, colour picker, brush 1 or 2 px), frame flip left-right and up-down, onion skin, undo/redo, whole-sheet recolour to a palette (nearest colour or ramp/shade mode), a 1 pixel outline (outside or inside, full or partly see-through), an animation preview (play, pause, scrub, speed, tiled strip, checker or flat background), a soft drop shadow made from the sprite shape, and a Photo to sprite panel that turns a photo or pen sketch into a small pixel sprite in the palette (a pixel converter, no AI model). The Cut & Pack tab cuts loose PNGs into pieces and packs many small PNGs into one sheet with a JSON index. The Tile Maker tab makes 3 to 6 seamless edge variants of one square tile. A small command line tool (`cli.js`) runs the map and sort core without a browser.
 
 ## How to open it in a browser
 
@@ -14,6 +14,33 @@ Current state: build 47. The Map tab works (tileset loader, seeded map generator
 That is all. The tool is offline. It only uses the files in this folder.
 
 You can also drag `index.html` into a browser window.
+
+## Build 48: Tiled .tmx open, Focus layer and Notes layer
+
+### Open an existing Tiled .tmx map
+
+- Click **Open .tmx (Tiled map)** under the drop box (or drop the files on the drop box). Pick the `.tmx` together with its `.tsx` files and their `.png` images. In a file picker, select all of them at once. The Map tab reads the map size, tile size, all tile layers (order, names, visible flag, opacity, properties), object layers and all tilesets, including external `.tsx` files and their `.png` images.
+- The tile layers show in the Layers panel in Tiled order (top first) with a **Tiled layer** tag. Object layers show as **Object layer - kept as is**.
+- Pick a layer, pick a tile in the **Tilesets** list (each tileset has a strip of clickable tiles), then paint or erase cells on the map. Edits go to the chosen layer with that tileset's `firstgid`.
+- **Export .tmx** (on the map panel) writes one `.tmx` file. Untouched layers keep their original cells byte-for-byte. Edited layers are written back in the same encoding (CSV or base64, with Tiled flip bits). Object layers, unknown attributes, properties and the tileset lines stay as they were. A hidden layer gets `visible="0"`; a layer Dave shows again gets `visible="1"` only if it was hidden in the file.
+- If a tileset `.tsx` or `.png` is missing, PixelSmith loads what is there and shows a note that names the missing files. Tiles from a missing image show blank.
+- CSV and uncompressed base64 layer data are read. Compressed base64 data (zlib, gzip) is not supported; the note says so.
+- Notes never go into the `.tmx`.
+
+### Focus layer
+
+- The **Focus layer** checkbox in the Layers panel is on by default. The chosen layer draws in full colour; every other visible layer is drawn 45% desaturated and a touch faded (about 18% see-through) on screen. The map stays readable under the chosen layer.
+- Untick **Focus layer** to see the map in normal colour again.
+- Focus layer changes the screen only. PNG and `.tmx` exports keep every layer normal.
+
+### Notes layer
+
+- **Notes** is always the top row of the Layers panel, with a purple NOTES tag. It is not a map layer and never goes into the `.tmx` or the seed map export.
+- Click the Notes **On / Off** eye to hide or show notes. With Notes off, the map shows exactly as if no marks were drawn. Seed, Reroll and map edits leave notes untouched.
+- Turn **Markup** on, pick a colour and shape (Circle, Rectangle, Arrow), then drag on the map. Marks always land on Notes, even while another layer is selected. Type text in the note box beside each mark.
+- Colours: red = REMOVE, yellow = FIX, blue = NEW FEATURE, green = KEEP, orange = ADD.
+- **Clear all notes** (also **Clear all** on the Notes row) asks first.
+- **Export notes PNG** writes a transparent PNG with only the marks and note boxes. **Export notes JSON** writes the marks with colour, meaning, shape, position and text. The file names end in `-notes.png` and `-notes.json`. **Export marked PNG** still writes the map plus marks, with every layer in full colour.
 
 ## How to use the Map tab
 

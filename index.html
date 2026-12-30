@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="pixelsmith-build" content="47">
+  <meta name="pixelsmith-build" content="48">
   <title>PixelSmith</title>
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -16,19 +16,24 @@
       <button class="tab" role="tab" aria-selected="false" data-tab="cut" id="tab-cut">Cut &amp; Pack</button>
       <button class="tab" role="tab" aria-selected="false" data-tab="tilemaker" id="tab-tilemaker">Tile Maker</button>
     </nav>
-    <span class="build-stamp" id="build-stamp" title="PixelSmith build loaded in this page">Build 47</span>
+    <span class="build-stamp" id="build-stamp" title="PixelSmith build loaded in this page">Build 48</span>
   </header>
 
   <main>
     <section class="panel is-active" id="panel-map" role="tabpanel" aria-labelledby="tab-map">
-      <p class="intro">Drop a raw tileset <code>.png</code> here. PixelSmith finds the tile size and cuts the grid.</p>
-      <p class="build-line" id="build-line">PixelSmith build 47 is loaded.</p>
+      <p class="intro">Drop a tileset <code>.png</code> to make a new map, or open a Tiled <code>.tmx</code> map to keep working on it. PixelSmith finds the tile size and cuts the grid.</p>
+      <p class="build-line" id="build-line">PixelSmith build 48 is loaded.</p>
 
-      <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Drop a tileset PNG or click to choose a file">
-        <input type="file" id="file-input" accept="image/png,image/*" hidden>
+      <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Drop a tileset PNG or a Tiled .tmx map, or click to choose a file">
+        <input type="file" id="file-input" accept="image/png,image/*,.tmx,.tsx" hidden>
         <span class="dropzone-icon" aria-hidden="true">+</span>
-        <strong class="dropzone-title">Drop a tileset .png</strong>
-        <span class="dropzone-sub">or click to choose a file</span>
+        <strong class="dropzone-title">Drop a tileset .png or a Tiled .tmx</strong>
+        <span class="dropzone-sub">or click to choose a file. For a .tmx, pick the .tmx with its .tsx and .png files.</span>
+      </div>
+      <div class="tmx-open-row">
+        <button id="tmx-open-btn" class="btn btn-small" type="button">Open .tmx (Tiled map)</button>
+        <input type="file" id="tmx-input" accept=".tmx,.tsx,.png,image/png,image/*" multiple hidden>
+        <span class="tmx-open-hint">Pick the .tmx and its .tsx and .png files together. No files are changed until you press Export.</span>
       </div>
 
       <p class="message" id="message" role="status" aria-live="polite"></p>
@@ -54,6 +59,10 @@
           <div class="layers-head">
             <h3 class="photo-title">Layers</h3>
             <button id="layer-add" class="btn btn-small" type="button">Add layer</button>
+            <label class="layers-focus" for="layer-focus" title="Grey out the other layers on screen so the chosen layer stands out. Exports keep every layer in full colour.">
+              <input type="checkbox" id="layer-focus" checked>
+              <span>Focus layer</span>
+            </label>
             <span class="layers-hint">Top layer draws last. Pick a layer to draw on it.</span>
           </div>
           <div class="layers-list" id="layers-list" role="list"></div>
@@ -63,11 +72,12 @@
             <span id="paint-tile-label" class="layers-paint-label">No tile chosen.</span>
             <button id="layer-pick-tile" class="btn btn-small" type="button" aria-pressed="false">Pick tile in Tile picker</button>
           </div>
-          <p class="layers-help">Ground is the base. Edges hold walls, cliff tops and cliff faces. Props and Upper can draw over Ground, but not over an Edges tile. Edges cannot sit under a Props or Upper tile. Eraser clears only the chosen layer (on Ground it resets the cell to grass).</p>
+          <div class="tmx-tilesets" id="tmx-tilesets" hidden></div>
+          <p class="layers-help" id="layers-help">Ground is the base. Edges hold walls, cliff tops and cliff faces. Props and Upper can draw over Ground, but not over an Edges tile. Edges cannot sit under a Props or Upper tile. Eraser clears only the chosen layer (on Ground it resets the cell to grass).</p>
           <p class="message layers-note" id="layer-note" role="status" aria-live="polite"></p>
         </section>
 
-        <div class="controls">
+        <div class="controls seed-controls">
           <div class="field field-seed">
             <label for="seed">Seed</label>
             <input id="seed" type="text" value="1" autocomplete="off" spellcheck="false" maxlength="40">
@@ -213,35 +223,37 @@
 
         <section class="markup-bar" id="markup-bar" aria-label="Map markup">
           <div class="markup-row">
-            <button id="markup-toggle" class="btn btn-small markup-toggle" type="button" aria-pressed="false" title="Show or hide marks and turn map drawing on or off">Markup: off</button>
+            <button id="markup-toggle" class="btn btn-small markup-toggle" type="button" aria-pressed="false" title="Turn the note and mark drawing tool on or off. The Notes layer eye shows or hides notes.">Markup: off</button>
             <div class="brush-tools" role="group" aria-label="Mark shape">
               <button type="button" class="tool-btn is-active" data-markup-shape="circle" aria-pressed="true">Circle</button>
-              <button type="button" class="tool-btn" data-markup-shape="box" aria-pressed="false">Box</button>
+              <button type="button" class="tool-btn" data-markup-shape="box" aria-pressed="false">Rectangle</button>
               <button type="button" class="tool-btn" data-markup-shape="arrow" aria-pressed="false">Arrow</button>
             </div>
             <button id="markup-undo" class="btn btn-small" type="button" disabled>Undo mark</button>
-            <button id="markup-clear" class="btn btn-small" type="button" disabled>Clear marks</button>
+            <button id="markup-clear" class="btn btn-small" type="button" disabled>Clear all notes</button>
             <button id="markup-export" class="btn btn-small" type="button">Export marked PNG</button>
+            <button id="markup-export-notes-png" class="btn btn-small" type="button">Export notes PNG</button>
+            <button id="markup-export-notes-json" class="btn btn-small" type="button">Export notes JSON</button>
           </div>
           <div class="markup-row markup-palette" role="group" aria-label="Mark colour">
-            <button type="button" class="tool-btn markup-color is-active" data-markup-color="red" aria-pressed="true" title="Red = FIX"><span class="markup-swatch red"></span>FIX</button>
-            <button type="button" class="tool-btn markup-color" data-markup-color="blue" aria-pressed="false" title="Blue = REMOVE"><span class="markup-swatch blue"></span>REMOVE</button>
-            <button type="button" class="tool-btn markup-color" data-markup-color="yellow" aria-pressed="false" title="Yellow = CHECK"><span class="markup-swatch yellow"></span>CHECK</button>
+            <button type="button" class="tool-btn markup-color is-active" data-markup-color="red" aria-pressed="true" title="Red = REMOVE"><span class="markup-swatch red"></span>REMOVE</button>
+            <button type="button" class="tool-btn markup-color" data-markup-color="yellow" aria-pressed="false" title="Yellow = FIX"><span class="markup-swatch yellow"></span>FIX</button>
+            <button type="button" class="tool-btn markup-color" data-markup-color="blue" aria-pressed="false" title="Blue = NEW FEATURE"><span class="markup-swatch blue"></span>NEW FEATURE</button>
             <button type="button" class="tool-btn markup-color" data-markup-color="green" aria-pressed="false" title="Green = KEEP"><span class="markup-swatch green"></span>KEEP</button>
             <button type="button" class="tool-btn markup-color" data-markup-color="orange" aria-pressed="false" title="Orange = ADD"><span class="markup-swatch orange"></span>ADD</button>
           </div>
           <ul class="markup-legend" id="markup-legend" aria-label="Colour legend">
-            <li><span class="markup-swatch red"></span>Red = FIX</li>
-            <li><span class="markup-swatch blue"></span>Blue = REMOVE</li>
-            <li><span class="markup-swatch yellow"></span>Yellow = CHECK</li>
+            <li><span class="markup-swatch red"></span>Red = REMOVE</li>
+            <li><span class="markup-swatch yellow"></span>Yellow = FIX</li>
+            <li><span class="markup-swatch blue"></span>Blue = NEW FEATURE</li>
             <li><span class="markup-swatch green"></span>Green = KEEP</li>
             <li><span class="markup-swatch orange"></span>Orange = ADD</li>
           </ul>
           <div class="markup-marks">
-            <span class="markup-marks-title" id="markup-marks-title">Marks</span>
+            <span class="markup-marks-title" id="markup-marks-title">Notes (Run 1)</span>
             <div class="markup-list" id="markup-list"></div>
           </div>
-          <p class="markup-help" id="markup-help">Turn Markup on, pick a colour and shape, then drag on the map to draw a mark. Type a note for each mark if you want one. Marks sit on their own layer and do not change the map, tiles or seed.</p>
+          <p class="markup-help" id="markup-help">Notes and marks always live on the Notes layer at the top of the Layers panel. Turn Markup on, pick a colour and shape, then drag on the map. Type a note for each mark if you want one. Hide the Notes layer to see the clean map. Notes never change the map, seed or map export.</p>
           <p class="message" id="markup-message" role="status" aria-live="polite"></p>
         </section>
 
@@ -785,21 +797,22 @@
 
   <footer class="footer">PixelSmith · works offline · no install</footer>
 
-  <script src="mapgen.js?v=47"></script>
-  <script src="tilesort.js?v=47"></script>
-  <script src="maptiles.js?v=47"></script>
-  <script src="maplayers.js?v=47"></script>
-  <script src="photomap.js?v=47"></script>
-  <script src="mapedit.js?v=47"></script>
-  <script src="tileexport.js?v=47"></script>
-  <script src="spritecore.js?v=47"></script>
-  <script src="spriteconvert.js?v=47"></script>
-  <script src="spriteanim.js?v=47"></script>
-  <script src="spriteui.js?v=47"></script>
-  <script src="sheetcut.js?v=47"></script>
-  <script src="sheetcutui.js?v=47"></script>
-  <script src="tilemaker.js?v=47"></script>
-  <script src="tilemakerui.js?v=47"></script>
-  <script src="app.js?v=47"></script>
+  <script src="mapgen.js?v=48"></script>
+  <script src="tilesort.js?v=48"></script>
+  <script src="maptiles.js?v=48"></script>
+  <script src="maplayers.js?v=48"></script>
+  <script src="photomap.js?v=48"></script>
+  <script src="mapedit.js?v=48"></script>
+  <script src="tileexport.js?v=48"></script>
+  <script src="tmxio.js?v=48"></script>
+  <script src="spritecore.js?v=48"></script>
+  <script src="spriteconvert.js?v=48"></script>
+  <script src="spriteanim.js?v=48"></script>
+  <script src="spriteui.js?v=48"></script>
+  <script src="sheetcut.js?v=48"></script>
+  <script src="sheetcutui.js?v=48"></script>
+  <script src="tilemaker.js?v=48"></script>
+  <script src="tilemakerui.js?v=48"></script>
+  <script src="app.js?v=48"></script>
 </body>
 </html>

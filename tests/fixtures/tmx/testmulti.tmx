@@ -1,0 +1,40 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<map version="1.10" tiledversion="1.12.2" orientation="orthogonal" renderorder="right-down" width="6" height="4" tilewidth="32" tileheight="32" infinite="0" nextlayerid="6" nextobjectid="2" custom-map-attr="keep-me">
+ <tileset firstgid="1" source="terrain.tsx"/>
+ <tileset firstgid="5000" source="walls.tsx"/>
+ <layer id="1" name="Ground" width="6" height="4" opacity="0.9" data-unknown="keep">
+  <data encoding="csv">
+56,57,58,56,2147483705,58,
+59,60,61,1073741884,60,61,
+56,57,58,56,57,58,
+59,60,61,59,60,61
+</data>
+ </layer>
+ <layer id="2" name="River bank rim" width="6" height="4">
+  <data encoding="base64">
+AAAAAIkTAACKEwDAixMAAIwTAAAAAAAAjhMAAIsTACCJEwAAihMAAAAAAACMEwAAjRMAAI4TAACIEwAAAAAAAIoTAACLEwAAjBMAAI0TAAAAAAAAiBMAAIkTAACKEwAA
+</data>
+ </layer>
+ <objectgroup id="3" name="Props" draworder="topdown">
+  <object id="1" name="door" x="40" y="70" width="28" height="20"/>
+ </objectgroup>
+ <layer id="4" name="Upper" width="6" height="4" visible="0">
+  <properties>
+   <property name="kind" value="tree tops"/>
+  </properties>
+  <data encoding="csv">
+0,0,0,5005,0,0,
+0,0,0,0,5005,0,
+0,0,0,0,0,0,
+0,0,5005,0,0,0
+</data>
+ </layer>
+ <layer id="5" name="Extra Layer 5" width="6" height="4">
+  <data encoding="csv">
+1,0,0,0,0,0,
+0,0,0,0,0,0,
+0,0,0,0,0,0,
+0,0,0,0,0,0
+</data>
+ </layer>
+</map>

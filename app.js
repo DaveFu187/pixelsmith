@@ -9,6 +9,7 @@
   var MapEdit = window.PixelSmithMapEdit;
   var TileExport = window.PixelSmithTileExport;
   var PhotoMap = window.PixelSmithPhotoMap;
+  var Tmx = window.PixelSmithTmx;
 
   var state = {
     image: null,
@@ -29,7 +30,13 @@
     layerSeq: 5,
     paintTile: -1,
     paintPick: false,
-    markup: { on: false, color: "red", shape: "circle", sig: "", activeRun: 0, nextId: 1 }, // marks over the map
+    markup: { on: false, color: "red", shape: "circle", sig: "", activeRun: 0, nextId: 1 }, // notes tool state
+    notesVisible: true, // Notes layer eye (build 48)
+    notesKey: "",       // store key of the notes loaded for this map
+    focusLayer: true,   // greys other layers on screen only (build 48)
+    tmx: null,          // opened Tiled map model (build 48)
+    tmxRuntime: null,   // loaded tileset images and missing files
+    tmxPaint: null,     // { ti, local, gid } tile chosen for painting a Tiled map
     sort: null,       // { key, ts, roles, selected, els }
     runs: [],         // { seed, map, canvas, panel }
     runCount: 0,
@@ -90,10 +97,16 @@
       fileInput.click();
     }
   });
-  fileInput.addEventListener("change", function () {
-    if (fileInput.files && fileInput.files[0]) {
-      loadFile(fileInput.files[0]);
+  function hasTmxFile(files) {
+    for (var i = 0; i < files.length; i++) {
+      if (/\.tmx$/i.test(files[i].name || "")) return true;
     }
+    return false;
+  }
+  fileInput.addEventListener("change", function () {
+    var files = fileInput.files ? Array.prototype.slice.call(fileInput.files) : [];
+    if (hasTmxFile(files)) openTmxFiles(files);
+    else if (files[0]) loadFile(files[0]);
     fileInput.value = "";
   });
 
@@ -111,9 +124,22 @@
   dropzone.addEventListener("drop", function (e) {
     e.preventDefault();
     dropzone.classList.remove("is-drag");
-    var file = e.dataTransfer && e.dataTransfer.files && e.dataTransfer.files[0];
-    if (file) loadFile(file);
+    var files = e.dataTransfer && e.dataTransfer.files ? Array.prototype.slice.call(e.dataTransfer.files) : [];
+    if (hasTmxFile(files)) openTmxFiles(files);
+    else if (files[0]) loadFile(files[0]);
   });
+
+  /* Build 48: Open .tmx button. Pick the .tmx with its .tsx and .png files. */
+  var tmxOpenBtn = document.getElementById("tmx-open-btn");
+  var tmxInput = document.getElementById("tmx-input");
+  if (tmxOpenBtn && tmxInput) {
+    tmxOpenBtn.addEventListener("click", function () { tmxInput.click(); });
+    tmxInput.addEventListener("change", function () {
+      var files = tmxInput.files ? Array.prototype.slice.call(tmxInput.files) : [];
+      if (files.length) openTmxFiles(files);
+      tmxInput.value = "";
+    });
+  }
 
   /* Also accept a drop anywhere on the window, so a miss does nothing bad. */
   window.addEventListener("dragover", function (e) { e.preventDefault(); });
@@ -154,6 +180,7 @@
         setMessage(messageEl, "This image is too big. Use a tileset no bigger than 8192 x 8192.", "error");
         return;
       }
+      exitTmxMode();
       state.image = img;
       state.fileName = file.name || "tileset";
       state.runs = [];
@@ -165,6 +192,8 @@
       state.markup.sig = "";
       state.markup.activeRun = 0;
       state.markup.nextId = 1;
+      state.notesVisible = true;
+      state.notesKey = "";
       resetLayerDefs();
       analyzeAndShow();
     };
@@ -1876,6 +1905,21 @@
   var paintTileSwatch = document.getElementById("paint-tile-swatch");
   var paintTileLabelEl = document.getElementById("paint-tile-label");
   var layerNoteEl = document.getElementById("layer-note");
+  var layersHelpEl = document.getElementById("layers-help");
+  var layerFocusInput = document.getElementById("layer-focus");
+  var LAYERS_HELP_SEED = "Ground is the base. Edges hold walls, cliff tops and cliff faces. Props and Upper can draw over Ground, but not over an Edges tile. Edges cannot sit under a Props or Upper tile. Eraser clears only the chosen layer (on Ground it resets the cell to grass).";
+  var LAYERS_HELP_TMX = "These are the tile layers of your Tiled map, top layer first. Pick a layer and paint or erase cells on it. Untouched layers export back exactly as they were. The Props object layer is kept as it is. Notes live on their own layer above the map.";
+  if (layerFocusInput) {
+    layerFocusInput.checked = !!state.focusLayer;
+    layerFocusInput.addEventListener("change", function () {
+      state.focusLayer = !!layerFocusInput.checked;
+      if (state.tmx) { if (state.runs[0]) drawTmxRun(state.runs[0]); }
+      else redrawAllRuns();
+      setLayerNote(state.focusLayer
+        ? "Focus layer on. Other visible layers are greyed on screen only. Exports keep full colour."
+        : "Focus layer off. All visible layers show in normal colour.", "ok");
+    });
+  }
 
   function setLayerNote(text, kind) {
     if (layerNoteEl) setMessage(layerNoteEl, text, kind);
@@ -1947,8 +1991,25 @@
       var sy = Math.floor(idx / state.sort.cols) * ts;
       try { ctx.drawImage(state.image, sx, sy, ts, ts, 0, 0, ts, ts); ok = true; } catch (err) { /* preview only */ }
     }
+    if (state.tmx && state.tmxPaint) {
+      var tp = state.tmxPaint;
+      var rts = state.tmxRuntime && state.tmxRuntime.tilesets ? state.tmxRuntime.tilesets[tp.ti] : null;
+      ok = false;
+      if (rts && rts.image && rts.columns && rts.tilewidth) {
+        var tcols = Math.floor(rts.image.naturalWidth / rts.tilewidth) || rts.columns;
+        var tsx0 = (tp.local % tcols) * rts.tilewidth;
+        var tsy0 = Math.floor(tp.local / tcols) * rts.tileheight;
+        try { ctx.drawImage(rts.image, tsx0, tsy0, rts.tilewidth, rts.tileheight, 0, 0, ts, ts); ok = true; } catch (err) { /* preview only */ }
+      }
+      if (paintTileLabelEl) {
+        paintTileLabelEl.textContent = "Tileset " + (rts ? rts.name : "?") + ", tile " + tp.local + " (gid " + tp.gid + ")";
+      }
+      if (layerPickTileBtn) layerPickTileBtn.hidden = true;
+      return;
+    }
+    if (layerPickTileBtn) layerPickTileBtn.hidden = false;
     if (paintTileLabelEl) {
-      if (ok) {
+      if (ok && state.sort) {
         paintTileLabelEl.textContent = "Tile " + state.paintTile + " (col " + (state.paintTile % state.sort.cols) + ", row " + Math.floor(state.paintTile / state.sort.cols) + ")";
       } else {
         paintTileLabelEl.textContent = "No tile chosen.";
@@ -2018,11 +2079,16 @@
     renderPaintTileUI();
     if (state.paintPick && pickerStatusEl) pickerStatusEl.textContent = defaultPickerStatus();
     setLayerNote("Drawing on layer " + def.name + (def.visible ? "." : " (hidden). Show it to draw on it."), def.visible ? "" : "error");
+    /* Build 48: focus layer greys the other layers on screen, so redraw. */
+    if (state.tmx) { if (state.runs[0]) drawTmxRun(state.runs[0]); }
+    else redrawAllRuns();
   }
 
   function renderLayersPanel() {
+    if (state.tmx) { renderTmxLayersPanel(); return; }
     ensureLayerDefs();
     if (!layersListEl) return;
+    if (layersHelpEl) layersHelpEl.textContent = LAYERS_HELP_SEED;
     layersListEl.innerHTML = "";
     var defs = state.layerDefs;
     for (var i = defs.length - 1; i >= 0; i--) {
@@ -2097,6 +2163,7 @@
         layersListEl.appendChild(row);
       })(defs[i], i);
     }
+    layersListEl.insertBefore(makeNotesRow(), layersListEl.firstChild);
     renderPaintTileUI();
   }
 
@@ -2121,7 +2188,8 @@
     if (!def) return;
     def.visible = !def.visible;
     renderLayersPanel();
-    redrawAllRuns();
+    if (state.tmx) { if (state.runs[0]) drawTmxRun(state.runs[0]); }
+    else redrawAllRuns();
     if (def.id === state.activeLayerId) {
       setLayerNote(def.visible ? "Layer " + def.name + " is shown. Drawing on " + def.name + "." : "Layer " + def.name + " is hidden. Show it to draw on it.", def.visible ? "ok" : "error");
     } else {
@@ -2130,6 +2198,7 @@
   }
 
   function moveLayer(id, delta) {
+    if (state.tmx) { setLayerNote("A Tiled map keeps its own layer order.", "error"); return; }
     var def = getLayerDef(id);
     if (!def || !MapLayers) return;
     if (!MapLayers.moveLayer(state.layerDefs, id, delta)) return;
@@ -2139,6 +2208,7 @@
   }
 
   function addLayer() {
+    if (state.tmx) { setLayerNote("A Tiled map keeps its own layers. Add layers in Tiled.", "error"); return; }
     ensureLayerDefs();
     var seq = state.layerSeq || 5;
     var name = "Layer " + seq;
@@ -2159,6 +2229,7 @@
   }
 
   function deleteLayer(id) {
+    if (state.tmx) { setLayerNote("A Tiled map keeps its own layers. Delete layers in Tiled.", "error"); return; }
     var def = getLayerDef(id);
     if (!def) return;
     if (state.layerDefs.length <= 1) {
@@ -2217,7 +2288,7 @@
   var pendingFrame = 0;
 
   function renderMaps() {
-    if (!state.image || mapSection.hidden) return;
+    if ((!state.image && !state.tmx) || mapSection.hidden) return;
     if (pendingFrame) return;
     pendingFrame = requestAnimationFrame(function () {
       pendingFrame = 0;
@@ -2226,6 +2297,7 @@
   }
 
   function drawMaps() {
+    if (state.tmx) { drawTmxMaps(); return; }
     if (!state.image || !state.sort) return;
     if (!state.sheet || !state.sheet.data) {
       setMessage(mapMessage, "No tileset sheet is loaded, so the map cannot draw tile pictures. Drop a tileset image first.", "error");
@@ -2293,6 +2365,8 @@
     var mapSig = [photoMode ? "photo" : "seed", seed, w, h, runCount, ground, pathGround, sigPhoto].join("|");
 
     // Rebuild the run panels only when the count changes.
+    // Build 48: notes stay on their run across a run count change.
+    var carriedMarks = state.runs.map(function (r) { return r.marks || []; });
     if (state.runCount !== runCount || state.runs.length !== runCount) {
       runsGrid.innerHTML = "";
       state.runs = [];
@@ -2381,12 +2455,16 @@
         attachRunBox(run);
         attachMarkupEvents(run);
         canvas.classList.toggle("is-box-tool", state.mapTool === "box");
+        if (carriedMarks[i] && carriedMarks[i].length) run.marks = carriedMarks[i];
         state.runs.push(run);
       }
       state.runCount = runCount;
     }
 
-    syncMarkupForMap(mapSig, runCount);
+    /* Build 48: notes belong to the sheet, not to a seed. A new seed, Reroll or
+     * map edit keeps them. Stored notes load once for this sheet. */
+    state.markup.sig = mapSig;
+    ensureNotesLoaded();
 
     /*
      * STEP 44: with no Edge ring box set and no hand-set labels, never use old
@@ -2613,6 +2691,13 @@
 
   function updateEditNote() {
     var edited = state.runs.some(function (run) { return run.undoStack && run.undoStack.length > 0; });
+    if (state.tmx) {
+      editNote.textContent = edited
+        ? "Edited. Export writes only your edited cells back. Every other layer, tileset and object layer stays as it was. Notes are not in the map."
+        : "Editing a Tiled map. Export writes only the cells you edit. Every other layer stays byte-for-byte the same. Notes are not in the map.";
+      editNote.classList.toggle("is-edited", edited);
+      return;
+    }
     editNote.textContent = edited
       ? "Edited. Brush, layer and box fixes live only on this seed. A new seed or Reroll starts a fresh map, and coming back to this seed gives the plain seed map."
       : "Brush, layer and box fixes live only on this seed. A new seed or Reroll starts a fresh map, and the old seed comes back plain.";
@@ -3011,7 +3096,7 @@
    * Ground, Edges, Props, Upper (in panel order). A higher layer only paints
    * its own pixels; clear pixels in a tile show the layers below.
    */
-  function makeCellCompositor(run, ts, sheetCols, sheet, sheetW) {
+  function makeCellCompositor(run, ts, sheetCols, sheet, sheetW, noFocus) {
     var src = sheetSrc32();
     var tileCount = sheetCols * Math.floor(sheet.height / ts);
     var w = run.map.width;
@@ -3034,7 +3119,20 @@
     for (var i = 0; i < defs.length; i++) {
       if (!defs[i].visible) continue;
       var ld = run.layers ? run.layers[defs[i].id] : null;
-      if (ld) visible.push(ld);
+      if (ld) visible.push({ data: ld, grey: !!(noFocus !== true && state.focusLayer && state.activeLayerId && defs.length > 1 && defs[i].id !== state.activeLayerId) });
+    }
+    /* Build 48: focus layer. Other visible layers are 45% desaturated and a
+     * touch faded on screen only. Exports use the layer data directly. */
+    function focusPixel(v) {
+      var a = v >>> 24;
+      if (!a) return 0;
+      var r = v & 255, g = (v >>> 8) & 255, b = (v >>> 16) & 255;
+      var luma = 0.299 * r + 0.587 * g + 0.114 * b;
+      r = Math.round(r + (luma - r) * 0.45);
+      g = Math.round(g + (luma - g) * 0.45);
+      b = Math.round(b + (luma - b) * 0.45);
+      var a2 = Math.round(a * 0.82);
+      return ((a2 & 255) << 24) | ((b & 255) << 16) | ((g & 255) << 8) | (r & 255);
     }
     return function composeCell(k, result) {
       var cx = k % w, cy = Math.floor(k / w);
@@ -3044,7 +3142,8 @@
         for (var tx = 0; tx < ts; tx++) dst[drow + tx] = 0;
       }
       for (var li = 0; li < visible.length; li++) {
-        var data = visible[li];
+        var data = visible[li].data;
+        var grey = visible[li].grey;
         var idx = data.tiles[k];
         if (idx === -1 || idx === undefined || idx === null) continue;
         if (typeof idx !== "number" || !isFinite(idx) || idx !== Math.floor(idx) || idx < 0 || idx >= tileCount) {
@@ -3060,6 +3159,7 @@
             var srow = sBase + y2 * sheetW;
             for (var x2 = 0; x2 < ts; x2++) {
               var sv = src[srow + x2];
+              if (grey) sv = focusPixel(sv);
               var sa = sv >>> 24;
               if (sa === 0) continue;
               if (sa === 255) { dst[drow2 + x2] = sv; continue; }
@@ -3073,6 +3173,7 @@
             var srowIdx = y3 * ts;
             for (var x3 = 0; x3 < ts; x3++) {
               var tv = src[sBase + off[srowIdx + x3]];
+              if (grey) tv = focusPixel(tv);
               var ta = tv >>> 24;
               if (ta === 0) continue;
               if (ta === 255) { dst[drow3 + x3] = tv; continue; }
@@ -3303,24 +3404,27 @@
     runBoxAction("flip-v", "Flipped the box up-down.");
   });
 
-  /* ---------- Map markup layer (step 40) ---------- */
+  /* ---------- Notes layer and markup (build 48) ---------- */
 
   var MARKUP_COLORS = {
-    red: { hex: "#ff3b30", name: "Red", meaning: "FIX" },
-    blue: { hex: "#2f7bff", name: "Blue", meaning: "REMOVE" },
-    yellow: { hex: "#ffd400", name: "Yellow", meaning: "CHECK" },
+    red: { hex: "#ff3b30", name: "Red", meaning: "REMOVE" },
+    yellow: { hex: "#ffd400", name: "Yellow", meaning: "FIX" },
+    blue: { hex: "#2f7bff", name: "Blue", meaning: "NEW FEATURE" },
     green: { hex: "#2ecc71", name: "Green", meaning: "KEEP" },
     orange: { hex: "#ff8a00", name: "Orange", meaning: "ADD" }
   };
-  var MARKUP_COLOR_IDS = ["red", "blue", "yellow", "green", "orange"];
+  var MARKUP_COLOR_IDS = ["red", "yellow", "blue", "green", "orange"];
   var MARKUP_SHAPES = ["circle", "box", "arrow"];
   var MAX_MARKS = 200;
   var MAX_NOTE = 140;
+  var NOTES_STORE_VERSION = 2;
 
   var markupToggleBtn = document.getElementById("markup-toggle");
   var markupUndoBtn = document.getElementById("markup-undo");
   var markupClearBtn = document.getElementById("markup-clear");
   var markupExportBtn = document.getElementById("markup-export");
+  var notesPngBtn = document.getElementById("markup-export-notes-png");
+  var notesJsonBtn = document.getElementById("markup-export-notes-json");
   var markupListEl = document.getElementById("markup-list");
   var markupMarksTitle = document.getElementById("markup-marks-title");
   var markupMessage = document.getElementById("markup-message");
@@ -3334,6 +3438,7 @@
   }
 
   function markupStoreKey() {
+    if (state.tmx) return "pixelsmith.notes.v1:tmx:" + String(state.tmx.name || "map").toLowerCase();
     return "pixelsmith.markup.v1:" + (state.sort && state.sort.key ? state.sort.key : "nosheet");
   }
 
@@ -3355,7 +3460,7 @@
       var raw = window.localStorage.getItem(markupStoreKey());
       if (!raw) return null;
       var obj = JSON.parse(raw);
-      if (!obj || obj.v !== 1 || typeof obj.sig !== "string" || !Array.isArray(obj.runs)) return null;
+      if (!obj || (obj.v !== 1 && obj.v !== 2) || !Array.isArray(obj.runs)) return null;
       var runs = obj.runs.map(function (r) {
         var list = [];
         if (r && Array.isArray(r.marks)) {
@@ -3367,20 +3472,22 @@
         return { marks: list };
       });
       return {
-        v: 1, sig: obj.sig, on: !!obj.on,
+        v: obj.v, sig: typeof obj.sig === "string" ? obj.sig : "",
         color: MARKUP_COLOR_IDS.indexOf(obj.color) >= 0 ? obj.color : "red",
         shape: MARKUP_SHAPES.indexOf(obj.shape) >= 0 ? obj.shape : "circle",
+        notesVisible: obj.notesVisible !== false,
         runs: runs
       };
     } catch (err) { return null; }
   }
 
   function saveMarkup() {
-    if (!state.markup || !state.sort) return false;
+    if (!state.markup || (!state.sort && !state.tmx)) return false;
     try {
       var payload = {
-        v: 1, sig: state.markup.sig, on: !!state.markup.on,
+        v: NOTES_STORE_VERSION, sig: state.markup.sig,
         color: state.markup.color, shape: state.markup.shape,
+        notesVisible: state.notesVisible !== false,
         runs: state.runs.map(function (run) {
           return {
             marks: (run.marks || []).map(function (m) {
@@ -3394,10 +3501,16 @@
     } catch (err) { return false; }
   }
 
-  function restoreMarkupIntoRuns(stored) {
-    state.markup.on = !!stored.on;
-    state.markup.color = stored.color;
-    state.markup.shape = stored.shape;
+  function nextMarkId() {
+    var max = 0;
+    state.runs.forEach(function (run) {
+      (run.marks || []).forEach(function (m) { if (m && typeof m.id === "number" && m.id > max) max = m.id; });
+    });
+    if (state.markup.nextId <= max) state.markup.nextId = max + 1;
+    return state.markup.nextId++;
+  }
+
+  function applyStoredMarkupRuns(stored) {
     state.runs.forEach(function (run, i) {
       run.marks = [];
       var src = stored.runs[i];
@@ -3414,28 +3527,114 @@
   }
 
   /*
-   * Called when a map is built. A stored markup session is restored only when
-   * its map signature matches. Any other map starts with no marks.
+   * Build 48: notes live on their own layer and belong to the sheet (or the
+   * opened .tmx), not to a seed. Load the stored notes once when the map opens.
+   * A new seed, Reroll or map edit never clears them.
    */
-  function syncMarkupForMap(sig, runCount) {
-    if (!state.markup) return;
-    var m = state.markup;
-    if (m.sig === sig) {
-      if (m.activeRun >= state.runs.length) m.activeRun = 0;
+  function ensureNotesLoaded() {
+    var key = markupStoreKey();
+    if (state.notesKey === key) return;
+    state.notesKey = key;
+    state.markup.on = false;
+    var stored = loadStoredMarkup();
+    if (!stored) {
+      state.notesVisible = true;
+      state.markup.color = "red";
+      state.markup.shape = "circle";
       return;
     }
-    var stored = state.sort ? loadStoredMarkup() : null;
-    if (!m.sig && stored && stored.sig === sig) {
-      m.sig = sig;
-      restoreMarkupIntoRuns(stored);
+    state.notesVisible = stored.notesVisible !== false;
+    state.markup.color = stored.color;
+    state.markup.shape = stored.shape;
+    applyStoredMarkupRuns(stored);
+  }
+
+  function notesTotal() {
+    return state.runs.reduce(function (n, r) { return n + ((r.marks && r.marks.length) || 0); }, 0);
+  }
+
+  /* The Notes layer row: always first (top) in the Layers panel. */
+  function makeNotesRow() {
+    var total = notesTotal();
+    var visible = state.notesVisible !== false;
+    var row = document.createElement("div");
+    row.className = "layer-row notes-row is-notes" + (visible ? "" : " is-hidden");
+    row.setAttribute("data-layer-role", "notes");
+    row.setAttribute("role", "listitem");
+    row.title = "Notes and marks live on this layer only. Hide it to see the clean map.";
+
+    var eye = document.createElement("button");
+    eye.type = "button";
+    eye.className = "layer-eye notes-eye";
+    eye.id = "notes-eye";
+    eye.textContent = visible ? "On" : "Off";
+    eye.setAttribute("aria-pressed", visible ? "true" : "false");
+    eye.setAttribute("aria-label", (visible ? "Hide" : "Show") + " Notes layer");
+    eye.title = visible ? "Notes layer is shown. Click to hide notes and see the clean map." : "Notes layer is hidden. Click to show notes.";
+    eye.addEventListener("click", function (e) { e.stopPropagation(); toggleNotesVisible(); });
+    row.appendChild(eye);
+
+    var name = document.createElement("span");
+    name.className = "notes-name";
+    name.textContent = "Notes";
+    row.appendChild(name);
+
+    var tag = document.createElement("span");
+    tag.className = "notes-tag";
+    tag.textContent = "NOTES";
+    row.appendChild(tag);
+
+    var count = document.createElement("span");
+    count.className = "notes-count";
+    count.id = "notes-count";
+    count.textContent = total + (total === 1 ? " mark" : " marks");
+    row.appendChild(count);
+
+    var clear = document.createElement("button");
+    clear.type = "button";
+    clear.className = "layer-btn notes-clear";
+    clear.id = "notes-clear";
+    clear.textContent = "Clear all";
+    clear.title = "Clear all notes and marks. Asks first.";
+    clear.disabled = total === 0;
+    clear.addEventListener("click", function (e) { e.stopPropagation(); clearAllNotes(); });
+    row.appendChild(clear);
+    return row;
+  }
+
+  function toggleNotesVisible() {
+    state.notesVisible = !(state.notesVisible !== false);
+    saveMarkup();
+    renderAllMarkup();
+    renderLayersPanel();
+    updateMarkupUI();
+    setMessage(markupMessage, state.notesVisible
+      ? "Notes layer shown. Marks are back over the map."
+      : "Notes layer hidden. The map, seed and map export are clean.", "ok");
+  }
+
+  function askClearNotes() {
+    var text = "Clear all notes and marks? This cannot be undone.";
+    if (typeof window.confirm === "function") return !!window.confirm(text);
+    return true;
+  }
+
+  function clearAllNotes() {
+    var total = notesTotal();
+    if (!total) {
+      setMessage(markupMessage, "No notes to clear.", "");
       return;
     }
-    /* New map: clear marks on every run. */
+    if (!askClearNotes()) {
+      setMessage(markupMessage, "Clear cancelled. Notes are kept.", "");
+      return;
+    }
     state.runs.forEach(function (run) { run.marks = []; run.markupDraft = null; run.markupStart = null; });
-    m.sig = sig;
-    m.activeRun = 0;
-    if (stored) saveMarkup();
-    setMessage(markupMessage, "");
+    saveMarkup();
+    renderAllMarkup();
+    renderMarkupList();
+    updateMarkupUI();
+    setMessage(markupMessage, "Cleared " + total + " note" + (total === 1 ? "" : "s") + ".", "ok");
   }
 
   function markupLineWidth(W, H) {
@@ -3483,7 +3682,7 @@
     ctx.restore();
   }
 
-  /* Draw the note in a small dark box with the mark colour, used in the PNG export. */
+  /* Draw the note in a small dark box with the mark colour, used in PNG exports. */
   function drawMarkNote(ctx, W, H, m, lw) {
     var text = (m.note || "").trim();
     if (!text) return;
@@ -3534,15 +3733,26 @@
     }
   }
 
+  /*
+   * Notes are drawn on the overlay canvas above the map. The Notes layer eye
+   * controls visibility. The Markup button only turns the drawing tool on or off.
+   */
   function renderMarkup(run) {
     if (!run || !run.overlay || !run.map || !state.tileSize) return;
     var W = run.map.width * state.tileSize, H = run.map.height * state.tileSize;
+    if (run.tmx) { W = run.canvas.width; H = run.canvas.height; }
+    if (!W || !H) return;
     var ov = run.overlay;
     if (ov.width !== W || ov.height !== H) { ov.width = W; ov.height = H; }
     var ctx = ov.getContext("2d");
     ctx.clearRect(0, 0, W, H);
-    if (run.canvasBox) run.canvasBox.classList.toggle("is-markup-on", !!state.markup.on);
-    if (!state.markup.on) return;
+    var showNotes = state.notesVisible !== false;
+    if (run.canvasBox) {
+      run.canvasBox.classList.toggle("is-markup-on", !!state.markup.on);
+      run.canvasBox.classList.toggle("is-notes-visible", showNotes);
+      run.canvasBox.classList.toggle("is-notes-hidden", !showNotes);
+    }
+    if (!showNotes) return;
     if ((run.marks && run.marks.length) || run.markupDraft) {
       drawMarksOn(ctx, W, H, run.marks || [], run.markupDraft, false);
     }
@@ -3560,9 +3770,15 @@
   }
 
   function markupShapeLabel(shape) {
-    if (shape === "box") return "Box";
+    if (shape === "box") return "Rectangle";
     if (shape === "arrow") return "Arrow";
     return "Circle";
+  }
+
+  function markupJsonShape(shape) {
+    if (shape === "box") return "rectangle";
+    if (shape === "arrow") return "arrow";
+    return "circle";
   }
 
   function renderMarkupList() {
@@ -3573,13 +3789,14 @@
     if (!marks.length) {
       var empty = document.createElement("p");
       empty.className = "markup-empty";
-      empty.textContent = "No marks yet. Turn Markup on and drag on the map.";
+      empty.textContent = "No notes yet. Turn Markup on and drag on the map.";
       markupListEl.appendChild(empty);
       return;
     }
     marks.forEach(function (m, idx) {
       var row = document.createElement("div");
       row.className = "markup-item";
+      row.setAttribute("data-mark-id", String(m.id));
       var sw = document.createElement("span");
       sw.className = "markup-swatch " + m.color;
       row.appendChild(sw);
@@ -3624,16 +3841,29 @@
     });
     var run = activeMarkupRun();
     var count = run && run.marks ? run.marks.length : 0;
-    var total = state.runs.reduce(function (n, r) { return n + ((r.marks && r.marks.length) || 0); }, 0);
+    var total = notesTotal();
     if (markupUndoBtn) markupUndoBtn.disabled = count === 0;
     if (markupClearBtn) markupClearBtn.disabled = total === 0;
     if (markupExportBtn) markupExportBtn.disabled = !run || !run.map;
+    if (notesPngBtn) notesPngBtn.disabled = !run || !run.map;
+    if (notesJsonBtn) notesJsonBtn.disabled = !run || !run.map;
     if (markupMarksTitle) {
-      markupMarksTitle.textContent = state.runs.length > 1 ? "Marks (Run " + ((m.activeRun || 0) + 1) + ")" : "Marks";
+      markupMarksTitle.textContent = state.tmx
+        ? "Notes (" + total + ")"
+        : (state.runs.length > 1 ? "Notes (Run " + ((m.activeRun || 0) + 1) + ")" : "Notes");
     }
+    var showNotes = state.notesVisible !== false;
     state.runs.forEach(function (r) {
-      if (r.canvasBox) r.canvasBox.classList.toggle("is-markup-on", !!m.on);
+      if (r.canvasBox) {
+        r.canvasBox.classList.toggle("is-markup-on", !!m.on);
+        r.canvasBox.classList.toggle("is-notes-visible", showNotes);
+        r.canvasBox.classList.toggle("is-notes-hidden", !showNotes);
+      }
     });
+    if (layersListEl) {
+      var oldRow = layersListEl.querySelector(".notes-row");
+      if (oldRow) layersListEl.replaceChild(makeNotesRow(), oldRow);
+    }
   }
 
   function markupPoint(run, e) {
@@ -3681,8 +3911,9 @@
       var draft = run.markupDraft, st = run.markupStart;
       run.markupDraft = null; run.markupStart = null;
       if (!cancelled && st && st.moved && run.marks.length < MAX_MARKS) {
-        var m = { id: state.markup.nextId++, color: draft.color, shape: draft.shape,
+        var m = { color: draft.color, shape: draft.shape,
           x0: draft.x0, y0: draft.y0, x1: draft.x1, y1: draft.y1, note: "" };
+        m.id = nextMarkId();
         run.marks.push(m);
         var idx = state.runs.indexOf(run);
         if (idx >= 0) state.markup.activeRun = idx;
@@ -3691,13 +3922,110 @@
         renderMarkupList();
         updateMarkupUI();
         focusNoteInput(m.id);
-        setMessage(markupMessage, MARKUP_COLORS[m.color].name + " mark (" + MARKUP_COLORS[m.color].meaning + ") added. Type a note if you want one.", "ok");
+        setMessage(markupMessage, MARKUP_COLORS[m.color].name + " mark (" + MARKUP_COLORS[m.color].meaning + ") added on the Notes layer. Type a note if you want one.", "ok");
       } else {
         renderMarkup(run);
       }
     }
     ov.addEventListener("pointerup", function (e) { finishDraft(e, false); });
     ov.addEventListener("pointercancel", function (e) { finishDraft(e, true); });
+  }
+
+  function downloadBlob(blob, name) {
+    var url = URL.createObjectURL(blob);
+    var a = document.createElement("a");
+    a.href = url;
+    a.download = name;
+    a.style.display = "none";
+    document.body.appendChild(a);
+    a.click();
+    document.body.removeChild(a);
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
+  }
+
+  /* Full-colour map canvas for PNG export: every visible layer normal, no focus greying. */
+  function normalMapCanvas(run) {
+    if (!run || !run.map) return null;
+    if (run.tmx) {
+      var model = state.tmx, rt = state.tmxRuntime;
+      var out = document.createElement("canvas");
+      out.width = run.canvas.width; out.height = run.canvas.height;
+      var octx = out.getContext("2d");
+      octx.imageSmoothingEnabled = false;
+      if (model && rt) {
+        for (var di = 0; di < state.layerDefs.length; di++) {
+          var def = state.layerDefs[di];
+          if (!def.visible) continue;
+          var data = run.layers[def.id];
+          if (data) drawTmxTiles(octx, model, rt, data.gids, 0, 0, model.width, model.height, 0, 0);
+        }
+      }
+      return out;
+    }
+    var ts = state.tileSize;
+    if (!state.sheet || !state.sheet.data || !ts) {
+      var copy = document.createElement("canvas");
+      copy.width = run.canvas.width; copy.height = run.canvas.height;
+      copy.getContext("2d").drawImage(run.canvas, 0, 0);
+      return copy;
+    }
+    var w = run.map.width, h = run.map.height;
+    var out2 = document.createElement("canvas");
+    out2.width = w * ts; out2.height = h * ts;
+    var ctx2 = out2.getContext("2d");
+    var img = ctx2.createImageData(out2.width, out2.height);
+    var tempRun = { map: run.map, layers: run.layers, pixels: new Uint32Array(img.data.buffer) };
+    var compose = makeCellCompositor(tempRun, ts, state.cols, state.sheet, state.sheetW, true);
+    for (var k = 0; k < w * h; k++) compose(k);
+    ctx2.putImageData(img, 0, 0);
+    return out2;
+  }
+
+  function safeFilePart(s) {
+    return String(s == null ? "" : s).replace(/[^a-z0-9_-]+/gi, "_").replace(/^_+|_+$/g, "").slice(0, 32) || "map";
+  }
+
+  function notesExportBase(run) {
+    var runNo = state.runs.indexOf(run) + 1;
+    if (state.tmx) return "pixelsmith-" + safeFilePart(String(state.tmx.name || "map").replace(/\.tmx$/i, ""));
+    return "pixelsmith-run" + runNo + "-" + safeFilePart(run.seed || "map");
+  }
+
+  function buildNotesJson(run) {
+    var marks = (run && run.marks) || [];
+    var mapInfo;
+    if (state.tmx) {
+      mapInfo = { name: state.tmx.name, width: run.map.width, height: run.map.height, tileWidth: state.tmx.tilewidth, tileHeight: state.tmx.tileheight };
+    } else {
+      mapInfo = { seed: run ? run.seed : "", width: run ? run.map.width : 0, height: run ? run.map.height : 0, tileSize: state.tileSize };
+    }
+    function r4(v) { return Math.round(Number(v) * 10000) / 10000; }
+    return {
+      version: 1,
+      layer: "Notes",
+      map: mapInfo,
+      colors: { red: "REMOVE", yellow: "FIX", blue: "NEW FEATURE", green: "KEEP", orange: "ADD" },
+      marks: marks.map(function (m, i) {
+        return {
+          index: i + 1,
+          color: m.color,
+          meaning: MARKUP_COLORS[m.color] ? MARKUP_COLORS[m.color].meaning : "",
+          shape: markupJsonShape(m.shape),
+          position: { x0: r4(m.x0), y0: r4(m.y0), x1: r4(m.x1), y1: r4(m.y1) },
+          text: m.note || ""
+        };
+      })
+    };
+  }
+
+  function canvasToPngBlob(canvas, done) {
+    if (typeof canvas.toBlob === "function") { canvas.toBlob(done, "image/png"); return; }
+    try {
+      var bin = atob(canvas.toDataURL("image/png").split(",")[1]);
+      var arr = new Uint8Array(bin.length);
+      for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+      done(new Blob([arr], { type: "image/png" }));
+    } catch (err) { done(null); }
   }
 
   if (markupToggleBtn) {
@@ -3708,13 +4036,15 @@
         return;
       }
       state.markup.on = !state.markup.on;
+      if (state.markup.on) state.notesVisible = true;
       state.runs.forEach(function (run) { run.markupDraft = null; run.markupStart = null; });
       saveMarkup();
       renderAllMarkup();
+      renderLayersPanel();
       updateMarkupUI();
       setMessage(markupMessage, state.markup.on
-        ? "Markup on. Pick a colour and shape, then drag on the map. Notes are in the list above."
-        : "Markup off. Marks are hidden and the map brush works again.", "ok");
+        ? "Markup on. Pick a colour and shape, then drag on the map. Marks land on the Notes layer even while a map layer is selected."
+        : "Markup off. Mark drawing is off and the map brush works again. Marks stay on the Notes layer.", "ok");
     });
   }
   markupShapeBtns.forEach(function (b) {
@@ -3746,19 +4076,10 @@
       renderMarkup(run);
       renderMarkupList();
       updateMarkupUI();
-      setMessage(markupMessage, "Undid the last mark.", "ok");
+      setMessage(markupMessage, "Undid the last note.", "ok");
     });
   }
-  if (markupClearBtn) {
-    markupClearBtn.addEventListener("click", function () {
-      state.runs.forEach(function (run) { run.marks = []; run.markupDraft = null; run.markupStart = null; });
-      saveMarkup();
-      renderAllMarkup();
-      renderMarkupList();
-      updateMarkupUI();
-      setMessage(markupMessage, "Cleared all marks.", "ok");
-    });
-  }
+  if (markupClearBtn) markupClearBtn.addEventListener("click", clearAllNotes);
   if (markupExportBtn) {
     markupExportBtn.addEventListener("click", function () {
       var run = activeMarkupRun();
@@ -3775,36 +4096,768 @@
       out.width = W; out.height = H;
       var ctx = out.getContext("2d");
       ctx.imageSmoothingEnabled = false;
-      ctx.drawImage(run.canvas, 0, 0);
+      /* Exports keep every layer in full colour, even when Focus layer greys the screen. */
+      var normal = normalMapCanvas(run);
+      if (normal) ctx.drawImage(normal, 0, 0);
+      else ctx.drawImage(run.canvas, 0, 0);
       drawMarksOn(ctx, W, H, run.marks || [], null, true);
       var runNo = state.runs.indexOf(run) + 1;
-      var safeSeed = String(run.seed || "map").replace(/[^a-z0-9_-]+/gi, "_").replace(/^_+|_+$/g, "").slice(0, 24) || "map";
-      var name = "pixelsmith-run" + runNo + "-" + safeSeed + "-marked.png";
-      var done = function (blob) {
+      var name = "pixelsmith-run" + runNo + "-" + safeFilePart(run.seed || "map") + "-marked.png";
+      canvasToPngBlob(out, function (blob) {
         if (!blob) {
           setMessage(markupMessage, "The browser could not make the marked PNG.", "error");
           return;
         }
-        var url = URL.createObjectURL(blob);
-        var a = document.createElement("a");
-        a.href = url; a.download = name; a.style.display = "none";
-        document.body.appendChild(a);
-        a.click();
-        document.body.removeChild(a);
-        setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
+        downloadBlob(blob, name);
         var count = (run.marks || []).length;
         setMessage(markupMessage, "Exported Run " + runNo + " as " + name + " with " + count + (count === 1 ? " mark" : " marks") + " and notes.", "ok");
-      };
-      if (typeof out.toBlob === "function") out.toBlob(done, "image/png");
-      else {
-        try {
-          var bin = atob(out.toDataURL("image/png").split(",")[1]);
-          var arr = new Uint8Array(bin.length);
-          for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
-          done(new Blob([arr], { type: "image/png" }));
-        } catch (err) { done(null); }
+      });
+    });
+  }
+
+  /* Build 48: notes-only PNG. Transparent background, no map, shapes and note boxes only. */
+  if (notesPngBtn) {
+    notesPngBtn.addEventListener("click", function () {
+      var run = activeMarkupRun();
+      if (!run || !run.map) {
+        setMessage(markupMessage, "Build a map first, then export the notes PNG.", "error");
+        return;
+      }
+      var W, H;
+      if (run.tmx) { W = run.canvas.width; H = run.canvas.height; }
+      else { W = run.map.width * state.tileSize; H = run.map.height * state.tileSize; }
+      if (!W || !H) {
+        setMessage(markupMessage, "The map is not ready yet. Try again.", "error");
+        return;
+      }
+      var out = document.createElement("canvas");
+      out.width = W; out.height = H;
+      var ctx = out.getContext("2d");
+      ctx.clearRect(0, 0, W, H);
+      var list = run.marks || [];
+      drawMarksOn(ctx, W, H, list, null, true);
+      var name = notesExportBase(run) + "-notes.png";
+      canvasToPngBlob(out, function (blob) {
+        if (!blob) {
+          setMessage(markupMessage, "The browser could not make the notes PNG.", "error");
+          return;
+        }
+        downloadBlob(blob, name);
+        setMessage(markupMessage, "Exported " + name + ": Notes layer only, transparent background, " + list.length + (list.length === 1 ? " mark" : " marks") + " and notes. No map tiles.", "ok");
+      });
+    });
+  }
+
+  /* Build 48: notes-only JSON (colour, meaning, shape, position, text). */
+  if (notesJsonBtn) {
+    notesJsonBtn.addEventListener("click", function () {
+      var run = activeMarkupRun();
+      if (!run || !run.map) {
+        setMessage(markupMessage, "Build a map first, then export the notes JSON.", "error");
+        return;
+      }
+      var obj = buildNotesJson(run);
+      var name = notesExportBase(run) + "-notes.json";
+      var blob = new Blob([JSON.stringify(obj, null, 2) + "\n"], { type: "application/json" });
+      downloadBlob(blob, name);
+      setMessage(markupMessage, "Exported " + name + " with " + obj.marks.length + (obj.marks.length === 1 ? " mark" : " marks") + " (colour, meaning, shape, position, text).", "ok");
+    });
+  }
+
+  /* ---------- Tiled .tmx open, draw, edit and export (build 48) ---------- */
+
+  function tmxBaseName(p) {
+    return String(p || "").replace(/\\/g, "/").split("/").pop();
+  }
+
+  function readFileText(file, done) {
+    try {
+      if (file && typeof file.text === "function") {
+        file.text().then(function (t) { done(t); }, function () { done(null); });
+        return;
+      }
+      var fr = new FileReader();
+      fr.onload = function () { done(String(fr.result)); };
+      fr.onerror = function () { done(null); };
+      fr.readAsText(file);
+    } catch (err) { done(null); }
+  }
+
+  function loadImageFromFile(file) {
+    return new Promise(function (resolve) {
+      var url = URL.createObjectURL(file);
+      var img = new Image();
+      img.onload = function () { URL.revokeObjectURL(url); resolve(img); };
+      img.onerror = function () { URL.revokeObjectURL(url); resolve(null); };
+      img.src = url;
+    });
+  }
+
+  function openTmxFiles(fileList) {
+    if (!Tmx) {
+      setMessage(messageEl, "Opening a .tmx is not ready. Reload the page.", "error");
+      return;
+    }
+    var files = Array.prototype.slice.call(fileList || []);
+    var tmxFile = null;
+    for (var i = 0; i < files.length; i++) {
+      if (/\.tmx$/i.test(files[i].name || "")) { tmxFile = files[i]; break; }
+    }
+    if (!tmxFile) {
+      setMessage(messageEl, "No .tmx file in that pick. Pick the .tmx together with its .tsx and .png files.", "error");
+      return;
+    }
+    readFileText(tmxFile, function (text) {
+      if (text === null) {
+        setMessage(messageEl, "Could not read the .tmx file.", "error");
+        return;
+      }
+      var model;
+      try { model = Tmx.parseTmx(text, tmxBaseName(tmxFile.name)); }
+      catch (err) {
+        setMessage(messageEl, "Could not open that .tmx: " + (err && err.message ? err.message : "bad XML") + ".", "error");
+        return;
+      }
+      var aux = {};
+      files.forEach(function (f) {
+        if (f !== tmxFile) aux[tmxBaseName(f.name).toLowerCase()] = f;
+      });
+      var missing = [];
+      var runtime = { tilesets: [], missing: missing };
+      var jobs = [];
+      model.tilesets.forEach(function (t) {
+        var entry = {
+          firstgid: t.firstgid,
+          name: t.name || tmxBaseName(t.source || ""),
+          source: t.source || "",
+          tilewidth: t.tilewidth,
+          tileheight: t.tileheight,
+          columns: t.columns,
+          tilecount: t.tilecount,
+          imageSource: t.imageSource,
+          imageWidth: t.imageWidth,
+          imageHeight: t.imageHeight,
+          image: null
+        };
+        runtime.tilesets.push(entry);
+        jobs.push(new Promise(function (resolve) {
+          function finish() {
+            if (!entry.columns && entry.image && entry.tilewidth) entry.columns = Math.floor(entry.image.naturalWidth / entry.tilewidth);
+            if (!entry.tilecount && entry.columns && entry.image && entry.tileheight) entry.tilecount = entry.columns * Math.floor(entry.image.naturalHeight / entry.tileheight);
+            if (!entry.columns) entry.columns = 1;
+            resolve();
+          }
+          function withImage() {
+            var imgName = tmxBaseName(entry.imageSource || "");
+            if (!imgName) { missing.push((entry.name || entry.source || "tileset") + " (no image)"); finish(); return; }
+            var imgFile = aux[imgName.toLowerCase()];
+            if (!imgFile) { missing.push(imgName); finish(); return; }
+            loadImageFromFile(imgFile).then(function (img) {
+              if (!img) { missing.push(imgName); finish(); return; }
+              entry.image = img;
+              finish();
+            });
+          }
+          if (t.external) {
+            var tsxName = tmxBaseName(t.source || "");
+            var tsxFile = aux[tsxName.toLowerCase()];
+            if (!tsxFile) { missing.push(tsxName || "tileset.tsx"); finish(); return; }
+            readFileText(tsxFile, function (tsxText) {
+              if (tsxText === null) { missing.push(tsxName); finish(); return; }
+              try {
+                var ts = Tmx.parseTsx(tsxText);
+                entry.name = ts.name || entry.name;
+                entry.tilewidth = ts.tilewidth || entry.tilewidth;
+                entry.tileheight = ts.tileheight || entry.tileheight;
+                entry.columns = ts.columns || entry.columns;
+                entry.tilecount = ts.tilecount || entry.tilecount;
+                entry.imageSource = ts.imageSource || "";
+                entry.imageWidth = ts.imageWidth;
+                entry.imageHeight = ts.imageHeight;
+              } catch (err) { missing.push(tsxName); finish(); return; }
+              withImage();
+            });
+          } else {
+            withImage();
+          }
+        }));
+      });
+      Promise.all(jobs).then(function () {
+        enterTmxMode(model, runtime);
+      });
+    });
+  }
+
+  function exitTmxMode() {
+    if (!state.tmx) return;
+    state.tmx = null;
+    state.tmxRuntime = null;
+    state.tmxPaint = null;
+    if (mapSection) mapSection.classList.remove("is-tmx");
+    var tsEl = document.getElementById("tmx-tilesets");
+    if (tsEl) { tsEl.hidden = true; tsEl.innerHTML = ""; }
+    var addBtn = document.getElementById("layer-add");
+    if (addBtn) addBtn.hidden = false;
+    if (notesPngBtn) notesPngBtn.hidden = false;
+  }
+
+  function enterTmxMode(model, runtime) {
+    state.tmx = model;
+    state.tmxRuntime = runtime;
+    state.tmxPaint = null;
+    state.image = null;
+    state.fileBytes = null;
+    state.sort = null;
+    state.sheet = null;
+    state.sheetSrc = null;
+    state.tileSize = model.tilewidth || 32;
+    state.cols = 0;
+    state.rows = 0;
+    state.photo = null;
+    state.photoActive = false;
+    if (photoPanel) photoPanel.hidden = true;
+    if (photoSide) photoSide.hidden = true;
+    state.markup.on = false;
+    state.markup.sig = "tmx:" + model.name;
+    state.runs = [];
+    state.runCount = 0;
+    if (runsGrid) runsGrid.innerHTML = "";
+    state.notesKey = "";
+    state.notesVisible = true;
+    state.layerDefs = [];
+    model.layers.forEach(function (L) {
+      if (L.kind !== "tile") return;
+      state.layerDefs.push({ id: "tmx-" + L.id + "-" + state.layerDefs.length, name: L.name, role: "", visible: L.visible, tmxId: L.id });
+    });
+    state.activeLayerId = state.layerDefs.length ? state.layerDefs[0].id : "";
+    state.layerSeq = 5;
+    state.paintTile = -1;
+    state.paintPick = false;
+    mapSection.hidden = false;
+    mapSection.classList.add("is-tmx");
+    var addBtn = document.getElementById("layer-add");
+    if (addBtn) addBtn.hidden = true;
+    drawTmxMaps();
+    var msg = "Opened " + model.name + ": " + model.width + " x " + model.height + " tiles, " + model.tilewidth + " px tiles, " +
+      state.layerDefs.length + " tile layer" + (state.layerDefs.length === 1 ? "" : "s") + ", " +
+      model.tilesets.length + " tileset" + (model.tilesets.length === 1 ? "" : "s") + ".";
+    if (runtime.missing.length) {
+      msg += " Missing files: " + runtime.missing.join(", ") + ". What loaded is shown; tiles from missing files are blank.";
+      setMessage(mapMessage, msg, "error");
+    } else {
+      setMessage(mapMessage, msg, "ok");
+    }
+    var objCount = model.layers.filter(function (L) { return L.kind === "object"; }).length;
+    mapNote.textContent = objCount
+      ? objCount + " object layer" + (objCount === 1 ? "" : "s") + " kept as " + (objCount === 1 ? "it is" : "they are") + ". Notes never go in the map file."
+      : "Notes never go in the map file.";
+    setMessage(messageEl, "");
+  }
+
+  function tmxDefForLayer(tmxId) {
+    if (!state.layerDefs) return null;
+    for (var i = 0; i < state.layerDefs.length; i++) {
+      if (state.layerDefs[i].tmxId === tmxId) return state.layerDefs[i];
+    }
+    return null;
+  }
+
+  function ensureTmxRun() {
+    var model = state.tmx;
+    if (state.runs.length === 1 && state.runs[0] && state.runs[0].tmx && state.runs[0].tmxModel === model) return state.runs[0];
+    runsGrid.innerHTML = "";
+    state.runs = [];
+    var panel = document.createElement("div");
+    panel.className = "run";
+    var head = document.createElement("div");
+    head.className = "run-head";
+    var title = document.createElement("span");
+    title.className = "run-title";
+    title.textContent = "Map: " + model.name;
+    head.appendChild(title);
+    var editedTag = document.createElement("span");
+    editedTag.className = "run-edited";
+    editedTag.textContent = "edited";
+    editedTag.hidden = true;
+    head.appendChild(editedTag);
+    var spacer = document.createElement("span");
+    spacer.className = "run-spacer";
+    head.appendChild(spacer);
+    var undoBtn = document.createElement("button");
+    undoBtn.type = "button"; undoBtn.className = "run-btn"; undoBtn.setAttribute("data-act", "undo"); undoBtn.textContent = "Undo"; undoBtn.disabled = true;
+    head.appendChild(undoBtn);
+    var redoBtn = document.createElement("button");
+    redoBtn.type = "button"; redoBtn.className = "run-btn"; redoBtn.setAttribute("data-act", "redo"); redoBtn.textContent = "Redo"; redoBtn.disabled = true;
+    head.appendChild(redoBtn);
+    var exportBtn = document.createElement("button");
+    exportBtn.type = "button"; exportBtn.className = "run-btn"; exportBtn.setAttribute("data-act", "export"); exportBtn.textContent = "Export .tmx";
+    exportBtn.title = "Export this Tiled map as one .tmx file";
+    head.appendChild(exportBtn);
+    var wrap = document.createElement("div");
+    wrap.className = "run-canvas-wrap";
+    var canvasBox = document.createElement("div");
+    canvasBox.className = "run-canvas-box";
+    var canvas = document.createElement("canvas");
+    canvas.setAttribute("aria-label", "Tiled map " + model.name + ". Pick a layer and paint or erase cells.");
+    canvasBox.appendChild(canvas);
+    var overlay = document.createElement("canvas");
+    overlay.className = "markup-canvas";
+    overlay.setAttribute("aria-label", "Notes layer for " + model.name);
+    canvasBox.appendChild(overlay);
+    wrap.appendChild(canvasBox);
+    panel.appendChild(head);
+    panel.appendChild(wrap);
+    runsGrid.appendChild(panel);
+    var run = {
+      tmx: true, tmxModel: model, seed: model.name,
+      map: { width: model.width, height: model.height, seed: model.name },
+      canvas: canvas, panel: panel, seedLabel: null, editedTag: editedTag, undoBtn: undoBtn, redoBtn: redoBtn, exportBtn: exportBtn,
+      selBox: null, sel: null, drag: null,
+      overlay: overlay, canvasBox: canvasBox, marks: [], markupDraft: null, markupStart: null,
+      layers: {}, layerMeta: {}, stroke: null, undoStack: [], redoStack: []
+    };
+    state.layerDefs.forEach(function (def) {
+      var L = null;
+      for (var i = 0; i < model.layers.length; i++) {
+        if (model.layers[i].kind === "tile" && model.layers[i].id === def.tmxId) { L = model.layers[i]; break; }
+      }
+      if (!L) return;
+      run.layers[def.id] = { gids: new Uint32Array(L.gids) };
+      run.layerMeta[def.id] = { layer: L, dirty: false };
+    });
+    bindRunClick(undoBtn, run, undoRunTmx);
+    bindRunClick(redoBtn, run, redoRunTmx);
+    bindRunClick(exportBtn, run, exportTmxRun);
+    attachTmxBrush(run);
+    attachMarkupEvents(run);
+    state.runs.push(run);
+    state.runCount = 1;
+    state.markup.activeRun = 0;
+    canvas.width = model.width * (model.tilewidth || 32);
+    canvas.height = model.height * (model.tileheight || 32);
+    ensureNotesLoaded();
+    updateRunHeadTmx(run);
+    renderMarkup(run);
+    return run;
+  }
+
+  function drawTmxMaps() {
+    if (!state.tmx || mapSection.hidden) return;
+    var run = ensureTmxRun();
+    drawTmxRun(run);
+    renderTmxLayersPanel();
+    renderAllMarkup();
+    renderMarkupList();
+    updateMarkupUI();
+    layoutMaps();
+  }
+
+  function drawTmxTiles(ctx, model, rt, gids, x0, y0, x1, y1, offX, offY) {
+    var tw = model.tilewidth, th = model.tileheight, W = model.width;
+    for (var y = y0; y < y1; y++) {
+      for (var x = x0; x < x1; x++) {
+        var gid = gids[y * W + x];
+        if (!gid) continue;
+        var ref = Tmx.tileRef(model, gid);
+        if (!ref) continue;
+        var rts = rt.tilesets[model.tilesets.indexOf(ref.tileset)];
+        if (!rts || !rts.image || !rts.columns) continue;
+        var sx = (ref.local % rts.columns) * rts.tilewidth;
+        var sy = Math.floor(ref.local / rts.columns) * rts.tileheight;
+        if (sx + rts.tilewidth > rts.image.naturalWidth || sy + rts.tileheight > rts.image.naturalHeight) continue;
+        ctx.save();
+        ctx.translate(offX + x * tw + tw / 2, offY + y * th + th / 2);
+        if (ref.flipD) ctx.transform(0, 1, 1, 0, 0, 0);
+        if (ref.flipH) ctx.scale(-1, 1);
+        if (ref.flipV) ctx.scale(1, -1);
+        try { ctx.drawImage(rts.image, sx, sy, rts.tilewidth, rts.tileheight, -tw / 2, -th / 2, tw, th); } catch (err) { /* skip bad tile */ }
+        ctx.restore();
+      }
+    }
+  }
+
+  /* Draw the Tiled map: all visible layers bottom to top. Other layers are
+   * greyed on screen when Focus layer is on; exports never use this drawing. */
+  function drawTmxRun(run, cells) {
+    if (!run || !run.tmx || !state.tmx) return;
+    var model = state.tmx, rt = state.tmxRuntime;
+    if (!rt) return;
+    var tw = model.tilewidth, th = model.tileheight;
+    var cw = model.width * tw, ch = model.height * th;
+    if (run.canvas.width !== cw || run.canvas.height !== ch) {
+      run.canvas.width = cw;
+      run.canvas.height = ch;
+    }
+    var ctx = run.canvas.getContext("2d");
+    ctx.imageSmoothingEnabled = false;
+    var x0 = 0, y0 = 0, x1 = model.width, y1 = model.height;
+    if (cells && cells.length) {
+      x0 = model.width; y0 = model.height; x1 = -1; y1 = -1;
+      for (var c = 0; c < cells.length; c++) {
+        var k = cells[c];
+        if (k < 0 || k >= model.width * model.height) continue;
+        var cx = k % model.width, cy = Math.floor(k / model.width);
+        if (cx < x0) x0 = cx;
+        if (cx > x1) x1 = cx;
+        if (cy < y0) y0 = cy;
+        if (cy > y1) y1 = cy;
+      }
+      if (x1 < 0) return;
+      x1 += 1; y1 += 1;
+    }
+    var rx = x0 * tw, ry = y0 * th, rw = (x1 - x0) * tw, rh = (y1 - y0) * th;
+    ctx.clearRect(rx, ry, rw, rh);
+    var focusOn = !!(state.focusLayer && state.activeLayerId && state.layerDefs.length > 1);
+    var tmp = run._tmxTmp || (run._tmxTmp = document.createElement("canvas"));
+    for (var di = 0; di < state.layerDefs.length; di++) {
+      var def = state.layerDefs[di];
+      if (!def.visible) continue;
+      var data = run.layers[def.id];
+      if (!data) continue;
+      var grey = focusOn && def.id !== state.activeLayerId;
+      if (!grey) {
+        drawTmxTiles(ctx, model, rt, data.gids, x0, y0, x1, y1, 0, 0);
+        continue;
+      }
+      tmp.width = rw;
+      tmp.height = rh;
+      var tctx = tmp.getContext("2d");
+      tctx.imageSmoothingEnabled = false;
+      tctx.clearRect(0, 0, rw, rh);
+      drawTmxTiles(tctx, model, rt, data.gids, x0, y0, x1, y1, rx, ry);
+      var img = tctx.getImageData(0, 0, rw, rh);
+      var d = img.data;
+      for (var p = 0; p < d.length; p += 4) {
+        var a = d[p + 3];
+        if (!a) continue;
+        var luma = 0.299 * d[p] + 0.587 * d[p + 1] + 0.114 * d[p + 2];
+        d[p] = Math.round(d[p] + (luma - d[p]) * 0.45);
+        d[p + 1] = Math.round(d[p + 1] + (luma - d[p + 1]) * 0.45);
+        d[p + 2] = Math.round(d[p + 2] + (luma - d[p + 2]) * 0.45);
+        d[p + 3] = Math.round(a * 0.82);
+      }
+      tctx.putImageData(img, 0, 0);
+      ctx.drawImage(tmp, rx, ry);
+    }
+    if (run.tmxModel && run.tmxModel.layers) renderMarkup(run);
+  }
+
+  function updateRunHeadTmx(run) {
+    var edited = run.undoStack.length > 0;
+    if (run.editedTag) run.editedTag.hidden = !edited;
+    if (run.undoBtn) run.undoBtn.disabled = run.undoStack.length === 0;
+    if (run.redoBtn) run.redoBtn.disabled = run.redoStack.length === 0;
+    if (run.panel) run.panel.classList.toggle("is-edited", edited);
+  }
+
+  function paintTmxLine(run, from, to, def, gid) {
+    var w = run.map.width, h = run.map.height;
+    var data = run.layers[def.id];
+    if (!data) return;
+    var stroke = run.stroke;
+    var changed = [];
+    var x0 = from.cx, y0 = from.cy, x1 = to.cx, y1 = to.cy;
+    var dx = Math.abs(x1 - x0), dy = Math.abs(y1 - y0);
+    var sx = x0 < x1 ? 1 : -1, sy = y0 < y1 ? 1 : -1;
+    var err = dx - dy;
+    var target = gid >>> 0;
+    while (true) {
+      var cells = brushCells(x0, y0, w, h);
+      for (var i = 0; i < cells.length; i++) {
+        var k = cells[i];
+        if (data.gids[k] === target) continue;
+        if (stroke && !(k in stroke.before)) {
+          stroke.before[k] = data.gids[k];
+          stroke.cells.push(k);
+        }
+        data.gids[k] = target;
+        changed.push(k);
+      }
+      if (x0 === x1 && y0 === y1) break;
+      var e2 = 2 * err;
+      if (e2 > -dy) { err -= dy; x0 += sx; }
+      if (e2 < dx) { err += dx; y0 += sy; }
+    }
+    if (changed.length) {
+      if (run.layerMeta[def.id]) run.layerMeta[def.id].dirty = true;
+      drawTmxRun(run, changed);
+      var cnt = new Set(changed).size;
+      if (target === 0) setLayerNote("Erased " + cnt + " cell" + (cnt === 1 ? "" : "s") + " on layer " + def.name + ".", "ok");
+      else setLayerNote("Painted gid " + target + " on " + cnt + " cell" + (cnt === 1 ? "" : "s") + " of layer " + def.name + ".", "ok");
+    }
+  }
+
+  function attachTmxBrush(run) {
+    run.canvas.addEventListener("pointerdown", function (e) {
+      if (state.mapTool === "box") return;
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      if (!run.map) return;
+      var cell = cellFromRunEvent(run, e, false);
+      if (!cell) return;
+      e.preventDefault();
+      var def = activeLayerDef();
+      if (!def) return;
+      if (!def.visible) {
+        setLayerNote("Layer " + def.name + " is hidden. Show it to draw on it.", "error");
+        return;
+      }
+      var tool = state.brush.tool, gid;
+      if (tool === "dirt" || tool === "grass") {
+        setLayerNote("Dirt and Grass are for seed maps. Pick Tile or Eraser for a Tiled map.", "error");
+        return;
+      }
+      if (tool === "eraser") gid = 0;
+      else if (tool === "tile") {
+        if (!state.tmxPaint) {
+          setLayerNote("No paint tile chosen. Click a tile in the Tilesets list in the Layers panel.", "error");
+          return;
+        }
+        gid = state.tmxPaint.gid;
+      } else return;
+      run.stroke = { type: "tmxpaint", layerId: def.id, gid: gid >>> 0, cells: [], before: {}, after: {}, last: cell };
+      try { run.canvas.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+      paintTmxLine(run, cell, cell, def, gid);
+    });
+    run.canvas.addEventListener("pointermove", function (e) {
+      if (!run.stroke) return;
+      var cell = cellFromRunEvent(run, e, true);
+      if (!cell) return;
+      var def = getLayerDef(run.stroke.layerId);
+      if (!def) return;
+      paintTmxLine(run, run.stroke.last, cell, def, run.stroke.gid);
+      run.stroke.last = cell;
+    });
+    function finishStroke() {
+      if (!run.stroke) return;
+      var stroke = run.stroke;
+      run.stroke = null;
+      if (!stroke.cells.length) return;
+      var data = run.layers[stroke.layerId];
+      if (!data) return;
+      for (var i = 0; i < stroke.cells.length; i++) {
+        var k = stroke.cells[i];
+        stroke.after[k] = data.gids[k];
+      }
+      run.undoStack.push(stroke);
+      if (run.undoStack.length > MAX_UNDO) run.undoStack.shift();
+      run.redoStack = [];
+      updateRunHeadTmx(run);
+      updateEditNote();
+    }
+    run.canvas.addEventListener("pointerup", finishStroke);
+    run.canvas.addEventListener("pointercancel", finishStroke);
+  }
+
+  function applyTmxStroke(run, stroke, values) {
+    var data = run.layers[stroke.layerId];
+    if (!data) return;
+    var changed = [];
+    for (var i = 0; i < stroke.cells.length; i++) {
+      var k = stroke.cells[i];
+      var v = values[k];
+      if (data.gids[k] === v) continue;
+      data.gids[k] = v;
+      changed.push(k);
+    }
+    if (changed.length) {
+      if (run.layerMeta[stroke.layerId]) run.layerMeta[stroke.layerId].dirty = true;
+      drawTmxRun(run, changed);
+    }
+  }
+
+  function undoRunTmx(run) {
+    if (!run.undoStack.length) return;
+    var entry = run.undoStack.pop();
+    applyTmxStroke(run, entry, entry.before);
+    run.redoStack.push(entry);
+    updateRunHeadTmx(run);
+    updateEditNote();
+  }
+
+  function redoRunTmx(run) {
+    if (!run.redoStack.length) return;
+    var entry = run.redoStack.pop();
+    applyTmxStroke(run, entry, entry.after);
+    run.undoStack.push(entry);
+    updateRunHeadTmx(run);
+    updateEditNote();
+  }
+
+  function exportTmxRun(run) {
+    if (!state.tmx || !Tmx) return;
+    var model = state.tmx;
+    var hidden = {}, shown = {};
+    state.layerDefs.forEach(function (def) {
+      var L = null;
+      for (var i = 0; i < model.layers.length; i++) {
+        if (model.layers[i].kind === "tile" && model.layers[i].id === def.tmxId) { L = model.layers[i]; break; }
+      }
+      if (!L) return;
+      if (!def.visible) hidden[L.id] = true;
+      else shown[L.id] = true;
+      var data = run.layers[def.id];
+      if (data) {
+        L.gids = new Uint32Array(data.gids);
+        L.dirty = !!(run.layerMeta[def.id] && run.layerMeta[def.id].dirty);
       }
     });
+    var res;
+    try {
+      res = Tmx.exportTmx(model, { hidden: hidden, shown: shown });
+    } catch (err) {
+      setMessage(mapMessage, "Export failed: " + (err && err.message ? err.message : "unknown error") + ".", "error");
+      return;
+    }
+    downloadBlob(new Blob([res.text], { type: "application/xml" }), model.name);
+    var editedCount = 0;
+    state.layerDefs.forEach(function (def) { if (run.layerMeta[def.id] && run.layerMeta[def.id].dirty) editedCount++; });
+    setMessage(mapMessage, "Exported " + model.name + " as one .tmx: " + state.layerDefs.length + " tile layers, " + model.tilesets.length + " tilesets, object layers and unknown attributes kept. " +
+      (res.encodedLayers ? res.encodedLayers + " edited layer" + (res.encodedLayers === 1 ? "" : "s") + " written back; " : "") +
+      "untouched layers kept byte-for-byte. Notes are not in the map.", "ok");
+  }
+
+  function renderTmxLayersPanel() {
+    if (!layersListEl || !state.tmx) return;
+    if (layersHelpEl) layersHelpEl.textContent = LAYERS_HELP_TMX;
+    layersListEl.innerHTML = "";
+    var model = state.tmx;
+    for (var i = model.layers.length - 1; i >= 0; i--) {
+      var L = model.layers[i];
+      if (L.kind === "tile") {
+        var def0 = tmxDefForLayer(L.id);
+        if (!def0) continue;
+        (function (def, L) {
+        var row = document.createElement("div");
+        row.className = "layer-row" + (def.id === state.activeLayerId ? " is-active" : "") + (!def.visible ? " is-hidden" : "");
+        row.setAttribute("data-layer-id", def.id);
+        row.setAttribute("role", "listitem");
+        var eye = document.createElement("button");
+        eye.type = "button";
+        eye.className = "layer-eye";
+        eye.textContent = def.visible ? "On" : "Off";
+        eye.setAttribute("aria-pressed", def.visible ? "true" : "false");
+        eye.setAttribute("aria-label", (def.visible ? "Hide" : "Show") + " layer " + def.name);
+        eye.title = def.visible ? "Layer is shown. Click to hide." : "Layer is hidden. Click to show.";
+        eye.addEventListener("click", function (e) { e.stopPropagation(); toggleLayerVisible(def.id); });
+        row.appendChild(eye);
+        var name = document.createElement("span");
+        name.className = "layer-name layer-name-static";
+        name.textContent = L.name;
+        name.title = "Tiled layer id " + L.id + " (click to draw on it)";
+        row.appendChild(name);
+        var tag = document.createElement("span");
+        tag.className = "layer-active-tag";
+        tag.textContent = "Drawing";
+        if (def.id !== state.activeLayerId) tag.hidden = true;
+        row.appendChild(tag);
+        var ttag = document.createElement("span");
+        ttag.className = "layer-tiled-tag";
+        ttag.textContent = "Tiled layer";
+        row.appendChild(ttag);
+        row.addEventListener("click", function () { setActiveLayer(def.id); });
+        layersListEl.appendChild(row);
+        })(def0, L);
+      } else {
+        var orow = document.createElement("div");
+        orow.className = "layer-row is-object";
+        orow.setAttribute("role", "listitem");
+        var oeye = document.createElement("span");
+        oeye.className = "layer-eye";
+        oeye.textContent = L.visible ? "On" : "Off";
+        orow.appendChild(oeye);
+        var oname = document.createElement("span");
+        oname.className = "layer-name layer-name-static";
+        oname.textContent = L.name;
+        orow.appendChild(oname);
+        var otag = document.createElement("span");
+        otag.className = "layer-tiled-tag";
+        otag.textContent = (L.kind === "object" ? "Object layer" : L.kind) + " - kept as is";
+        orow.appendChild(otag);
+        layersListEl.appendChild(orow);
+      }
+    }
+    layersListEl.insertBefore(makeNotesRow(), layersListEl.firstChild);
+    renderTmxTilesets();
+    renderPaintTileUI();
+  }
+
+  function renderTmxTilesets() {
+    var el = document.getElementById("tmx-tilesets");
+    if (!el) return;
+    if (!state.tmx || !state.tmxRuntime) { el.hidden = true; el.innerHTML = ""; return; }
+    el.hidden = false;
+    el.innerHTML = "";
+    var title = document.createElement("div");
+    title.className = "tmx-tilesets-title";
+    title.textContent = "Tilesets - click a tile to choose the paint tile";
+    el.appendChild(title);
+    var rt = state.tmxRuntime;
+    rt.tilesets.forEach(function (rts, ti) {
+      var box = document.createElement("div");
+      box.className = "tmx-tileset" + (rts.image ? "" : " is-missing");
+      box.setAttribute("data-tileset-index", String(ti));
+      var head = document.createElement("div");
+      head.className = "tmx-tileset-head";
+      var strong = document.createElement("strong");
+      strong.textContent = rts.name || ("Tileset " + (ti + 1));
+      head.appendChild(strong);
+      head.appendChild(document.createTextNode(
+        " firstgid " + rts.firstgid + (rts.source ? " - " + rts.source : "") +
+        (rts.image ? "" : " - image missing, tiles blank")));
+      box.appendChild(head);
+      if (rts.image) {
+        var strip = document.createElement("div");
+        strip.className = "tmx-tile-strip";
+        var cols = rts.columns || Math.floor(rts.image.naturalWidth / rts.tilewidth) || 1;
+        var maxTiles = Math.min(rts.tilecount || 0, 64);
+        for (var local = 0; local < maxTiles; local++) {
+          (function (local) {
+            var b = document.createElement("button");
+            b.type = "button";
+            b.className = "tmx-tile-btn" + (state.tmxPaint && state.tmxPaint.ti === ti && state.tmxPaint.local === local ? " is-active" : "");
+            b.setAttribute("data-tmx-tile", ti + ":" + local);
+            b.title = rts.name + " tile " + local + " (gid " + (rts.firstgid + local) + ")";
+            b.setAttribute("aria-label", "Paint with " + rts.name + " tile " + local);
+            var c = document.createElement("canvas");
+            c.width = 24;
+            c.height = 24;
+            var cx = c.getContext("2d");
+            cx.imageSmoothingEnabled = false;
+            try {
+              cx.drawImage(rts.image, (local % cols) * rts.tilewidth, Math.floor(local / cols) * rts.tileheight, rts.tilewidth, rts.tileheight, 0, 0, 24, 24);
+            } catch (err) { /* skip bad swatch */ }
+            b.appendChild(c);
+            b.addEventListener("click", function (ev) { ev.stopPropagation(); chooseTmxPaint(ti, local); });
+            strip.appendChild(b);
+          })(local);
+        }
+        box.appendChild(strip);
+        if ((rts.tilecount || 0) > maxTiles) {
+          var more = document.createElement("div");
+          more.className = "tmx-tileset-head";
+          more.textContent = "+" + ((rts.tilecount || 0) - maxTiles) + " more tiles in this tileset.";
+          box.appendChild(more);
+        }
+      }
+      el.appendChild(box);
+    });
+  }
+
+  function chooseTmxPaint(ti, local) {
+    var rt = state.tmxRuntime;
+    if (!rt || !rt.tilesets[ti]) return;
+    var rts = rt.tilesets[ti];
+    state.tmxPaint = { ti: ti, local: local, gid: (rts.firstgid + local) >>> 0 };
+    setBrushTool("tile");
+    setMapTool("brush");
+    renderTmxTilesets();
+    renderPaintTileUI();
+    var def = activeLayerDef();
+    if (def && !def.visible) {
+      setLayerNote("Paint tile: " + rts.name + " tile " + local + " (gid " + state.tmxPaint.gid + "). Layer " + def.name + " is hidden. Show it first.", "error");
+    } else {
+      setLayerNote("Paint tile: " + rts.name + " tile " + local + " (gid " + state.tmxPaint.gid + "). Drag on the map to draw it on layer " + (def ? def.name : "?") + ".", "ok");
+    }
   }
 
   /* ---------- Sprite tab (spriteui.js) ---------- */
