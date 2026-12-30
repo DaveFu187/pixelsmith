@@ -1153,6 +1153,233 @@ function runShadowField(cleanUp) {
     crossFill.byLabel.Fill === at.SW && crossFill.text.indexOf("2 Fill") >= 0 && crossFill.read === 13 && crossFill.missing.indexOf("SW") >= 0);
 })();
 
+
+/* ---- 18. Text and white tiles are rejected; irregular 40 x 30 photo map (step 38). ---- */
+(function () {
+  var ts = 16;
+  var NAVY = [28, 42, 74], BEIGE = [232, 226, 214], WHITE = [250, 250, 250], INK = [16, 16, 16];
+  var GRASS = [92, 182, 72], DIRT = [152, 106, 62], PEBBLE = [118, 84, 46], SHADE = [64, 132, 56];
+  var ROCK = [136, 136, 136], ROCK_D = [100, 100, 100], ROCK_L = [168, 168, 168];
+  var COLS = 14, ROWS = 13, GX = 8, GY = 7;
+  var w = COLS * ts, h = ROWS * ts;
+  var data = new Uint8ClampedArray(w * h * 4);
+  var cellLabel = [];
+  function setPx(x, y, c) { var i = (y * w + x) * 4; data[i] = c[0]; data[i + 1] = c[1]; data[i + 2] = c[2]; data[i + 3] = 255; }
+  function shapeGround(label, x, y) {
+    var thick = 4, notch = 6;
+    if (label === "Ground") return true;
+    if (label === "Fill") return false;
+    if (label.indexOf("extra") === 0) {
+      if (label === "extra0") return x + y < 13;
+      if (label === "extra1") return (ts - 1 - x) + y < 13;
+      if (label === "extra2") return x + (ts - 1 - y) < 13;
+      return (ts - 1 - x) + (ts - 1 - y) < 13;
+    }
+    if (label.indexOf("IN_") === 0) {
+      var nm = label.slice(3);
+      var nx = nm === "NW" || nm === "SW" ? x < notch : x >= ts - notch;
+      var ny = nm === "NW" || nm === "NE" ? y < notch : y >= ts - notch;
+      return nx && ny;
+    }
+    if (label.indexOf("N") >= 0 && y < thick) return true;
+    if (label.indexOf("S") >= 0 && y >= ts - thick) return true;
+    if (label.indexOf("W") >= 0 && x < thick) return true;
+    if (label.indexOf("E") >= 0 && x >= ts - thick) return true;
+    return false;
+  }
+  function drawTerrainTile(tx, ty, label) {
+    var seed = tx * 7 + ty * 13;
+    for (var y = 0; y < ts; y++) for (var x = 0; x < ts; x++) {
+      var ground = shapeGround(label, x, y);
+      var col = ground ? DIRT : GRASS;
+      if (!ground && (x * 3 + y * 5 + seed) % 23 === 0) col = SHADE;
+      else if (ground && (x * 7 + y * 3 + seed) % 19 === 0) col = PEBBLE;
+      setPx(tx * ts + x, ty * ts + y, col);
+    }
+  }
+  function drawTextTile(tx, ty) {
+    for (var y = 0; y < ts; y++) for (var x = 0; x < ts; x++) {
+      var ink = (y >= 4 && y <= 11 && x >= 2 && x <= 13 && ((y + x) % 2 === 0 || y === 4 || x === 8));
+      setPx(tx * ts + x, ty * ts + y, ink ? INK : WHITE);
+    }
+  }
+  function drawRockTile(tx, ty) {
+    for (var y = 0; y < ts; y++) for (var x = 0; x < ts; x++) {
+      var n = (x * 5 + y * 7 + tx * 3 + ty) % 11;
+      var col = n < 3 ? ROCK_D : (n < 8 ? ROCK : ROCK_L);
+      setPx(tx * ts + x, ty * ts + y, col);
+    }
+  }
+  /* Half white, half grass: the old reader skipped the white half and saw a clean Fill tile. */
+  function drawHalfWhiteTile(tx, ty) {
+    for (var y = 0; y < ts; y++) for (var x = 0; x < ts; x++) {
+      setPx(tx * ts + x, ty * ts + y, x < ts / 2 ? WHITE : GRASS);
+    }
+  }
+  function drawGuideTile(tx, ty, name) {
+    for (var y = 0; y < ts; y++) for (var x = 0; x < ts; x++) {
+      var px = tx * ts + x, py = ty * ts + y;
+      if (!name || x === 0 || y === 0 || x === ts - 1 || y === ts - 1) { setPx(px, py, WHITE); continue; }
+      var col = shapeGround(name, x, y) ? NAVY : BEIGE;
+      if (x >= 5 && x <= 10 && y >= 6 && y <= 9 && ((x + y) % 2 === 0 || y === 6 || x === 8)) col = INK;
+      setPx(px, py, col);
+    }
+  }
+  var boxLayout = [
+    ["Ground", "Ground", "Ground", "Ground", "Ground", "Ground", "Ground"],
+    ["Ground", "NW", "N", "NE", "Ground", "IN_NW", "Ground"],
+    ["Ground", "W", "Fill", "Fill", "E", "IN_NE", "Ground"],
+    ["Ground", "IN_SW", "Fill", "Fill", "SE", "extra0", "Ground"],
+    ["Ground", "SW", "Fill", "Fill", "S", "IN_SE", "Ground"],
+    ["Ground", "text", "rock", "Fill", "Fill", "halfwhite", "Ground"],
+    ["Ground", "Ground", "Ground", "Ground", "Ground", "Ground", "Ground"]
+  ];
+  var decoys = {}, at = {};
+  for (var by = 0; by < 7; by++) for (var bx = 0; bx < 7; bx++) {
+    var nm = boxLayout[by][bx], idx = by * COLS + bx;
+    if (nm === "text") { drawTextTile(bx, by); cellLabel[idx] = "decoy"; decoys[idx] = true; continue; }
+    if (nm === "rock") { drawRockTile(bx, by); cellLabel[idx] = "decoy"; decoys[idx] = true; continue; }
+    if (nm === "halfwhite") { drawHalfWhiteTile(bx, by); cellLabel[idx] = "decoy"; decoys[idx] = true; continue; }
+    cellLabel[idx] = nm;
+    if (at[nm] === undefined) at[nm] = idx;
+    if (nm === "extra0") decoys[idx] = true;
+    drawTerrainTile(bx, by, nm);
+  }
+  for (var gy = 0; gy < 5; gy++) for (var gx = 0; gx < 5; gx++) drawGuideTile(GX + gx, GY + gy, PhotoMap.CROSS_GUIDE_LAYOUT[gy][gx]);
+
+  var BOX = { x: 0, y: 0, w: 7 * ts, h: 7 * ts };
+  var cross = PhotoMap.readEdgeCross(data, w, h, ts, BOX);
+  check("text sheet: guide found and all 14 labels read from the box",
+    cross.ok === true && cross.guide.found === true && cross.read === 14 &&
+    cross.text === "Edge cross: 14 tiles read (2 Fill, N, NE, E, SE, S, SW, W, NW, IN_NW, IN_NE, IN_SE, IN_SW)");
+  check("text sheet: cross result names its box",
+    !!cross.box && cross.box.x === 0 && cross.box.y === 0 && cross.box.w === 7 && cross.box.h === 7);
+  var decoyOk = true, boxOk = true, bad = "";
+  Object.keys(decoys).forEach(function (k) {
+    var i = Number(k), c = cross.cells[i];
+    if (nm = boxLayout[Math.floor(i / COLS)][i % COLS]) {
+      if (c && c.label) { decoyOk = false; bad += "cell " + i + "=" + c.label + " "; }
+    }
+    Object.keys(cross.byLabel).forEach(function (lb) { if (cross.byLabel[lb] === i) { decoyOk = false; bad += lb + "->decoy " + i + " "; } });
+  });
+  Object.keys(cross.byLabel).forEach(function (lb) {
+    if (cross.byLabel[lb] < 0 || cross.byLabel[lb] >= COLS * ROWS) boxOk = false;
+    else {
+      var cx = cross.byLabel[lb] % COLS, cy = Math.floor(cross.byLabel[lb] / COLS);
+      if (cx < cross.box.x || cx >= cross.box.x + cross.box.w || cy < cross.box.y || cy >= cross.box.y + cross.box.h) boxOk = false;
+    }
+  });
+  check("text sheet: white text tiles, the white half tile, the rock tile and the extra diagonal tile are never named or picked" + (bad ? " (" + bad + ")" : ""), decoyOk);
+  check("text sheet: every picked tile index is a sheet cell inside the Edge cross box", boxOk);
+  check("text sheet: the Fill tile is the plain patch tile at the middle of the box",
+    cross.byLabel.Fill === 3 * COLS + 3 && cellLabel[cross.byLabel.Fill] === "Fill" && cross.cells[cross.byLabel.Fill].label === "Fill");
+  check("text sheet: the Ground tile is a plain ground tile",
+    cellLabel[cross.byLabel.Ground] === "Ground" && cross.cells[cross.byLabel.Ground].label === "Ground");
+  var whitePick = Object.keys(cross.byLabel).some(function (lb) {
+    var i = cross.byLabel[lb], tx = i % COLS, ty = Math.floor(i / COLS), wc = 0;
+    for (var yy = 0; yy < ts; yy++) for (var xx = 0; xx < ts; xx++) {
+      var pi = ((ty * ts + yy) * w + tx * ts + xx) * 4;
+      if (data[pi] >= 228 && data[pi + 1] >= 228 && data[pi + 2] >= 228) wc++;
+    }
+    return wc > 6;
+  });
+  check("text sheet: no picked tile has more than a few near-white pixels", !whitePick);
+  /* crossFindLabel must also skip an index that is outside the box. */
+  var outside = 5 * COLS + 5;
+  var fakeCross = { ok: true, byLabel: { Ground: outside }, cols: COLS, rows: ROWS, box: { x: 0, y: 0, w: 2, h: 2 } };
+  check("crossFindLabel refuses a tile index outside the cross box",
+    PhotoMap.crossFindLabel(fakeCross, "Ground", COLS * ROWS) === null);
+  var fakeCross2 = { ok: true, byLabel: { Ground: outside, Fill: 0 }, cols: COLS, rows: ROWS, box: { x: 0, y: 0, w: 2, h: 2 } };
+  var pickedBox = PhotoMap.crossFindLabel(fakeCross2, "Ground", COLS * ROWS);
+  check("crossFindLabel falls back to a box tile when another label sits outside the box",
+    !!pickedBox && pickedBox.index === 0 && pickedBox.name === "Fill");
+
+  /* 40 x 30 photo with one large irregular dirt patch: stairs, bites and a bay. */
+  function isDirt(x, y) {
+    if (x < 6 || x > 33 || y < 5 || y > 24) return false;
+    if (x < 8 && y < 7) return false;
+    if (x < 7 && y < 9) return false;
+    if (x > 31 && y < 8) return false;
+    if (x > 32 && y < 11) return false;
+    if (x > 31 && y > 21) return false;
+    if (x > 29 && y > 23) return false;
+    if (x < 8 && y > 22) return false;
+    if (x < 7 && y > 20) return false;
+    if (x >= 16 && x <= 20 && y <= 8) return false;
+    if (x >= 29 && y >= 13 && y <= 16) return false;
+    return true;
+  }
+  var NW = 40, NH = 30;
+  function dg(ax, ay) { return ax >= 0 && ax < NW && ay >= 0 && ay < NH && isDirt(ax, ay); }
+  var LBL = { Fill: 0, N: 1, NE: 3, E: 2, SE: 6, S: 4, SW: 12, W: 8, NW: 9 };
+  function expectedLabel(x, y) {
+    if (!dg(x, y)) {
+      var m = (dg(x, y - 1) ? 1 : 0) | (dg(x + 1, y) ? 2 : 0) | (dg(x, y + 1) ? 4 : 0) | (dg(x - 1, y) ? 8 : 0);
+      var names = { 1: "N", 2: "E", 4: "S", 8: "W", 3: "NE", 6: "SE", 12: "SW", 9: "NW" };
+      if (m) return names[m] || "BAD";
+      var hits = [];
+      if (dg(x - 1, y - 1)) hits.push("NW");
+      if (dg(x + 1, y - 1)) hits.push("NE");
+      if (dg(x + 1, y + 1)) hits.push("SE");
+      if (dg(x - 1, y + 1)) hits.push("SW");
+      return hits.length === 1 ? "IN_" + hits[0] : "Fill";
+    }
+    return "Ground";
+  }
+  var seenLabels = {};
+  for (var py = 0; py < NH; py++) for (var px = 0; px < NW; px++) seenLabels[expectedLabel(px, py)] = (seenLabels[expectedLabel(px, py)] || 0) + 1;
+  check("irregular patch uses all 12 directions and Fill without any 3-side cell",
+    ["N", "NE", "E", "SE", "S", "SW", "W", "NW", "IN_NW", "IN_NE", "IN_SE", "IN_SW", "Fill"].every(function (k) { return (seenLabels[k] || 0) > 0; }) &&
+    !Object.keys(seenLabels).some(function (k) { return k.indexOf("BAD") === 0; }));
+
+  var roles = new Array(COLS * ROWS).fill("transparent");
+  for (var ry = 0; ry < 7; ry++) for (var rx = 0; rx < 7; rx++) {
+    var li = ry * COLS + rx, ln = boxLayout[ry][rx];
+    if (ln === "Fill") roles[li] = "grass-fill";
+    else if (ln === "Ground" || ln === "extra0" || ln === "text" || ln === "rock" || ln === "halfwhite") { /* leave decoys and plain ground */ }
+    else roles[li] = "dirt-fill";
+    if (ln === "Ground") roles[li] = "dirt-fill";
+  }
+  var rProfiles = PhotoMap.buildTileProfiles(data, w, h, ts);
+  var rDetails = roles.map(function (g, i) { return { index: i, edgeSide: null, corner: null, group: g }; });
+  var rIndex = MapTiles.buildRoleIndex(roles, rDetails);
+  var photo = makePhoto(NW, NH, function (x, y) { return isDirt(x, y) ? DIRT : GRASS; });
+  var res = PhotoMap.generatePhotoMap({
+    photo: photo, profiles: rProfiles, tileSize: ts, roles: roles, roleIndex: rIndex,
+    cellsW: NW, minSide: 8, seed: "1", ground: "grass", path: "dirt",
+    layers: "both", blend: "strong", cleanUp: "light", jitter: 0, cross: cross
+  });
+  check("40 x 30 irregular patch: map size is 40 x 30", res.width === 40 && res.height === 30);
+  var gridOk = true, firstGridBad = "";
+  for (var y = 0; y < NH; y++) for (var x = 0; x < NW; x++) {
+    if ((res.grid[y * NW + x] === 1) !== isDirt(x, y)) { gridOk = false; if (!firstGridBad) firstGridBad = x + "," + y; }
+  }
+  check("40 x 30 irregular patch: photo grid matches the dirt shape" + (firstGridBad ? " (" + firstGridBad + ")" : ""), gridOk);
+  var cellOk = true, firstBad = "", usedDecoy = false, usedOutside = false;
+  var labelUse = {};
+  for (var y2 = 0; y2 < NH; y2++) for (var x2 = 0; x2 < NW; x2++) {
+    var want = expectedLabel(x2, y2), got = res.tiles[y2 * NW + x2];
+    var wantIdx = want === "Fill" ? cross.byLabel.Fill : (want === "Ground" ? cross.byLabel.Ground : cross.byLabel[want]);
+    if (got !== wantIdx) { cellOk = false; if (!firstBad) firstBad = x2 + "," + y2 + " want " + want + " got " + got + " wantIdx " + wantIdx; }
+    if (decoyIdxHas(got)) usedDecoy = true;
+    if (!insideBox(got)) usedOutside = true;
+    labelUse[want] = (labelUse[want] || 0) + 1;
+  }
+  function decoyIdxHas(i) { return !!decoys[i] || i === cross.byLabel.Fill && decoys[i]; }
+  function insideBox(i) {
+    if (typeof i !== "number" || i < 0) return false;
+    var cx = i % COLS, cy = Math.floor(i / COLS);
+    return cx >= 0 && cx < 7 && cy >= 0 && cy < 7;
+  }
+  check("40 x 30 irregular patch: every cell lands on the right direction tile" + (firstBad ? " (" + firstBad + ")" : ""), cellOk);
+  check("40 x 30 irregular patch: no cell uses a text, white, rock or extra tile, and every tile is inside the box", !usedDecoy && !usedOutside);
+  check("40 x 30 irregular patch: no fallback note is shown", !res.notes.some(function (n) { return /fallback|does not match/.test(n); }));
+  check("40 x 30 irregular patch: ground cells use the plain Ground tile and flat grass uses Fill",
+    res.tiles[14 * NW + 19] === cross.byLabel.Ground && res.tiles[0] === cross.byLabel.Fill && res.tiles[29 * NW + 39] === cross.byLabel.Fill);
+  check("40 x 30 irregular patch: corners and notches are all used",
+    ["NE", "NW", "SE", "SW", "IN_NW", "IN_NE", "IN_SE", "IN_SW"].every(function (k) { return (labelUse[k] || 0) > 0; }));
+})();
+
 if (fail) {
   console.log(fail + " check(s) failed.");
   process.exit(1);

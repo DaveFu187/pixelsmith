@@ -1165,6 +1165,11 @@
   ];
   var CROSS_GUIDE_TOL = 100;
   var CROSS_GUIDE_MIN = 0.56;
+  var CROSS_WHITE_SHARE = 0.02;
+  var CROSS_INK_SHARE = 0.04;
+  var CROSS_MIN_COLOUR_SHARE = 0.55;
+  var CROSS_FILL_PURE = 0.02;
+  var CROSS_GROUND_PURE = 0.92;
   var CROSS_MANUAL_LABELS = ["Fill", "Ground", "N", "NE", "E", "SE", "S", "SW", "W", "NW", "IN_NW", "IN_NE", "IN_SE", "IN_SW"];
 
   function guidePixelKind(c) {
@@ -1269,6 +1274,46 @@
     var guide = findGuide(data, sheetW, sheetH, ts);
     crossGuideCache.set(data, { key: key, guide: guide });
     return guide;
+  }
+
+  /*
+   * Count the pixel kinds of one box tile: ring ground colour, patch colour,
+   * near-white pixels (text backgrounds and white gaps), dark neutral ink
+   * pixels (text), clear pixels and opaque pixels.
+   */
+  function crossTileStats(data, sheetW, px, py, ts, ground, patch) {
+    var g = 0, p = 0, white = 0, ink = 0, clear = 0, opaque = 0, total = ts * ts;
+    for (var y = 0; y < ts; y++) {
+      for (var x = 0; x < ts; x++) {
+        var i = ((py + y) * sheetW + px + x) * 4;
+        if (data[i + 3] < ALPHA_CUT) { clear++; continue; }
+        opaque++;
+        var r = data[i], gg = data[i + 1], b = data[i + 2];
+        if (r >= 228 && gg >= 228 && b >= 228) { white++; continue; }
+        var mx = Math.max(r, gg, b), mn = Math.min(r, gg, b);
+        var lum = 0.299 * r + 0.587 * gg + 0.114 * b;
+        if (lum < 70 && (mx - mn) < 35) { ink++; continue; }
+        var c = { r: r, g: gg, b: b };
+        var dg = rgbDist(c, ground), dp = rgbDist(c, patch);
+        if (dg <= CROSS_TOL && dg < dp) g++;
+        else if (dp <= CROSS_TOL && dp < dg) p++;
+      }
+    }
+    return { gCount: g, pCount: p, whiteCount: white, inkCount: ink, clearCount: clear, opaqueCount: opaque, total: total };
+  }
+
+  /*
+   * A clean box tile has no text or white background, is mostly opaque, and
+   * most of its pixels are close to the ring ground colour or the patch colour.
+   * Text tiles, label boxes, rock walls and empty gaps fail this test.
+   */
+  function crossTileClean(st, ts) {
+    var area = ts * ts;
+    if (st.opaqueCount < area * 0.55) return false;
+    if (st.whiteCount > Math.max(6, area * CROSS_WHITE_SHARE)) return false;
+    if (st.inkCount > Math.max(8, area * CROSS_INK_SHARE)) return false;
+    if (st.gCount + st.pCount < area * CROSS_MIN_COLOUR_SHARE) return false;
+    return true;
   }
 
   /*
@@ -1428,7 +1473,7 @@
     var totalCols = Math.floor(sheetW / ts), totalRows = Math.floor(sheetH / ts);
     var res = { ok: false, byLabel: {}, tiles: {}, cells: {}, cols: totalCols, rows: totalRows, sheetW: sheetW, sheetH: sheetH,
       tileSize: ts, patch: null, ground: null, missing: [], read: 0, text: "Edge cross: no box set.", error: "",
-      guide: { found: false } };
+      guide: { found: false }, box: null };
     if (!data || !box) return res;
     if (!totalCols || !totalRows) { res.error = "The sheet is smaller than one tile."; return res; }
     var manual = (opts && opts.manual && typeof opts.manual === "object") ? opts.manual : {};
@@ -1438,6 +1483,7 @@
     var cx0 = Math.max(0, Math.ceil(bx0 / ts)), cy0 = Math.max(0, Math.ceil(by0 / ts));
     var cx1 = Math.min(totalCols, Math.floor(bx1 / ts)), cy1 = Math.min(totalRows, Math.floor(by1 / ts));
     if (cx1 <= cx0 || cy1 <= cy0) { res.error = "The Edge cross box is too small for one tile."; return res; }
+    res.box = { x: cx0, y: cy0, w: cx1 - cx0, h: cy1 - cy0 };
 
     var cut = Math.floor(ts * 0.2), span = ts - 2 * cut, gband = Math.max(1, Math.round(ts / 8));
     var sideDepth = Math.max(1, Math.round(ts * 0.15));
@@ -1526,12 +1572,13 @@
           }
         }
         var lab = "", sc = 0;
-        if (guide && fillTpl) {
-          /* Compare the tile with the guide shapes: ground = ring colour, patch = centre colour. */
-          var base = compareWithGuide(data, sheetW, px, py, ts, G, P, fillTpl);
-          if (base.clear <= tileArea * 0.35 && base.gCount + base.pCount >= tileArea * 0.45) {
-            var gShare = base.gCount / (base.gCount + base.pCount);
-            if (gShare <= 0.02) { lab = "Fill"; sc = 1 - gShare; }
+        /* Reject text tiles, white tiles, empty gaps and colours far from the ring and patch. */
+        var st = crossTileStats(data, sheetW, px, py, ts, G, P);
+        if (crossTileClean(st, ts)) {
+          if (guide && fillTpl) {
+            /* Compare the tile with the guide shapes: ground = ring colour, patch = centre colour. */
+            var gShare = st.gCount / (st.gCount + st.pCount);
+            if (gShare <= CROSS_FILL_PURE) { lab = "Fill"; sc = 1 - gShare; }
             else {
               var bestT = null, second = null;
               for (ti = 0; ti < guide.templates.length; ti++) {
@@ -1545,20 +1592,27 @@
               if (bestT && !bestT.extra && bestT.score >= CROSS_GUIDE_MIN) {
                 lab = bestT.name;
                 sc = bestT.score;
-              } else if (gShare >= 0.85) {
+              } else if (gShare >= CROSS_GROUND_PURE) {
                 /* Plain ground: no guide tile for it, so all-over ground counts. */
                 lab = "Ground";
                 sc = gShare;
               }
             }
+          } else {
+            lab = crossColourLabel(px, py, sideShare, cornerShare);
+            sc = lab ? 1 : 0;
           }
-        } else {
-          lab = crossColourLabel(px, py, sideShare, cornerShare);
-          sc = lab ? 1 : 0;
         }
         if (lab) {
           info.label = lab; info.autoLabel = lab; info.score = sc; info.clean = true;
-          if (!autoBest[lab] || sc > autoBest[lab].score) {
+          var betterPick = !autoBest[lab] || sc > autoBest[lab].score + 1e-9;
+          if (!betterPick && autoBest[lab] && lab === "Fill") {
+            /* Same score: the plain patch fill tile nearer the middle of the box wins. */
+            var dNew = Math.abs(cx - midX) + Math.abs(cy - midY);
+            var dOld = Math.abs(autoBest[lab].cx - midX) + Math.abs(autoBest[lab].cy - midY);
+            if (dNew < dOld) betterPick = true;
+          }
+          if (betterPick) {
             autoBest[lab] = { index: idx, cx: cx, cy: cy, label: lab, auto: true, score: sc };
           }
         }
@@ -1621,6 +1675,11 @@
     function okIndex(idx) {
       if (typeof idx !== "number" || !isFinite(idx) || idx < 0 || idx !== Math.floor(idx)) return false;
       if (limit && idx >= limit) return false;
+      /* When the cross names its box, only tiles inside that box may be used. */
+      if (cross.box && cross.cols) {
+        var bx = idx % cross.cols, by = Math.floor(idx / cross.cols);
+        if (bx < cross.box.x || bx >= cross.box.x + cross.box.w || by < cross.box.y || by >= cross.box.y + cross.box.h) return false;
+      }
       return true;
     }
     var order = wantLabel === "Ground"
