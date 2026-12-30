@@ -327,6 +327,8 @@
   var labelToolBtn = document.getElementById("label-tool");
   var labelDrag = null;
   var SORT_STORE_PREFIX = "pixelsmith.sort.v1:";
+  var CROSS_VERSION = (typeof PhotoMap !== "undefined" && PhotoMap.CROSS_STORE_VERSION) ? PhotoMap.CROSS_STORE_VERSION : 2;
+  var CROSS_LABEL_NAMES = ["Fill", "Ground", "N", "NE", "E", "SE", "S", "SW", "W", "NW", "IN_NW", "IN_NE", "IN_SE", "IN_SW"];
 
   function hashPixels(data) {
     var h = 2166136261 >>> 0;
@@ -368,22 +370,61 @@
       for (var i = 0; i < count; i++) {
         if (Sort.GROUP_IDS.indexOf(obj.roles[i]) === -1) return null;
       }
-      return { roles: obj.roles, labels: sanitizeLabels(obj.labels, cols, rows), cross: sanitizeCross(obj.cross, cols, rows), crossLabels: sanitizeCrossLabels(obj.crossLabels, count) };
+      var crossLabels = sanitizeCrossLabels(obj.crossLabels, count);
+      var cross = null, crossNotice = "";
+      if (obj.cross) {
+        if (!obj.cross.v || obj.cross.v !== CROSS_VERSION) {
+          /* Cross boxes saved before step 39 have no version or per-tile labels. */
+          crossNotice = "Old edge cross box cleared, press Draw Edge cross box again";
+          crossLabels = {};
+        } else {
+          cross = sanitizeCross(obj.cross, cols, rows);
+          if (!cross) { crossNotice = "Saved Edge cross box cleared, press Draw Edge cross box again"; crossLabels = {}; }
+        }
+      }
+      return { roles: obj.roles, labels: sanitizeLabels(obj.labels, cols, rows), cross: cross, crossLabels: crossLabels, crossNotice: crossNotice };
     } catch (err) {
       return null;
     }
   }
 
+  function safeRgb(c) {
+    if (!c || typeof c !== "object") return null;
+    var r = Number(c.r), g = Number(c.g), b = Number(c.b);
+    if (!isFinite(r) || !isFinite(g) || !isFinite(b)) return null;
+    function clamp(v) { return Math.max(0, Math.min(255, Math.round(v))); }
+    return { r: clamp(r), g: clamp(g), b: clamp(b) };
+  }
+
   function sanitizeCross(raw, cols, rows) {
-    if (!raw || typeof raw !== "object") return null;
-    var x = Math.floor(Number(raw.x)), y = Math.floor(Number(raw.y));
-    var w = Math.floor(Number(raw.w)), h = Math.floor(Number(raw.h));
-    if (!isFinite(x) || !isFinite(y) || !isFinite(w) || !isFinite(h) || w < 1 || h < 1) return null;
-    var x0 = Math.max(0, Math.min(cols - 1, x));
-    var y0 = Math.max(0, Math.min(rows - 1, y));
-    var x1 = Math.max(x0, Math.min(cols - 1, x + w - 1));
-    var y1 = Math.max(y0, Math.min(rows - 1, y + h - 1));
-    return { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
+    if (!raw || typeof raw !== "object" || raw.v !== CROSS_VERSION) return null;
+    var x = Number(raw.x), y = Number(raw.y), w = Number(raw.w), h = Number(raw.h);
+    if (!isFinite(x) || !isFinite(y) || !isFinite(w) || !isFinite(h) ||
+      x !== Math.floor(x) || y !== Math.floor(y) || w !== Math.floor(w) || h !== Math.floor(h) ||
+      x < 0 || y < 0 || w < 1 || h < 1 || x + w > cols || y + h > rows) return null;
+    var ground = safeRgb(raw.ground), patch = safeRgb(raw.patch);
+    if (!ground || !patch) return null;
+    var tiles = {};
+    if (raw.tiles && typeof raw.tiles === "object") {
+      for (var k in raw.tiles) {
+        if (!Object.prototype.hasOwnProperty.call(raw.tiles, k)) continue;
+        var idx = Number(k);
+        if (!isFinite(idx) || idx !== Math.floor(idx) || idx < 0 || idx >= cols * rows) continue;
+        if (typeof raw.tiles[k] !== "string" || CROSS_LABEL_NAMES.indexOf(raw.tiles[k]) === -1) continue;
+        tiles[String(idx)] = raw.tiles[k];
+      }
+    }
+    var byLabel = {};
+    if (raw.byLabel && typeof raw.byLabel === "object") {
+      for (var lb in raw.byLabel) {
+        if (!Object.prototype.hasOwnProperty.call(raw.byLabel, lb)) continue;
+        var bidx = Number(raw.byLabel[lb]);
+        if (!isFinite(bidx) || bidx !== Math.floor(bidx) || bidx < 0 || bidx >= cols * rows) continue;
+        if (CROSS_LABEL_NAMES.indexOf(lb) === -1) continue;
+        byLabel[lb] = bidx;
+      }
+    }
+    return { v: CROSS_VERSION, x: x, y: y, w: w, h: h, ground: ground, patch: patch, mid: safeRgb(raw.mid), tiles: tiles, byLabel: byLabel };
   }
 
   function sanitizeCrossLabels(raw, count) {
@@ -406,7 +447,7 @@
       var labels = state.sort.labels.map(function (b) {
         return { x: b.x, y: b.y, w: b.w, h: b.h, group: b.group };
       });
-      window.localStorage.setItem(state.sort.key, JSON.stringify({ v: 4, roles: state.sort.roles, labels: labels, cross: state.sort.cross || null, crossLabels: state.sort.crossLabels || {} }));
+      window.localStorage.setItem(state.sort.key, JSON.stringify({ v: 5, roles: state.sort.roles, labels: labels, cross: state.sort.cross || null, crossLabels: state.sort.crossLabels || {} }));
       return true;
     } catch (err) {
       return false;
@@ -434,6 +475,7 @@
       roles = auto.roles.slice();
     }
 
+    var crossNotice = saved && saved.crossNotice ? saved.crossNotice : "";
     state.sort = {
       key: key,
       ts: ts,
@@ -451,8 +493,22 @@
       toolOn: true,
       cross: saved && saved.cross ? saved.cross : null,
       crossLabels: saved && saved.crossLabels ? saved.crossLabels : {},
-      crossMode: false
+      crossMode: false,
+      crossNotice: crossNotice
     };
+    /* Check the stored cross against this sheet before it is used. */
+    if (state.sort.cross && !crossNotice && PhotoMap && PhotoMap.validateStoredCross) {
+      var crossCheck = PhotoMap.validateStoredCross(state.sheet.data, state.sheet.width, state.sheet.height, ts, state.sort.cross);
+      if (!crossCheck.ok) {
+        crossNotice = "Saved Edge cross box cleared: " + crossCheck.reason + ". Press Draw Edge cross box again.";
+      }
+    }
+    if (crossNotice) {
+      state.sort.cross = null;
+      state.sort.crossLabels = {};
+      state.sort.crossNotice = crossNotice;
+      saveSort();
+    }
     labelDrag = null;
     updateCrossUI();
 
@@ -463,7 +519,8 @@
     labelToolBtn.classList.remove("is-off");
     labelBoxesEl.classList.add("is-tool-on");
 
-    setMessage(sortNote, saved ? "Loaded your saved sort for this tileset." : "Sorted " + count + " tiles automatically.", saved ? "ok" : "");
+    if (crossNotice) setMessage(sortNote, crossNotice, "error");
+    else setMessage(sortNote, saved ? "Loaded your saved sort for this tileset." : "Sorted " + count + " tiles automatically.", saved ? "ok" : "");
     renderLabelSheet();
     renderLabelBoxes();
     renderLabelBar();
@@ -656,8 +713,9 @@
     labelDrag = null;
     if (d.crossMode) {
       var cbox = d.moved && d.box ? d.box : { x: d.startCell.cx, y: d.startCell.cy, w: 1, h: 1 };
-      state.sort.cross = cbox;
+      state.sort.cross = { v: CROSS_VERSION, x: cbox.x, y: cbox.y, w: cbox.w, h: cbox.h, ground: null, patch: null, mid: null, tiles: {}, byLabel: {} };
       state.sort.crossMode = false;
+      state.sort.crossNotice = "";
       closeCrossMenu();
       /* Keep hand-set labels only for tiles that are still inside the box. */
       if (state.sort.crossLabels) {
@@ -670,11 +728,13 @@
         }
         state.sort.crossLabels = keptLabels;
       }
+      refreshStoredCross();
       var csaved = saveSort();
       updateCrossUI();
       renderLabelBoxes();
       renderMaps();
       if (!csaved) setMessage(sortNote, "Edge cross box set. This browser did not let PixelSmith save it.", "error");
+      else setMessage(sortNote, "Edge cross box set and saved.", "ok");
       return;
     }
     if (d.moved && state.sort.toolOn && d.box) {
@@ -847,6 +907,35 @@
   var crossResultEl = document.getElementById("cross-result");
 
   var crossCache = { key: "", data: null, res: null };
+  /* Read the box and store its colours plus the label of every tile found. */
+  function refreshStoredCross() {
+    if (!state.sort || !state.sort.cross) return null;
+    var cb = state.sort.cross;
+    var res = currentCross();
+    if (res) {
+      if (res.ground) cb.ground = { r: res.ground.r, g: res.ground.g, b: res.ground.b };
+      if (res.patch) cb.patch = { r: res.patch.r, g: res.patch.g, b: res.patch.b };
+      cb.mid = res.mid ? { r: res.mid.r, g: res.mid.g, b: res.mid.b } : null;
+      var tiles = {}, byLabel = {};
+      if (res.cells) {
+        for (var k in res.cells) {
+          if (!Object.prototype.hasOwnProperty.call(res.cells, k)) continue;
+          var c = res.cells[k];
+          if (c && c.label) tiles[String(k)] = c.label;
+        }
+      }
+      if (res.byLabel) {
+        for (var lb in res.byLabel) {
+          if (!Object.prototype.hasOwnProperty.call(res.byLabel, lb)) continue;
+          byLabel[lb] = res.byLabel[lb];
+        }
+      }
+      cb.tiles = tiles;
+      cb.byLabel = byLabel;
+    }
+    cb.v = CROSS_VERSION;
+    return res;
+  }
   function currentCross() {
     if (!state.sort || !state.sort.cross || !state.sheet || !state.sheet.data || !state.tileSize || !PhotoMap) return null;
     var cb = state.sort.cross, ts = state.tileSize;
@@ -954,7 +1043,7 @@
       return;
     }
     var res = state.sort.cross ? currentCross() : null;
-    if (!state.sort.cross) crossResultEl.textContent = "Edge cross: no box set.";
+    if (!state.sort.cross) crossResultEl.textContent = state.sort.crossNotice || "Edge cross: no box set.";
     else if (res && res.ok) crossResultEl.textContent = res.text + (/\.$/.test(res.text) ? "" : ".");
     else crossResultEl.textContent = res && res.error ? res.error : "Edge cross: no clean tiles read.";
   }
@@ -980,6 +1069,7 @@
       state.sort.cross = null;
       state.sort.crossMode = false;
       state.sort.crossLabels = {};
+      state.sort.crossNotice = "";
       closeCrossMenu();
       saveSort();
       updateCrossUI();
@@ -1000,6 +1090,7 @@
     if (!state.sort.crossLabels) state.sort.crossLabels = {};
     if (label === null) delete state.sort.crossLabels[String(idx)];
     else state.sort.crossLabels[String(idx)] = label;
+    refreshStoredCross();
     saveSort();
     updateCrossUI();
     renderLabelBoxes();

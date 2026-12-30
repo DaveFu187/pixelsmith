@@ -1170,6 +1170,10 @@
   var CROSS_MIN_COLOUR_SHARE = 0.55;
   var CROSS_FILL_PURE = 0.02;
   var CROSS_GROUND_PURE = 0.92;
+  var CROSS_FILL_MATCH = 48;
+  var CROSS_FILL_OPAQUE = 0.85;
+  var CROSS_STORE_VERSION = 2;
+  var CROSS_VALID_MIN_SHARE = 0.6;
   var CROSS_MANUAL_LABELS = ["Fill", "Ground", "N", "NE", "E", "SE", "S", "SW", "W", "NW", "IN_NW", "IN_NE", "IN_SE", "IN_SW"];
 
   function guidePixelKind(c) {
@@ -1517,6 +1521,9 @@
     if (!midCentre) { res.error = "The middle of the Edge cross box is empty."; return res; }
     var P = { r: midCentre.r, g: midCentre.g, b: midCentre.b };
     res.patch = P;
+    /* Average of the whole middle tile: every Fill tile must match it. */
+    var midAvg = avgPixels(data, sheetW, midX * ts, midY * ts, ts, ts);
+    res.mid = midAvg ? { r: midAvg.r, g: midAvg.g, b: midAvg.b } : null;
     /* Ground colour = the most common border colour far from the patch colour. */
     var bins = {}, cy, cx;
     for (cy = cy0; cy < cy1; cy++) for (cx = cx0; cx < cx1; cx++) {
@@ -1578,11 +1585,21 @@
           if (guide && fillTpl) {
             /* Compare the tile with the guide shapes: ground = ring colour, patch = centre colour. */
             var gShare = st.gCount / (st.gCount + st.pCount);
-            if (gShare <= CROSS_FILL_PURE) { lab = "Fill"; sc = 1 - gShare; }
-            else {
+            /* Plain Fill must be opaque, all patch colour, and match the middle tile of the box. */
+            var fillOk = st.opaqueCount >= tileArea * CROSS_FILL_OPAQUE && st.clearCount <= tileArea * (1 - CROSS_FILL_OPAQUE);
+            if (fillOk) {
+              var tAvg = avgPixels(data, sheetW, px, py, ts, ts);
+              if (!tAvg || !midAvg || rgbDist(tAvg, midAvg) > CROSS_FILL_MATCH) fillOk = false;
+            }
+            info.fillOk = fillOk;
+            if (gShare <= CROSS_FILL_PURE) {
+              /* Plain patch colour only: Fill when it matches the middle tile, else no label. */
+              if (fillOk) { lab = "Fill"; sc = 1 - gShare; }
+            } else {
               var bestT = null, second = null;
               for (ti = 0; ti < guide.templates.length; ti++) {
                 var tpl = guide.templates[ti];
+                if (tpl.name === "Fill") continue;
                 var cmp = compareWithGuide(data, sheetW, px, py, ts, G, P, tpl);
                 if (cmp.compared < tileArea * 0.25) continue;
                 var cand = { name: tpl.name, extra: tpl.extra, score: cmp.score };
@@ -1705,6 +1722,67 @@
     return best;
   }
 
+  /*
+   * Check a stored Edge cross against the sheet. Every stored tile index must
+   * be inside the box, clean (no white or text pixels, not mostly empty) and
+   * still use the stored ring ground colour or patch colour. A Fill tile must
+   * also stay plain and match the stored middle tile of the box.
+   */
+  function validateStoredCross(data, sheetW, sheetH, tileSize, stored) {
+    if (!stored || typeof stored !== "object") return { ok: false, reason: "no stored box" };
+    if (stored.v !== CROSS_STORE_VERSION) return { ok: false, reason: "the stored box has no current version" };
+    var ts = Math.floor(tileSize) || 32;
+    var totalCols = Math.floor(sheetW / ts), totalRows = Math.floor(sheetH / ts);
+    var x = Number(stored.x), y = Number(stored.y), w = Number(stored.w), h = Number(stored.h);
+    if (!isFinite(x) || !isFinite(y) || !isFinite(w) || !isFinite(h) ||
+      x !== Math.floor(x) || y !== Math.floor(y) || w !== Math.floor(w) || h !== Math.floor(h) ||
+      x < 0 || y < 0 || w < 1 || h < 1 || x + w > totalCols || y + h > totalRows) {
+      return { ok: false, reason: "the stored box is outside the sheet" };
+    }
+    function rgbOk(c) {
+      return !!c && typeof c === "object" && isFinite(c.r) && isFinite(c.g) && isFinite(c.b) &&
+        c.r >= 0 && c.r <= 255 && c.g >= 0 && c.g <= 255 && c.b >= 0 && c.b <= 255;
+    }
+    if (!rgbOk(stored.ground) || !rgbOk(stored.patch)) return { ok: false, reason: "the stored ground and patch colours are missing" };
+    var tiles = stored.tiles;
+    if (!tiles || typeof tiles !== "object") return { ok: false, reason: "it has no stored tile labels" };
+    var keys = Object.keys(tiles);
+    if (!keys.length) return { ok: false, reason: "it has no stored tile labels" };
+    var area = ts * ts;
+    for (var i = 0; i < keys.length; i++) {
+      var k = keys[i], idx = Number(k), label = tiles[k];
+      if (typeof label !== "string" || CROSS_MANUAL_LABELS.indexOf(label) === -1) return { ok: false, reason: "tile " + k + " has an unknown label" };
+      if (!isFinite(idx) || idx !== Math.floor(idx) || idx < 0 || idx >= totalCols * totalRows) return { ok: false, reason: "tile " + k + " is not a sheet cell" };
+      var cx = idx % totalCols, cy = Math.floor(idx / totalCols);
+      if (cx < x || cx >= x + w || cy < y || cy >= y + h) return { ok: false, reason: "tile " + idx + " is outside the box" };
+      var st = crossTileStats(data, sheetW, cx * ts, cy * ts, ts, stored.ground, stored.patch);
+      if (st.whiteCount > Math.max(6, area * CROSS_WHITE_SHARE)) return { ok: false, reason: "tile " + idx + " has white pixels" };
+      if (st.inkCount > Math.max(8, area * CROSS_INK_SHARE)) return { ok: false, reason: "tile " + idx + " has text pixels" };
+      if (st.opaqueCount < area * 0.55) return { ok: false, reason: "tile " + idx + " is mostly empty" };
+      if (st.gCount + st.pCount < area * CROSS_VALID_MIN_SHARE) return { ok: false, reason: "tile " + idx + " is no longer the ring ground or patch colour" };
+      var gShare = st.gCount / (st.gCount + st.pCount);
+      if (label === "Fill") {
+        if (st.opaqueCount < area * CROSS_FILL_OPAQUE) return { ok: false, reason: "tile " + idx + " is not a plain Fill tile" };
+        if (gShare > CROSS_FILL_PURE) return { ok: false, reason: "tile " + idx + " is no longer the patch colour" };
+        if (rgbOk(stored.mid)) {
+          var avg = avgPixels(data, sheetW, cx * ts, cy * ts, ts, ts);
+          if (!avg || rgbDist(avg, stored.mid) > CROSS_FILL_MATCH) return { ok: false, reason: "tile " + idx + " does not match the middle tile of the box" };
+        }
+      }
+      if (label === "Ground" && gShare < CROSS_GROUND_PURE) return { ok: false, reason: "tile " + idx + " is no longer plain ground" };
+      if (label !== "Fill" && label !== "Ground" && gShare <= CROSS_FILL_PURE) return { ok: false, reason: "tile " + idx + " is no longer an edge or corner tile" };
+    }
+    if (stored.byLabel && typeof stored.byLabel === "object") {
+      var bkeys = Object.keys(stored.byLabel);
+      for (var bi = 0; bi < bkeys.length; bi++) {
+        var lb = bkeys[bi], bidx = stored.byLabel[lb];
+        if (CROSS_MANUAL_LABELS.indexOf(lb) === -1) return { ok: false, reason: "it stores an unknown label" };
+        if (!tiles[String(bidx)] || tiles[String(bidx)] !== lb) return { ok: false, reason: "the stored label list does not match its tiles" };
+      }
+    }
+    return { ok: true, reason: "" };
+  }
+
   var api = {
     MIN_SIDE: MIN_SIDE,
     MAX_SIDE: MAX_SIDE,
@@ -1712,6 +1790,9 @@
     buildTileProfiles: buildTileProfiles,
     generatePhotoMap: generatePhotoMap,
     readEdgeCross: readEdgeCross,
+    validateStoredCross: validateStoredCross,
+    crossTileStats: crossTileStats,
+    CROSS_STORE_VERSION: CROSS_STORE_VERSION,
     findGuide: findGuide,
     crossFindLabel: crossFindLabel,
     crossKind: crossKind,

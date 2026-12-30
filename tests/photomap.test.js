@@ -1380,6 +1380,134 @@ function runShadowField(cleanUp) {
     ["NE", "NW", "SE", "SW", "IN_NW", "IN_NE", "IN_SE", "IN_SW"].every(function (k) { return (labelUse[k] || 0) > 0; }));
 })();
 
+
+/* ---- 19. Stored cross version, stored tile checks, Fill must match the middle tile (step 39). ---- */
+(function () {
+  var ts = 16;
+  var NAVY = [28, 42, 74], BEIGE = [232, 226, 214], WHITE = [250, 250, 250], INK = [16, 16, 16];
+  var GRASS = [92, 182, 72], DIRT = [152, 106, 62], PEBBLE = [118, 84, 46], SHADE = [64, 132, 56];
+  var WRONG_PATCH = [118, 156, 124];
+  var COLS = 14, ROWS = 13, GX = 8, GY = 7;
+  var w = COLS * ts, h = ROWS * ts;
+  var data = new Uint8ClampedArray(w * h * 4);
+  function setPx(x, y, c, a) { var i = (y * w + x) * 4; data[i] = c[0]; data[i + 1] = c[1]; data[i + 2] = c[2]; data[i + 3] = a === undefined ? 255 : a; }
+  function shapeGround(label, x, y) {
+    var thick = 4, notch = 6;
+    if (label === "Ground") return true;
+    if (label === "Fill") return false;
+    if (label.indexOf("extra") === 0) {
+      if (label === "extra0") return x + y < 13;
+      if (label === "extra1") return (ts - 1 - x) + y < 13;
+      if (label === "extra2") return x + (ts - 1 - y) < 13;
+      return (ts - 1 - x) + (ts - 1 - y) < 13;
+    }
+    if (label.indexOf("IN_") === 0) {
+      var nm = label.slice(3);
+      var nx = nm === "NW" || nm === "SW" ? x < notch : x >= ts - notch;
+      var ny = nm === "NW" || nm === "NE" ? y < notch : y >= ts - notch;
+      return nx && ny;
+    }
+    if (label.indexOf("N") >= 0 && y < thick) return true;
+    if (label.indexOf("S") >= 0 && y >= ts - thick) return true;
+    if (label.indexOf("W") >= 0 && x < thick) return true;
+    if (label.indexOf("E") >= 0 && x >= ts - thick) return true;
+    return false;
+  }
+  function drawTerrainTile(tx, ty, label) {
+    var seed = tx * 7 + ty * 13;
+    for (var y = 0; y < ts; y++) for (var x = 0; x < ts; x++) {
+      var ground = shapeGround(label, x, y);
+      var col = ground ? DIRT : GRASS;
+      if (!ground && (x * 3 + y * 5 + seed) % 23 === 0) col = SHADE;
+      else if (ground && (x * 7 + y * 3 + seed) % 19 === 0) col = PEBBLE;
+      setPx(tx * ts + x, ty * ts + y, col);
+    }
+  }
+  function drawGuideTile(tx, ty, name) {
+    for (var y = 0; y < ts; y++) for (var x = 0; x < ts; x++) {
+      var px = tx * ts + x, py = ty * ts + y;
+      if (!name || x === 0 || y === 0 || x === ts - 1 || y === ts - 1) { setPx(px, py, WHITE); continue; }
+      var col = shapeGround(name, x, y) ? NAVY : BEIGE;
+      if (x >= 5 && x <= 10 && y >= 6 && y <= 9 && ((x + y) % 2 === 0 || y === 6 || x === 8)) col = INK;
+      setPx(px, py, col);
+    }
+  }
+  var boxLayout = [
+    ["Ground", "Ground", "Ground", "Ground", "Ground", "Ground", "Ground"],
+    ["Ground", "NW", "N", "NE", "Ground", "IN_NW", "Ground"],
+    ["Ground", "W", "wrongfill", "Fill", "E", "IN_NE", "Ground"],
+    ["Ground", "IN_SW", "Fill", "Fill", "SE", "extra0", "Ground"],
+    ["Ground", "SW", "Fill", "Fill", "S", "IN_SE", "Ground"],
+    ["Ground", "Fill", "Fill", "Fill", "Fill", "Fill", "Ground"],
+    ["Ground", "Ground", "Ground", "Ground", "Ground", "Ground", "Ground"]
+  ];
+  var wrongIdx = 2 * COLS + 2, extraIdx = 3 * COLS + 5;
+  var cellLabel = {};
+  for (var by = 0; by < 7; by++) for (var bx = 0; bx < 7; bx++) {
+    var nm = boxLayout[by][bx], idx = by * COLS + bx;
+    if (nm === "wrongfill") {
+      cellLabel[idx] = "wrongfill";
+      for (var yy = 0; yy < ts; yy++) for (var xx = 0; xx < ts; xx++) setPx(bx * ts + xx, by * ts + yy, WRONG_PATCH);
+      continue;
+    }
+    cellLabel[idx] = nm;
+    drawTerrainTile(bx, by, nm);
+  }
+  for (var gy = 0; gy < 5; gy++) for (var gx = 0; gx < 5; gx++) drawGuideTile(GX + gx, GY + gy, PhotoMap.CROSS_GUIDE_LAYOUT[gy][gx]);
+
+  var cross = PhotoMap.readEdgeCross(data, w, h, ts, { x: 0, y: 0, w: 7 * ts, h: 7 * ts });
+  check("Fill: a patch-coloured tile that is far from the middle tile is not named Fill",
+    cross.ok && cross.cells[wrongIdx].label === "" && cross.cells[wrongIdx].autoLabel === "" && cross.cells[wrongIdx].clean === false);
+  check("Fill: the Fill tile is the plain patch tile at the middle of the box",
+    cross.byLabel.Fill === 3 * COLS + 3 && cross.cells[cross.byLabel.Fill].label === "Fill" && Object.keys(cross.byLabel).every(function (k) { return cross.byLabel[k] !== wrongIdx; }));
+  check("Fill: the reader reports the middle tile colour for the Fill check", !!cross.mid && typeof cross.mid.r === "number" && typeof cross.mid.g === "number" && typeof cross.mid.b === "number");
+
+  function storedFromCross(cr) {
+    var tiles = {}, byLabel = {};
+    Object.keys(cr.cells).forEach(function (k) { if (cr.cells[k].label) tiles[String(k)] = cr.cells[k].label; });
+    Object.keys(cr.byLabel).forEach(function (lb) { byLabel[lb] = cr.byLabel[lb]; });
+    return { v: PhotoMap.CROSS_STORE_VERSION, x: 0, y: 0, w: 7, h: 7, ground: cr.ground, patch: cr.patch, mid: cr.mid, tiles: tiles, byLabel: byLabel };
+  }
+  function copyCross(c) { return JSON.parse(JSON.stringify(c)); }
+  var stored = storedFromCross(cross);
+  var vr = PhotoMap.validateStoredCross(data, w, h, ts, stored);
+  check("stored cross: a current stored box with its tile labels passes", vr.ok === true && PhotoMap.CROSS_STORE_VERSION === 2);
+  var old = copyCross(stored); delete old.v;
+  check("stored cross: a box with no version fails", PhotoMap.validateStoredCross(data, w, h, ts, old).ok === false);
+  var old2 = copyCross(stored); old2.v = 1;
+  check("stored cross: an old version fails", PhotoMap.validateStoredCross(data, w, h, ts, old2).ok === false);
+  var outBox = copyCross(stored); outBox.tiles[String(7 * COLS + 7)] = "Fill";
+  var vOut = PhotoMap.validateStoredCross(data, w, h, ts, outBox);
+  check("stored cross: a tile index outside the box fails with a clear reason",
+    vOut.ok === false && /outside the box/.test(vOut.reason));
+  var whiteTile = copyCross(stored); whiteTile.tiles[String(1 * COLS + 1)] = "Fill";
+  check("stored cross: a stored Fill index on a dark tile fails", PhotoMap.validateStoredCross(data, w, h, ts, whiteTile).ok === false);
+  /* Make a real white text tile in the box and store it as Fill. */
+  for (var ty2 = 0; ty2 < ts; ty2++) for (var tx2 = 0; tx2 < ts; tx2++) setPx(5 * ts + tx2, 3 * ts + ty2, (tx2 % 3 === 0) ? INK : WHITE);
+  var textIdx = 3 * COLS + 5;
+  var textStore = copyCross(stored); textStore.tiles[String(textIdx)] = "Fill";
+  var vText = PhotoMap.validateStoredCross(data, w, h, ts, textStore);
+  check("stored cross: a stored text or white tile fails with a clear reason",
+    vText.ok === false && /white|text/.test(vText.reason));
+  var badCol = copyCross(stored); badCol.ground = { r: 200, g: 30, b: 200 }; badCol.patch = { r: 20, g: 220, b: 200 };
+  check("stored cross: tiles with colours far from the stored ring and patch fail",
+    PhotoMap.validateStoredCross(data, w, h, ts, badCol).ok === false);
+  var badFill = copyCross(stored); badFill.tiles[String(wrongIdx)] = "Fill";
+  var vFill = PhotoMap.validateStoredCross(data, w, h, ts, badFill);
+  check("stored cross: a stored Fill tile that does not match the middle tile fails",
+    vFill.ok === false && /middle tile/.test(vFill.reason));
+  var badGround = copyCross(stored); badGround.tiles[String(1 * COLS + 2)] = "Ground";
+  var vGround = PhotoMap.validateStoredCross(data, w, h, ts, badGround);
+  check("stored cross: a stored Ground index on an edge tile fails",
+    vGround.ok === false && /plain ground/.test(vGround.reason));
+  var badBy = copyCross(stored); badBy.byLabel.N = 0;
+  var vBy = PhotoMap.validateStoredCross(data, w, h, ts, badBy);
+  check("stored cross: a stored label list that disagrees with its tiles fails",
+    vBy.ok === false && /does not match/.test(vBy.reason));
+  var emptyStore = copyCross(stored); delete emptyStore.tiles;
+  check("stored cross: a box with no stored tile labels fails", PhotoMap.validateStoredCross(data, w, h, ts, emptyStore).ok === false);
+})();
+
 if (fail) {
   console.log(fail + " check(s) failed.");
   process.exit(1);

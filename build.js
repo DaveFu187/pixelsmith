@@ -15,7 +15,7 @@ let html = fs.readFileSync(path.join(ROOT, "index.html"), "utf8");
 
 // Inline the stylesheet.
 let cssCount = 0;
-html = html.replace(/<link rel="stylesheet" href="([^"]+)">/g, function (m, href) {
+html = html.replace(/<link rel="stylesheet" href="([^"?]+)(?:\?[^"]*)?">/g, function (m, href) {
   cssCount++;
   const css = fs.readFileSync(path.join(ROOT, href), "utf8").trimEnd();
   return "<style>\n" + css + "\n</style>";
@@ -23,7 +23,7 @@ html = html.replace(/<link rel="stylesheet" href="([^"]+)">/g, function (m, href
 
 // Inline every script, in the same order as index.html.
 let scriptCount = 0;
-html = html.replace(/<script src="([^"]+)"><\/script>/g, function (m, src) {
+html = html.replace(/<script src="([^"?]+)(?:\?[^"]*)?"><\/script>/g, function (m, src) {
   scriptCount++;
   const js = fs.readFileSync(path.join(ROOT, src), "utf8")
     .trimEnd()
