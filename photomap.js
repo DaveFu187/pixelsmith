@@ -1412,11 +1412,13 @@
    * pixels (text), clear pixels and opaque pixels.
    */
   function crossTileStats(data, sheetW, px, py, ts, ground, patch) {
-    var g = 0, p = 0, white = 0, ink = 0, clear = 0, opaque = 0, total = ts * ts;
+    var g = 0, p = 0, white = 0, ink = 0, clear = 0, opaque = 0, full = 0, total = ts * ts;
     for (var y = 0; y < ts; y++) {
       for (var x = 0; x < ts; x++) {
         var i = ((py + y) * sheetW + px + x) * 4;
-        if (data[i + 3] < ALPHA_CUT) { clear++; continue; }
+        var a = data[i + 3];
+        if (a === 255) full++;
+        if (a < ALPHA_CUT) { clear++; continue; }
         opaque++;
         var r = data[i], gg = data[i + 1], b = data[i + 2];
         if (r >= 228 && gg >= 228 && b >= 228) { white++; continue; }
@@ -1429,7 +1431,17 @@
         else if (dp <= CROSS_TOL && dp < dg) p++;
       }
     }
-    return { gCount: g, pCount: p, whiteCount: white, inkCount: ink, clearCount: clear, opaqueCount: opaque, total: total };
+    return { gCount: g, pCount: p, whiteCount: white, inkCount: ink, clearCount: clear, opaqueCount: opaque, fullCount: full, total: total };
+  }
+
+  /* True only when every pixel has full alpha (no clear or half-clear corners). */
+  function tileFullyOpaque(data, sheetW, px, py, ts) {
+    for (var y = 0; y < ts; y++) {
+      for (var x = 0; x < ts; x++) {
+        if (data[((py + y) * sheetW + px + x) * 4 + 3] !== 255) return false;
+      }
+    }
+    return true;
   }
 
   /*
@@ -1650,25 +1662,85 @@
     /* Average of the whole middle tile: every Fill tile must match it. */
     var midAvg = avgPixels(data, sheetW, midX * ts, midY * ts, ts, ts);
     res.mid = midAvg ? { r: midAvg.r, g: midAvg.g, b: midAvg.b } : null;
-    /* Ground colour = the most common border colour far from the patch colour. */
-    var bins = {}, cy, cx;
-    for (cy = cy0; cy < cy1; cy++) for (cx = cx0; cx < cx1; cx++) {
-      var bpx = cx * ts, bpy = cy * ts;
-      [1, 2, 4, 8].forEach(function (k) {
-        var c = avgRect(bpx, bpy, k);
-        if (!c || rgbDist(c, P) < 45) return;
-        var key = ((c.r >> 4) << 8) | ((c.g >> 4) << 4) | (c.b >> 4);
-        var b = bins[key] || (bins[key] = { n: 0, r: 0, g: 0, b: 0 });
-        b.n++; b.r += c.r; b.g += c.g; b.b += c.b;
-      });
+    /*
+     * Ground colour (step 42): the plain colour outside the patch. First use a
+     * tile set by hand as Ground. Then look for a fully opaque, single-colour
+     * tile in the box that is not the patch colour. A rock rim only appears in
+     * edge tiles, so it is not picked as the ground colour. The old border
+     * colour scan is only a last fallback when no plain tile exists.
+     */
+    var cy, cx;
+    var G = null, groundSource = "";
+    for (cy = cy0; cy < cy1 && !G; cy++) for (cx = cx0; cx < cx1 && !G; cx++) {
+      var midx = cy * totalCols + cx;
+      if (Object.prototype.hasOwnProperty.call(manual, String(midx)) && manual[String(midx)] === "Ground") {
+        var mpx = cx * ts, mpy = cy * ts;
+        if (tileFullyOpaque(data, sheetW, mpx, mpy, ts)) {
+          var mAvg = avgPixels(data, sheetW, mpx, mpy, ts, ts);
+          if (mAvg) { G = { r: mAvg.r, g: mAvg.g, b: mAvg.b }; groundSource = "manual"; }
+        }
+      }
     }
-    var bestBin = null;
-    for (var bk in bins) if (Object.prototype.hasOwnProperty.call(bins, bk)) {
-      if (!bestBin || bins[bk].n > bestBin.n) bestBin = bins[bk];
+    if (!G) {
+      var plainBins = {};
+      var pArea = ts * ts;
+      for (cy = cy0; cy < cy1; cy++) for (cx = cx0; cx < cx1; cx++) {
+        var ppx = cx * ts, ppy = cy * ts;
+        if (!tileFullyOpaque(data, sheetW, ppx, ppy, ts)) continue;
+        var pAvg = avgPixels(data, sheetW, ppx, ppy, ts, ts);
+        if (!pAvg) continue;
+        if (rgbDist(pAvg, P) < 45) continue;
+        if (pAvg.r >= 228 && pAvg.g >= 228 && pAvg.b >= 228) continue;
+        var pMx = Math.max(pAvg.r, pAvg.g, pAvg.b), pMn = Math.min(pAvg.r, pAvg.g, pAvg.b);
+        var pLum = 0.299 * pAvg.r + 0.587 * pAvg.g + 0.114 * pAvg.b;
+        if (pLum < 70 && (pMx - pMn) < 35) continue;
+        var nearAvg = 0;
+        for (var uy = 0; uy < ts; uy++) {
+          for (var ux = 0; ux < ts; ux++) {
+            var ui = ((ppy + uy) * sheetW + ppx + ux) * 4;
+            var rc = rgbDist({ r: data[ui], g: data[ui + 1], b: data[ui + 2] }, pAvg);
+            if (rc <= PLAIN_DIFF) nearAvg++;
+          }
+        }
+        if (nearAvg < pArea * 0.82) continue;
+        var pkey = ((pAvg.r >> 4) << 8) | ((pAvg.g >> 4) << 4) | (pAvg.b >> 4);
+        var pb = plainBins[pkey] || (plainBins[pkey] = { n: 0, r: 0, g: 0, b: 0 });
+        pb.n++; pb.r += pAvg.r; pb.g += pAvg.g; pb.b += pAvg.b;
+      }
+      var bestPlain = null;
+      for (var pbk in plainBins) if (Object.prototype.hasOwnProperty.call(plainBins, pbk)) {
+        if (!bestPlain || plainBins[pbk].n > bestPlain.n) bestPlain = plainBins[pbk];
+      }
+      if (bestPlain) {
+        G = { r: Math.round(bestPlain.r / bestPlain.n), g: Math.round(bestPlain.g / bestPlain.n), b: Math.round(bestPlain.b / bestPlain.n) };
+        groundSource = "plain";
+      }
     }
-    var G = bestBin ? { r: Math.round(bestBin.r / bestBin.n), g: Math.round(bestBin.g / bestBin.n), b: Math.round(bestBin.b / bestBin.n) } : null;
+    if (!G) {
+      /* Fallback: the most common border colour far from the patch colour. */
+      var bins = {};
+      for (cy = cy0; cy < cy1; cy++) for (cx = cx0; cx < cx1; cx++) {
+        var bpx = cx * ts, bpy = cy * ts;
+        [1, 2, 4, 8].forEach(function (k) {
+          var c = avgRect(bpx, bpy, k);
+          if (!c || rgbDist(c, P) < 45) return;
+          var key = ((c.r >> 4) << 8) | ((c.g >> 4) << 4) | (c.b >> 4);
+          var b = bins[key] || (bins[key] = { n: 0, r: 0, g: 0, b: 0 });
+          b.n++; b.r += c.r; b.g += c.g; b.b += c.b;
+        });
+      }
+      var bestBin = null;
+      for (var bk in bins) if (Object.prototype.hasOwnProperty.call(bins, bk)) {
+        if (!bestBin || bins[bk].n > bestBin.n) bestBin = bins[bk];
+      }
+      if (bestBin) {
+        G = { r: Math.round(bestBin.r / bestBin.n), g: Math.round(bestBin.g / bestBin.n), b: Math.round(bestBin.b / bestBin.n) };
+        groundSource = "border";
+      }
+    }
     if (!G) { res.error = "Could not find a second colour in the Edge cross box."; return res; }
     res.ground = G;
+    res.groundSource = groundSource;
 
     /* The sheet's own guide gives the shape for each direction. */
     var guide = findGuideCached(data, sheetW, sheetH, ts);
@@ -1698,10 +1770,14 @@
             continue;
           }
           if (CROSS_MANUAL_LABELS.indexOf(mraw) >= 0) {
-            info.manual = true; info.clean = true; info.label = mraw; info.autoLabel = mraw;
-            manualList.push(info);
-            cells[idx] = info;
-            continue;
+            /* Plain Fill and plain Ground must be fully opaque (no clear corners). */
+            var plainLabel = mraw === "Fill" || mraw === "Ground";
+            if (!plainLabel || tileFullyOpaque(data, sheetW, px, py, ts)) {
+              info.manual = true; info.clean = true; info.label = mraw; info.autoLabel = mraw;
+              manualList.push(info);
+              cells[idx] = info;
+              continue;
+            }
           }
         }
         var lab = "", sc = 0;
@@ -1712,7 +1788,7 @@
             /* Compare the tile with the guide shapes: ground = ring colour, patch = centre colour. */
             var gShare = st.gCount / (st.gCount + st.pCount);
             /* Plain Fill must be opaque, all patch colour, and match the middle tile of the box. */
-            var fillOk = st.opaqueCount >= tileArea * CROSS_FILL_OPAQUE && st.clearCount <= tileArea * (1 - CROSS_FILL_OPAQUE);
+            var fillOk = st.fullCount === tileArea && st.clearCount === 0;
             if (fillOk) {
               var tAvg = avgPixels(data, sheetW, px, py, ts, ts);
               if (!tAvg || !midAvg || rgbDist(tAvg, midAvg) > CROSS_FILL_MATCH) fillOk = false;
@@ -1735,7 +1811,7 @@
               if (bestT && !bestT.extra && bestT.score >= CROSS_GUIDE_MIN) {
                 lab = bestT.name;
                 sc = bestT.score;
-              } else if (gShare >= CROSS_GROUND_PURE) {
+              } else if (gShare >= CROSS_GROUND_PURE && st.fullCount === tileArea) {
                 /* Plain ground: no guide tile for it, so all-over ground counts. */
                 lab = "Ground";
                 sc = gShare;
@@ -1743,6 +1819,7 @@
             }
           } else {
             lab = crossColourLabel(px, py, sideShare, cornerShare);
+            if ((lab === "Fill" || lab === "Ground") && st.fullCount !== tileArea) lab = "";
             sc = lab ? 1 : 0;
           }
         }
@@ -1781,8 +1858,13 @@
         var fillPick = pick("Fill"), groundPick = pick("Ground");
         if (fillPick) { best.Fill = fillPick; res.tiles.Fill = fillPick; res.byLabel.Fill = fillPick.index; res.read++; }
         if (groundPick) { best.Ground = groundPick; res.tiles.Ground = groundPick; res.byLabel.Ground = groundPick.index; res.read++; }
-        if (fillPick && !groundPick) res.byLabel.Fill = fillPick.index;
-        else if (!fillPick && groundPick) res.byLabel.Fill = groundPick.index;
+        if (fillPick && !groundPick) {
+          /* No plain Ground tile: use the opaque Fill tile outside too, never an edge tile. */
+          best.Ground = fillPick; res.tiles.Ground = fillPick; res.byLabel.Ground = fillPick.index;
+          res.byLabel.Fill = fillPick.index;
+        } else if (!fillPick && groundPick) {
+          res.byLabel.Fill = groundPick.index;
+        }
         if (!fillPick && !groundPick) res.missing.push("Fill");
       } else {
         var pp = pick(ln);
@@ -1825,9 +1907,11 @@
       }
       return true;
     }
+    /* Ground only ever uses the plain Ground tile or the plain Fill tile.
+     * Edge and corner labels never fall back to Ground, so Ground never goes inside the patch. */
     var order = wantLabel === "Ground"
-      ? ["Ground", "Fill", "N", "NE", "E", "SE", "S", "SW", "W", "NW", "IN_NW", "IN_NE", "IN_SE", "IN_SW"]
-      : ["Fill", "N", "NE", "E", "SE", "S", "SW", "W", "NW", "IN_NW", "IN_NE", "IN_SE", "IN_SW", "Ground"];
+      ? ["Ground", "Fill"]
+      : ["Fill", "N", "NE", "E", "SE", "S", "SW", "W", "NW", "IN_NW", "IN_NE", "IN_SE", "IN_SW"];
     var hasWant = Object.prototype.hasOwnProperty.call(CROSS_LABEL_MASK, wantLabel);
     var wantMask = hasWant ? CROSS_LABEL_MASK[wantLabel] : 0;
     var best = null, bestScore = 99;
@@ -1838,10 +1922,7 @@
       var sc = bitCount4(CROSS_LABEL_MASK[nm] ^ wantMask);
       if (nm === wantLabel) sc = -1;
       else if (wantLabel === "Ground") {
-        if (nm === "Ground") sc = -1;
-        else if (nm === "Fill") sc += 4;
-      } else if (nm === "Ground") {
-        sc += 4;
+        if (nm === "Fill") sc = 1;
       }
       if (sc < bestScore) { bestScore = sc; best = { index: idx, name: nm }; }
     }
@@ -1888,6 +1969,7 @@
       if (st.gCount + st.pCount < area * CROSS_VALID_MIN_SHARE) return { ok: false, reason: "tile " + idx + " is no longer the ring ground or patch colour" };
       var gShare = st.gCount / (st.gCount + st.pCount);
       if (label === "Fill") {
+        if (st.fullCount !== area || st.clearCount !== 0) return { ok: false, reason: "tile " + idx + " is not fully opaque" };
         if (st.opaqueCount < area * CROSS_FILL_OPAQUE) return { ok: false, reason: "tile " + idx + " is not a plain Fill tile" };
         if (gShare > CROSS_FILL_PURE) return { ok: false, reason: "tile " + idx + " is no longer the patch colour" };
         if (rgbOk(stored.mid)) {
@@ -1895,6 +1977,7 @@
           if (!avg || rgbDist(avg, stored.mid) > CROSS_FILL_MATCH) return { ok: false, reason: "tile " + idx + " does not match the middle tile of the box" };
         }
       }
+      if (label === "Ground" && (st.fullCount !== area || st.clearCount !== 0)) return { ok: false, reason: "tile " + idx + " is not fully opaque" };
       if (label === "Ground" && gShare < CROSS_GROUND_PURE) return { ok: false, reason: "tile " + idx + " is no longer plain ground" };
       if (label !== "Fill" && label !== "Ground" && gShare <= CROSS_FILL_PURE) return { ok: false, reason: "tile " + idx + " is no longer an edge or corner tile" };
     }
