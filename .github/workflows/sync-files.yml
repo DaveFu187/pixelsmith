@@ -1,0 +1,30 @@
+name: sync-step45b
+on:
+  push:
+    paths:
+      - '.github/workflows/sync-files.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Apply patch
+        run: |
+          curl -sL "https://tmpfiles.org/dl/1798602110.e340d11e12db84ed/wgAjpSF6ArJM/step45b.patch" -o /tmp/step45b.patch
+          wc -c /tmp/step45b.patch
+          patch -p1 < /tmp/step45b.patch
+      - name: Build
+        run: node build.js
+      - name: Commit and push
+        run: |
+          git config user.name "PixelSmith Bot"
+          git config user.email "bot@example.com"
+          git add -A
+          git commit -m "Build 45b: fix sheet tile click label menu"
+          git push origin HEAD:main
