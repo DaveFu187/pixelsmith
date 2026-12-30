@@ -1,0 +1,30 @@
+name: sync-build47
+on:
+  push:
+    paths:
+      - '.github/workflows/sync-files.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Apply patch
+        run: |
+          curl -sL "https://tmpfiles.org/dl/1798644467.264cdc3bda9c601f/wVejwkygsp1v/step47.patch" -o /tmp/step47.patch
+          wc -c /tmp/step47.patch
+          patch -p1 < /tmp/step47.patch
+      - name: Build
+        run: node build.js
+      - name: Commit and push
+        run: |
+          git config user.name "PixelSmith Bot"
+          git config user.email "bot@example.com"
+          git add -A
+          git commit -m "Build 47: layers panel, draw per layer, edges rules, layered export"
+          git push origin HEAD:main
