@@ -1,0 +1,30 @@
+name: sync-step48
+on:
+  push:
+    paths:
+      - '.github/workflows/sync-files.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Apply patch
+        run: |
+          curl -sL "https://tmpfiles.org/dl/1798664156.fd7d75960e4296ed/wlecw8O8SAwT/step48.patch" -o /tmp/step48.patch
+          wc -c /tmp/step48.patch
+          patch -p1 < /tmp/step48.patch
+      - name: Build
+        run: node build.js
+      - name: Commit and push
+        run: |
+          git config user.name "PixelSmith Bot"
+          git config user.email "bot@example.com"
+          git add -A
+          git commit -m "Build 48: Tiled .tmx open, focus layer and Notes layer"
+          git push origin HEAD:main
