@@ -1010,36 +1010,95 @@
     }
 
     /*
-     * 9. Edge cross pass: when a cross was read from the sheet, pick the
-     * tile for each cell from its grass sides (neighbours that are grass or
-     * the outside of the picture). A missing pattern falls back to the
-     * closest pattern and is counted.
+     * 9. Edge cross pass (step 35): when a cross was read from the sheet,
+     * each cell gets a compass label from its ground neighbours and draws
+     * the tile read for that label. Ground cells use the plain ground tile.
+     * A label with no tile falls back to a known label tile, and the missing
+     * label is named in the note. Every tile index is checked against the
+     * loaded sheet before it is used.
      */
-    if (opts.cross && opts.cross.ok && opts.cross.patterns) {
+    if (opts.cross && opts.cross.ok && opts.cross.byLabel) {
       var cross = opts.cross;
-      var fallbackCount = 0, fallbackNames = {}, fallbackList = [];
-      for (y = 0; y < h; y++) {
-        for (x = 0; x < w; x++) {
-          cell = y * w + x;
-          var grassMask = 0;
-          if (y === 0 || grid[cell - w] === 0) grassMask |= N;
-          if (x === w - 1 || grid[cell + 1] === 0) grassMask |= E;
-          if (y === h - 1 || grid[cell + w] === 0) grassMask |= S;
-          if (x === 0 || grid[cell - 1] === 0) grassMask |= W;
-          var pickMask = grassMask;
-          if (cross.patterns[pickMask] === undefined) {
-            pickMask = nearestCrossMask(cross, grassMask);
-            fallbackCount++;
-            var fName = crossKind(pickMask);
-            if (!fallbackNames[fName]) { fallbackNames[fName] = 0; fallbackList.push(fName); }
-            fallbackNames[fName]++;
-          }
-          tiles[cell] = cross.patterns[pickMask];
+      var gridCount = opts.profiles ? opts.profiles.length : 0;
+      var crossCols = cross.cols || 0, crossRows = cross.rows || 0;
+      if (crossCols && crossRows && crossCols * crossRows !== gridCount) {
+        addNote("The Edge cross box does not match the loaded sheet grid, so the photo map keeps the plain tiles. Draw the box again.");
+      } else {
+        /* Find which grid value (0 or 1) is the ground colour of the ring. */
+        var cSum = [{ r: 0, g: 0, b: 0, n: 0 }, { r: 0, g: 0, b: 0, n: 0 }];
+        for (cell = 0; cell < n; cell++) {
+          var cCol = pickColours[cell] && pickColours[cell][0];
+          if (!cCol) continue;
+          var cgi = grid[cell] === 1 ? 1 : 0;
+          cSum[cgi].r += cCol.r; cSum[cgi].g += cCol.g; cSum[cgi].b += cCol.b; cSum[cgi].n++;
         }
-      }
-      if (fallbackCount > 0) {
-        addNote(fallbackCount + (fallbackCount === 1 ? " cell used" : " cells used") + " a fallback: " +
-          fallbackList.map(function (nm) { return nm + (fallbackNames[nm] > 1 ? " (" + fallbackNames[nm] + ")" : ""); }).join(", ") + ".");
+        var groundGrid = 1;
+        if (cSum[0].n && cSum[1].n) {
+          var cM0 = { r: cSum[0].r / cSum[0].n, g: cSum[0].g / cSum[0].n, b: cSum[0].b / cSum[0].n };
+          var cM1 = { r: cSum[1].r / cSum[1].n, g: cSum[1].g / cSum[1].n, b: cSum[1].b / cSum[1].n };
+          groundGrid = rgbDist(cM1, cross.ground) < rgbDist(cM0, cross.ground) ? 1 : 0;
+        } else if (cSum[0].n && !cSum[1].n) {
+          groundGrid = 0;
+        } else if (!cSum[0].n && cSum[1].n) {
+          groundGrid = 1;
+        } else if (ground === "dirt") {
+          groundGrid = 0;
+        }
+        function gridIsGround(gx, gy) {
+          if (gx < 0 || gx >= w || gy < 0 || gy >= h) return false;
+          return (grid[gy * w + gx] === 1) === (groundGrid === 1);
+        }
+        var fbCount = 0, fbWant = {}, fbWantList = [], fbUse = {}, fbUseList = [];
+        function addFallback(want, used) {
+          fbCount++;
+          if (!fbWant[want]) { fbWant[want] = 0; fbWantList.push(want); }
+          fbWant[want]++;
+          if (!fbUse[used]) { fbUse[used] = 0; fbUseList.push(used); }
+          fbUse[used]++;
+        }
+        var diagDefs = [["NW", -1, -1], ["NE", 1, -1], ["SE", 1, 1], ["SW", -1, 1]];
+        for (y = 0; y < h; y++) {
+          for (x = 0; x < w; x++) {
+            cell = y * w + x;
+            if (gridIsGround(x, y)) {
+              var gPick = crossFindLabel(cross, "Ground", gridCount);
+              if (gPick) tiles[cell] = gPick.index;
+              else addFallback("Ground", "none");
+              continue;
+            }
+            var gMask = 0;
+            if (gridIsGround(x, y - 1)) gMask |= N;
+            if (gridIsGround(x + 1, y)) gMask |= E;
+            if (gridIsGround(x, y + 1)) gMask |= S;
+            if (gridIsGround(x - 1, y)) gMask |= W;
+            var wantLabel = "";
+            if (CROSS_GROUND_MASK[gMask]) {
+              wantLabel = CROSS_GROUND_MASK[gMask];
+            } else if (gMask === 0) {
+              var dHits = [];
+              for (var di = 0; di < diagDefs.length; di++) {
+                if (gridIsGround(x + diagDefs[di][1], y + diagDefs[di][2])) dHits.push(diagDefs[di][0]);
+              }
+              wantLabel = dHits.length === 1 ? "IN_" + dHits[0] : "Fill";
+            } else {
+              wantLabel = crossMaskName(gMask);
+            }
+            var cPick = crossFindLabel(cross, wantLabel, gridCount);
+            if (cPick && cPick.index >= 0) {
+              tiles[cell] = cPick.index;
+              if (cPick.name !== wantLabel) addFallback(wantLabel, cPick.name);
+            } else if (cPick) {
+              tiles[cell] = cPick.index;
+            } else {
+              addFallback(wantLabel, "none");
+            }
+          }
+        }
+        if (fbCount > 0) {
+          addNote(fbCount + (fbCount === 1 ? " cell used" : " cells used") + " a fallback: missing " +
+            fbWantList.map(function (nm) { return nm + (fbWant[nm] > 1 ? " (" + fbWant[nm] + ")" : ""); }).join(", ") +
+            "; used " + fbUseList.map(function (nm) { return nm + (fbUse[nm] > 1 ? " (" + fbUse[nm] + ")" : ""); }).join(", ") + ".");
+        }
       }
     }
 
@@ -1064,44 +1123,43 @@
     };
   }
 
-  /* ---------- Edge cross (step 33) ---------- */
+  /* ---------- Edge cross (step 35) ---------- */
 
   /*
-   * Read a dirt ring around a grass patch from a box on the tile sheet.
-   * The box is in tile cells. Tiles that are not clean (empty, mixed, or
-   * not fitting the tile grid) are dropped. Each clean tile is stored as a
-   * 4 side pattern: which sides have a grass border. Returns the best tile
-   * per pattern plus a short result line.
+   * Compass labels for the cross tiles. A label names the side of the tile
+   * that faces the ground (the ring colour):
+   *   Fill = plain ground, no edge.
+   *   N, NE, E, SE, S, SW, W, NW = ground on that side or corner.
+   *   IN_NW, IN_NE, IN_SE, IN_SW = a notch in the patch at that corner.
+   * Ground-side mask bits: N=1, E=2, S=4, W=8.
    */
   var SIDE_N = 1, SIDE_E = 2, SIDE_S = 4, SIDE_W = 8;
-  var CROSS_KINDS = [
-    { mask: 15, name: "Fill" },
-    { mask: 14, name: "Edge top" },
-    { mask: 11, name: "Edge bottom" },
-    { mask: 7, name: "Edge left" },
-    { mask: 13, name: "Edge right" },
-    { mask: 6, name: "Corner top left" },
-    { mask: 12, name: "Corner top right" },
-    { mask: 9, name: "Corner bottom right" },
-    { mask: 3, name: "Corner bottom left" },
-    { mask: 4, name: "Inner top left" },
-    { mask: 2, name: "Inner top right" },
-    { mask: 1, name: "Inner bottom left" },
-    { mask: 8, name: "Inner bottom right" },
-    { mask: 0, name: "Plain dirt" }
-  ];
+  var CROSS_TOL = 80;
+  var CROSS_GROUND_MASK = { 1: "N", 2: "E", 4: "S", 8: "W", 3: "NE", 6: "SE", 12: "SW", 9: "NW" };
+  var CROSS_LABEL_MASK = { Fill: 0, Ground: 15, N: 1, NE: 3, E: 2, SE: 6, S: 4, SW: 12, W: 8, NW: 9, IN_NW: 0, IN_NE: 0, IN_SE: 0, IN_SW: 0 };
+  var CROSS_LABEL_ORDER = ["Fill", "N", "NE", "E", "SE", "S", "SW", "W", "NW", "IN_NW", "IN_NE", "IN_SE", "IN_SW"];
+  var CROSS_TIP = "Labels: Fill = plain ground, no edge. N, NE, E, SE, S, SW, W, NW = ground on that side or corner of the tile. IN_NW, IN_NE, IN_SE, IN_SW = a notch in the patch at that corner.";
+  var CROSS_SIDES_AT = { NW: ["N", "W"], NE: ["N", "E"], SE: ["S", "E"], SW: ["S", "W"] };
+  var CROSS_SIDE_BIT = { N: 1, E: 2, S: 4, W: 8 };
+
   function crossKind(mask) {
-    for (var i = 0; i < CROSS_KINDS.length; i++) if (CROSS_KINDS[i].mask === mask) return CROSS_KINDS[i].name;
-    return "Fill";
+    if (mask === 15) return "Ground";
+    if (mask === 0) return "Fill";
+    return CROSS_GROUND_MASK[mask] || "";
   }
-  function kindGroup(mask) {
-    var bits = (mask & 1 ? 1 : 0) + (mask & 2 ? 1 : 0) + (mask & 4 ? 1 : 0) + (mask & 8 ? 1 : 0);
-    if (mask === 0) return "plain";
-    if (bits === 4) return "fill";
-    if (bits === 3) return "edge";
-    if (bits === 2) return (mask === 5 || mask === 10) ? "strip" : "corner";
-    if (bits === 1) return "inner";
-    return "other";
+  function crossMaskName(mask) {
+    if (mask === 0) return "Fill";
+    if (mask === 15) return "Ground";
+    if (CROSS_GROUND_MASK[mask]) return CROSS_GROUND_MASK[mask];
+    var parts = [];
+    if (mask & 1) parts.push("N");
+    if (mask & 2) parts.push("E");
+    if (mask & 4) parts.push("S");
+    if (mask & 8) parts.push("W");
+    return parts.join("+");
+  }
+  function bitCount4(v) {
+    return (v & 1 ? 1 : 0) + (v & 2 ? 1 : 0) + (v & 4 ? 1 : 0) + (v & 8 ? 1 : 0);
   }
   function avgPixels(data, sw, x0, y0, rw, rh) {
     var sr = 0, sg = 0, sb = 0, n = 0;
@@ -1114,113 +1172,229 @@
     }
     return n ? { r: Math.round(sr / n), g: Math.round(sg / n), b: Math.round(sb / n), n: n } : null;
   }
+  /*
+   * Ground share of a rectangle: 0 (all patch colour) to 1 (all ground).
+   * Returns -1 when the rectangle is empty or mixed with other colours.
+   */
+  function groundShare(data, sw, x0, y0, rw, rh, ground, patch) {
+    var g = 0, p = 0, other = 0;
+    for (var y = y0; y < y0 + rh; y++) {
+      for (var x = x0; x < x0 + rw; x++) {
+        var i = (y * sw + x) * 4;
+        if (data[i + 3] < ALPHA_CUT) { other++; continue; }
+        var c = { r: data[i], g: data[i + 1], b: data[i + 2] };
+        var dg = rgbDist(c, ground), dp = rgbDist(c, patch);
+        if (dg <= CROSS_TOL && dg < dp) g++;
+        else if (dp <= CROSS_TOL && dp < dg) p++;
+        else other++;
+      }
+    }
+    var total = g + p + other;
+    if (!total || (g + p) < total * 0.5) return -1;
+    return g / (g + p);
+  }
+
+  /*
+   * Read a cross box on the tile sheet (step 35).
+   * The patch colour is the centre of the box; the ground colour is the ring
+   * colour (the most common border colour far from the patch colour).
+   * Every tile fully inside the box gets one compass label by which sides
+   * face the ground, or IN_* when the sides are patch colour and one corner
+   * is a ground notch. Tiles that are not clean, or that do not fit a
+   * label, are dropped. Each label keeps the first clean tile. Every tile
+   * index is the absolute sheet cell (row * sheet columns + col).
+   */
   function readEdgeCross(data, sheetW, sheetH, tileSize, box) {
     var ts = Math.floor(tileSize) || 32;
-    var res = { ok: false, patterns: {}, tiles: {}, kinds: {}, text: "Edges: no cross box set.", fallbackText: "", grass: null, dirt: null, read: 0, error: "" };
+    var totalCols = Math.floor(sheetW / ts), totalRows = Math.floor(sheetH / ts);
+    var res = { ok: false, byLabel: {}, tiles: {}, cols: totalCols, rows: totalRows, sheetW: sheetW, sheetH: sheetH,
+      tileSize: ts, patch: null, ground: null, missing: [], read: 0, text: "Edge cross: no box set.", error: "" };
     if (!data || !box) return res;
+    if (!totalCols || !totalRows) { res.error = "The sheet is smaller than one tile."; return res; }
     var bx0 = Math.max(0, Math.round(box.x)), by0 = Math.max(0, Math.round(box.y));
     var bx1 = Math.round(box.x + box.w), by1 = Math.round(box.y + box.h);
     if (bx1 <= bx0 || by1 <= by0) { res.error = "The Edge cross box is empty."; return res; }
-    var totalCols = Math.floor(sheetW / ts), totalRows = Math.floor(sheetH / ts);
     var cx0 = Math.max(0, Math.ceil(bx0 / ts)), cy0 = Math.max(0, Math.ceil(by0 / ts));
     var cx1 = Math.min(totalCols, Math.floor(bx1 / ts)), cy1 = Math.min(totalRows, Math.floor(by1 / ts));
     if (cx1 <= cx0 || cy1 <= cy0) { res.error = "The Edge cross box is too small for one tile."; return res; }
-    var band = Math.max(1, Math.round(ts / 8));
-    var cut = Math.floor(ts * 0.2);
-    var span = ts - 2 * cut;
-    var samples = [];
-    var cy, cx;
-    function tileSample(tx, ty) {
+
+    var cut = Math.floor(ts * 0.2), span = ts - 2 * cut, gband = Math.max(1, Math.round(ts / 8));
+    var sideDepth = Math.max(1, Math.round(ts * 0.15));
+    var sideStart = Math.round(ts * 0.25), sideLen = Math.max(1, Math.round(ts * 0.5));
+    var corner = Math.max(2, Math.round(ts * 0.25));
+    function avgRect(px, py, k) {
+      if (k === 1) return avgPixels(data, sheetW, px + cut, py, span, gband);
+      if (k === 4) return avgPixels(data, sheetW, px + cut, py + ts - gband, span, gband);
+      if (k === 8) return avgPixels(data, sheetW, px, py + cut, gband, span);
+      return avgPixels(data, sheetW, px + ts - gband, py + cut, gband, span);
+    }
+    function sideShare(px, py, k) {
+      if (k === 1) return groundShare(data, sheetW, px + sideStart, py, sideLen, sideDepth, G, P);
+      if (k === 4) return groundShare(data, sheetW, px + sideStart, py + ts - sideDepth, sideLen, sideDepth, G, P);
+      if (k === 8) return groundShare(data, sheetW, px, py + sideStart, sideDepth, sideLen, G, P);
+      return groundShare(data, sheetW, px + ts - sideDepth, py + sideStart, sideDepth, sideLen, G, P);
+    }
+    function cornerShare(px, py, name) {
+      var cx = name === "NE" || name === "SE" ? px + ts - corner : px;
+      var cy = name === "SE" || name === "SW" ? py + ts - corner : py;
+      return groundShare(data, sheetW, cx, cy, corner, corner, G, P);
+    }
+    function sampleCentre(tx, ty) {
       var px = tx * ts, py = ty * ts;
       var c0 = Math.floor(ts * 0.3), cw = Math.max(1, ts - 2 * c0);
-      var centre = avgPixels(data, sheetW, px + c0, py + c0, cw, cw);
-      var sides = {
-        1: avgPixels(data, sheetW, px + cut, py, span, band),
-        4: avgPixels(data, sheetW, px + cut, py + ts - band, span, band),
-        8: avgPixels(data, sheetW, px, py + cut, band, span),
-        2: avgPixels(data, sheetW, px + ts - band, py + cut, band, span)
-      };
-      return { cx: tx, cy: ty, index: ty * totalCols + tx, centre: centre, sides: sides };
+      return avgPixels(data, sheetW, px + c0, py + c0, cw, cw);
     }
-    /* Grass colour = centre of the cross box (the grass patch). */
-    var midX = Math.floor((cx0 + cx1) / 2), midY = Math.floor((cy0 + cy1) / 2);
-    var mid = tileSample(Math.min(totalCols - 1, midX), Math.min(totalRows - 1, midY));
-    if (!mid.centre) { res.error = "The middle of the Edge cross box is empty."; return res; }
-    var grass = { r: mid.centre.r, g: mid.centre.g, b: mid.centre.b };
-    res.grass = grass;
-    for (cy = cy0; cy < cy1; cy++) for (cx = cx0; cx < cx1; cx++) samples.push(tileSample(cx, cy));
-    /* Dirt colour = the most common border colour far from the grass colour. */
-    var bins = {};
-    samples.forEach(function (s) {
+    /* Patch colour = centre of the middle tile in the box. */
+    var midX = (cx0 + cx1 - 1) >> 1, midY = (cy0 + cy1 - 1) >> 1;
+    var midCentre = sampleCentre(midX, midY);
+    if (!midCentre) { res.error = "The middle of the Edge cross box is empty."; return res; }
+    var P = { r: midCentre.r, g: midCentre.g, b: midCentre.b };
+    res.patch = P;
+    /* Ground colour = the most common border colour far from the patch colour. */
+    var bins = {}, cy, cx;
+    for (cy = cy0; cy < cy1; cy++) for (cx = cx0; cx < cx1; cx++) {
+      var bpx = cx * ts, bpy = cy * ts;
       [1, 2, 4, 8].forEach(function (k) {
-        var c = s.sides[k];
-        if (!c || rgbDist(c, grass) < 45) return;
+        var c = avgRect(bpx, bpy, k);
+        if (!c || rgbDist(c, P) < 45) return;
         var key = ((c.r >> 4) << 8) | ((c.g >> 4) << 4) | (c.b >> 4);
         var b = bins[key] || (bins[key] = { n: 0, r: 0, g: 0, b: 0 });
         b.n++; b.r += c.r; b.g += c.g; b.b += c.b;
       });
-    });
+    }
     var bestBin = null;
     for (var bk in bins) if (Object.prototype.hasOwnProperty.call(bins, bk)) {
       if (!bestBin || bins[bk].n > bestBin.n) bestBin = bins[bk];
     }
-    var dirt = bestBin ? { r: Math.round(bestBin.r / bestBin.n), g: Math.round(bestBin.g / bestBin.n), b: Math.round(bestBin.b / bestBin.n) } : null;
-    if (!dirt) { res.error = "Could not find a second colour in the Edge cross box."; return res; }
-    res.dirt = dirt;
-    var TOL = 80;
-    var pairs = {};
-    samples.forEach(function (s) {
-      if (!s.centre) return;
-      var dC = rgbDist(s.centre, grass), dD = rgbDist(s.centre, dirt);
-      if (Math.min(dC, dD) > TOL) return; /* mixed tile: drop */
-      var mask = 0, clean = true;
-      var keys = [1, 2, 4, 8];
-      for (var ki = 0; ki < keys.length; ki++) {
-        var k = keys[ki], c = s.sides[k];
-        if (!c) { clean = false; break; }
-        var cg = rgbDist(c, grass), cd = rgbDist(c, dirt);
-        if (cd < cg && cd <= TOL) continue;
-        if (cg < cd && cg <= TOL) { mask |= k; continue; }
-        clean = false; break;
+    var G = bestBin ? { r: Math.round(bestBin.r / bestBin.n), g: Math.round(bestBin.g / bestBin.n), b: Math.round(bestBin.b / bestBin.n) } : null;
+    if (!G) { res.error = "Could not find a second colour in the Edge cross box."; return res; }
+    res.ground = G;
+
+    var best = {};
+    for (cy = cy0; cy < cy1; cy++) {
+      for (cx = cx0; cx < cx1; cx++) {
+        var px = cx * ts, py = cy * ts;
+        var sideState = {};
+        var mask = 0, unclearSides = 0;
+        var sideBits = [1, 2, 4, 8];
+        for (var si = 0; si < sideBits.length; si++) {
+          var sk = sideBits[si], sh = sideShare(px, py, sk);
+          if (sh < 0 || (sh > 0.4 && sh < 0.6)) { sideState[sk] = "U"; unclearSides++; }
+          else if (sh >= 0.6) { sideState[sk] = "G"; mask |= sk; }
+          else sideState[sk] = "P";
+        }
+        var cShare = {};
+        ["NW", "NE", "SE", "SW"].forEach(function (nm) { cShare[nm] = cornerShare(px, py, nm); });
+        function cornerState(nm) {
+          var v = cShare[nm];
+          if (v < 0) return "U";
+          if (v >= 0.55) return "G";
+          if (v <= 0.4) return "P";
+          return "U";
+        }
+        var label = "";
+        if (mask === 15) {
+          label = "Ground";
+        } else if (mask !== 0) {
+          if (unclearSides) continue;
+          label = CROSS_GROUND_MASK[mask] || "";
+          if (!label) continue; /* three ground sides or opposite sides: not a compass label */
+          var cornerOk = true;
+          ["NW", "NE", "SE", "SW"].forEach(function (nm) {
+            if (!cornerOk) return;
+            var adjBits = CROSS_SIDE_BIT[CROSS_SIDES_AT[nm][0]] | CROSS_SIDE_BIT[CROSS_SIDES_AT[nm][1]];
+            if ((mask & adjBits) === 0 && cornerState(nm) !== "P") cornerOk = false;
+          });
+          if (!cornerOk) continue;
+        } else {
+          var gCorners = [];
+          ["NW", "NE", "SE", "SW"].forEach(function (nm) { if (cornerState(nm) === "G") gCorners.push(nm); });
+          if (gCorners.length === 0) {
+            if (unclearSides) continue;
+            label = "Fill";
+          } else if (gCorners.length === 1) {
+            var gc = gCorners[0];
+            var adj = CROSS_SIDES_AT[gc];
+            var adjBits2 = CROSS_SIDE_BIT[adj[0]] | CROSS_SIDE_BIT[adj[1]];
+            var oppBits = 15 & ~adjBits2;
+            if ((mask & oppBits) !== 0) continue;
+            var oppClear = true, oppKeys = [1, 2, 4, 8];
+            for (var oi = 0; oi < oppKeys.length; oi++) {
+              if ((oppKeys[oi] & oppBits) && sideState[oppKeys[oi]] !== "P") oppClear = false;
+            }
+            if (!oppClear) continue;
+            label = "IN_" + gc;
+          } else continue;
+        }
+        if (!label) continue;
+        var idx = cy * totalCols + cx;
+        if (idx < 0 || idx >= totalCols * totalRows) continue;
+        if (!best[label]) best[label] = { index: idx, cx: cx, cy: cy };
       }
-      if (!clean) return; /* partly cut or unclear tile: drop */
-      var centreIsGrass = dC <= dD;
-      var wantGrassCentre = (mask === 15 || kindGroup(mask) === "edge" || kindGroup(mask) === "corner");
-      var score = (centreIsGrass === wantGrassCentre ? 2 : 0) + (Math.abs(dC - dD) / 255);
-      var rec = pairs[mask];
-      if (!rec || score > rec.score) pairs[mask] = { index: s.index, score: score, cx: s.cx, cy: s.cy };
-    });
-    var counts = { fill: 0, edge: 0, corner: 0, inner: 0, plain: 0 };
-    for (var mk in pairs) if (Object.prototype.hasOwnProperty.call(pairs, mk)) {
-      var m = Number(mk);
-      res.patterns[m] = pairs[mk].index;
-      res.tiles[m] = pairs[mk];
-      var grp = kindGroup(m);
-      if (grp === "plain") counts.plain++;
-      else if (grp === "fill" || grp === "edge" || grp === "corner" || grp === "inner") counts[grp]++;
-      res.kinds[m] = grp;
     }
-    res.read = Object.keys(res.patterns).length;
+    res.read = 0;
+    for (var li = 0; li < CROSS_LABEL_ORDER.length; li++) {
+      var ln = CROSS_LABEL_ORDER[li];
+      if (ln === "Fill") {
+        if (best.Fill || best.Ground) { res.byLabel.Fill = (best.Fill || best.Ground).index; if (best.Fill) res.tiles.Fill = best.Fill; }
+        if (best.Ground) { res.byLabel.Ground = best.Ground.index; res.tiles.Ground = best.Ground; }
+        if (best.Fill) res.read++;
+        if (best.Ground) res.read++;
+        if (!best.Fill && !best.Ground) res.missing.push("Fill");
+      } else if (best[ln]) {
+        res.byLabel[ln] = best[ln].index;
+        res.tiles[ln] = best[ln];
+        res.read++;
+      } else {
+        res.missing.push(ln);
+      }
+    }
     if (!res.read) { res.error = "No clean tiles were found inside the Edge cross box."; return res; }
     res.ok = true;
     var parts = [];
-    if (counts.fill) parts.push(counts.fill + " fill");
-    if (counts.edge) parts.push(counts.edge + " edges");
-    if (counts.corner) parts.push(counts.corner + " corners");
-    if (counts.inner) parts.push(counts.inner + " inner");
-    if (counts.plain) parts.push(counts.plain + " plain dirt");
+    for (var pi = 0; pi < CROSS_LABEL_ORDER.length; pi++) {
+      var pn = CROSS_LABEL_ORDER[pi];
+      if (pn === "Fill") {
+        var fillN = (best.Fill ? 1 : 0) + (best.Ground ? 1 : 0);
+        if (fillN === 1) parts.push("Fill");
+        else if (fillN === 2) parts.push("2 Fill");
+      } else if (best[pn]) parts.push(pn);
+    }
     res.text = "Edge cross: " + res.read + " tiles read (" + parts.join(", ") + ")";
+    if (res.missing.length) res.text += ". Missing: " + res.missing.join(", ") + ".";
     return res;
   }
-  /* Closest pattern present in the cross: fewest side bits that differ. */
-  function nearestCrossMask(cross, mask) {
-    var best = -1, bestBits = 99, bestExtra = 99;
-    for (var k in cross.patterns) if (Object.prototype.hasOwnProperty.call(cross.patterns, k)) {
-      var km = Number(k);
-      var diff = km ^ mask;
-      var bits = (diff & 1 ? 1 : 0) + (diff & 2 ? 1 : 0) + (diff & 4 ? 1 : 0) + (diff & 8 ? 1 : 0);
-      var extra = Math.abs((km & 1 ? 1 : 0) + (km & 2 ? 1 : 0) + (km & 4 ? 1 : 0) + (km & 8 ? 1 : 0) - ((mask & 1 ? 1 : 0) + (mask & 2 ? 1 : 0) + (mask & 4 ? 1 : 0) + (mask & 8 ? 1 : 0)));
-      if (bits < bestBits || (bits === bestBits && extra < bestExtra)) { best = km; bestBits = bits; bestExtra = extra; }
+
+  /*
+   * Find a tile for a wanted label. When the label has no tile, falls back
+   * to the closest label present in the cross and returns its name too.
+   * Every index is checked against the loaded sheet tile count.
+   */
+  function crossFindLabel(cross, wantLabel, limit) {
+    function okIndex(idx) {
+      if (typeof idx !== "number" || !isFinite(idx) || idx < 0 || idx !== Math.floor(idx)) return false;
+      if (limit && idx >= limit) return false;
+      return true;
+    }
+    var order = wantLabel === "Ground"
+      ? ["Ground", "Fill", "N", "NE", "E", "SE", "S", "SW", "W", "NW", "IN_NW", "IN_NE", "IN_SE", "IN_SW"]
+      : ["Fill", "N", "NE", "E", "SE", "S", "SW", "W", "NW", "IN_NW", "IN_NE", "IN_SE", "IN_SW", "Ground"];
+    var hasWant = Object.prototype.hasOwnProperty.call(CROSS_LABEL_MASK, wantLabel);
+    var wantMask = hasWant ? CROSS_LABEL_MASK[wantLabel] : 0;
+    var best = null, bestScore = 99;
+    for (var i = 0; i < order.length; i++) {
+      var nm = order[i];
+      var idx = cross.byLabel ? cross.byLabel[nm] : undefined;
+      if (!okIndex(idx)) continue;
+      var sc = bitCount4(CROSS_LABEL_MASK[nm] ^ wantMask);
+      if (nm === wantLabel) sc = -1;
+      else if (wantLabel === "Ground") {
+        if (nm === "Ground") sc = -1;
+        else if (nm === "Fill") sc += 4;
+      } else if (nm === "Ground") {
+        sc += 4;
+      }
+      if (sc < bestScore) { bestScore = sc; best = { index: idx, name: nm }; }
     }
     return best;
   }
@@ -1232,8 +1406,11 @@
     buildTileProfiles: buildTileProfiles,
     generatePhotoMap: generatePhotoMap,
     readEdgeCross: readEdgeCross,
-    nearestCrossMask: nearestCrossMask,
+    crossFindLabel: crossFindLabel,
     crossKind: crossKind,
+    crossMaskName: crossMaskName,
+    CROSS_LABEL_ORDER: CROSS_LABEL_ORDER,
+    CROSS_TIP: CROSS_TIP,
     scoreColours: scoreColours,
     rgbDist: rgbDist
   };

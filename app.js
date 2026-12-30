@@ -774,7 +774,7 @@
   var crossResultEl = document.getElementById("cross-result");
 
   function currentCross() {
-    if (!state.sort || !state.sort.cross || !state.sheet || !state.tileSize || !PhotoMap) return null;
+    if (!state.sort || !state.sort.cross || !state.sheet || !state.sheet.data || !state.tileSize || !PhotoMap) return null;
     var cb = state.sort.cross, ts = state.tileSize;
     return PhotoMap.readEdgeCross(state.sheet.data, state.sheet.width, state.sheet.height, ts,
       { x: cb.x * ts, y: cb.y * ts, w: cb.w * ts, h: cb.h * ts });
@@ -786,9 +786,16 @@
     if (crossDrawBtn) crossDrawBtn.setAttribute("aria-pressed", state.sort.crossMode ? "true" : "false");
     labelBoxesEl.classList.toggle("is-cross-tool", !!state.sort.crossMode);
     if (!crossResultEl) return;
+    var tip = PhotoMap && PhotoMap.CROSS_TIP ? PhotoMap.CROSS_TIP :
+      "Labels: Fill = plain ground, no edge. N, NE, E, SE, S, SW, W, NW = ground on that side or corner of the tile. IN_NW, IN_NE, IN_SE, IN_SW = a notch in the patch at that corner.";
+    crossResultEl.title = tip;
+    if (!state.sheet || !state.sheet.data) {
+      crossResultEl.textContent = "Edge cross: no tileset sheet is loaded, so the tiles cannot be read.";
+      return;
+    }
     var res = state.sort.cross ? currentCross() : null;
     if (!state.sort.cross) crossResultEl.textContent = "Edge cross: no box set.";
-    else if (res && res.ok) crossResultEl.textContent = res.text + ".";
+    else if (res && res.ok) crossResultEl.textContent = res.text + (/\.$/.test(res.text) ? "" : ".");
     else crossResultEl.textContent = res && res.error ? res.error : "Edge cross: no clean tiles read.";
   }
 
@@ -1380,6 +1387,10 @@
 
   function drawMaps() {
     if (!state.image || !state.sort) return;
+    if (!state.sheet || !state.sheet.data) {
+      setMessage(mapMessage, "No tileset sheet is loaded, so the map cannot draw tile pictures. Drop a tileset image first.", "error");
+      return;
+    }
 
     var ts = state.tileSize;
     var cols = state.cols;
@@ -1577,7 +1588,12 @@
       if (run.selBox) run.selBox.hidden = true;
       updateBoxNote();
       run.seedLabel.textContent = runCount === 1 ? "" : "seed " + runSeed;
+      run.blankCells = 0;
       drawMapCanvas(run, ts, cols, state.sheet, state.sheetW);
+      if (run.blankCells > 0) {
+        var blankNote = run.blankCells + (run.blankCells === 1 ? " cell had" : " cells had") + " no tile on the loaded sheet, so they are left blank.";
+        if (!noteSeen[blankNote]) { noteSeen[blankNote] = true; noteList.push(blankNote); }
+      }
       updateRunHead(run);
     }
 
@@ -1891,6 +1907,10 @@
     var map = run.map;
     var tiles = run.tiles;
     var flips = run.flips;
+    if (!sheet || !sheet.data || !state.image) {
+      run.blankCells = (run.blankCells || 0) + map.width * map.height;
+      return;
+    }
     var w = map.width;
     var h = map.height;
     var outW = w * ts;
@@ -1933,7 +1953,14 @@
       var row = y * w;
       for (var cx = 0; cx < w; cx++) {
         var idx = tiles[row + cx];
-        if (idx < 0 || idx >= tileCount) idx = 0;
+        if (typeof idx !== "number" || !isFinite(idx) || idx !== Math.floor(idx) || idx < 0 || idx >= tileCount) {
+          /* Not a sheet cell on the loaded tileset: leave this cell blank. */
+          sxs[cx] = -1;
+          sys[cx] = 0;
+          ors[cx] = 0;
+          run.blankCells = (run.blankCells || 0) + 1;
+          continue;
+        }
         sxs[cx] = (idx % sheetCols) * ts;
         sys[cx] = Math.floor(idx / sheetCols) * ts;
         ors[cx] = flips ? flips[row + cx] : 0;
@@ -1942,6 +1969,10 @@
         var drow = (y * ts + ty) * outW;
         for (var x = 0; x < w; x++) {
           var dBase = drow + x * ts;
+          if (sxs[x] < 0) {
+            for (var bx = 0; bx < ts; bx++) dst[dBase + bx] = 0;
+            continue;
+          }
           var sBase = (sys[x] + ty) * sheetW + sxs[x];
           if (!ors[x]) {
             for (var tx = 0; tx < ts; tx++) dst[dBase + tx] = src[sBase + tx];

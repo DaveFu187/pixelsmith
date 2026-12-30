@@ -79,9 +79,20 @@ The photo map is a normal run map: brush, box select, rotate/flip, undo/redo and
 
 ### Edge cross
 
-In the **Label tiles** section, press **Draw Edge cross box**, then drag one box over the dirt ring around the grass patch at the top left of the tileset. The box is saved with the label boxes. PhotoSmith splits the box into tiles using the tile size, drops tiles that are not clean (empty, mixed, or cut by the box edge), and reads each tile: it compares each side border with the centre colour and stores which sides are grass (for example, grass on bottom only). The best tile for each pattern is kept (fill, 4 edges, 4 corners, 4 inner, plus plain dirt if present). A short line shows the result, for example `Edge cross: 13 tiles read (1 fill, 4 edges, 4 corners, 4 inner)`.
+In the **Label tiles** section, press **Draw Edge cross box**, then drag one box over the dirt ring around the grass patch at the top left of the tileset. The box is saved with the label boxes. PixelSmith splits the box into tiles using the tile size and drops tiles that are not clean (empty, mixed, or cut by the box edge). The centre of the box gives the patch colour, and the ring gives the ground colour.
 
-When a cross box is set, the photo map works out each cell's pattern from its neighbours: a side is grass when that neighbour is grass or is the outside of the picture. It picks the tile with the same pattern. A missing pattern (for example a 1 tile wide grass strip) uses the closest pattern and adds a line like `4 cells used a fallback: Edge left`. With no cross box, the old photo map behaviour stays the same.
+Each clean tile gets one compass label. The label names the side of the tile that faces the ground, the way a map reader sees it:
+
+- **Fill**: plain ground, no edge.
+- **N**: border on the north side of the patch (ground on the top side of the tile, patch colour on the other 3 sides).
+- **NE, E, SE, S, SW, W, NW**: one for each side and corner. For example, **NE** means ground on the top and right sides of the tile.
+- **IN_NW, IN_NE, IN_SE, IN_SW**: inner corners, a notch in the patch where three sides are patch and one corner is ground.
+
+Inside the tile the other pixels are the patch colour. If the ring is the other way round (grass ring around a dirt patch), the same labels hold: **N** is still ground on the top side of the tile. Tiles that do not fit a label are dropped.
+
+A short line shows the result, for example `Edge cross: 14 tiles read (2 Fill, N, NE, E, SE, S, SW, W, NW, IN_NW, IN_NE, IN_SE, IN_SW)`. When a label has no tile, the line names it, for example `Missing: IN_NE`. The same label words are in the tooltip of the result line.
+
+When a cross box is set, the photo map works out each cell's label from its neighbours: ground cells get the plain ground tile, and a patch cell gets the label for the sides (or one corner) that touch the ground. A label with no tile uses the closest label tile, and the note names the missing label, for example `4 cells used a fallback: missing IN_SE (4); used Fill (4).` Every tile index is checked against the loaded sheet before it is drawn, and a cell with no tile on the sheet is left blank with a clear note. If no tileset sheet is loaded, the map shows a clear line instead of tile pictures. With no cross box, the old photo map behaviour stays the same.
 
 ### Brush fix
 
