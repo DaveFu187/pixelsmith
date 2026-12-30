@@ -2054,6 +2054,17 @@
     } else {
       crossTable = "No Edge cross box set.";
     }
+    /* STEP 41: with an Edge cross, the Tiled layer split comes from the cross
+     * labels too (Ground label = path layer, all other labels = ground layer).
+     * Saved sort roles and tile picks are not used for the export. */
+    var exportRoles = state.sort.roles;
+    if (run.cross && run.cross.ok && run.cross.byLabel) {
+      var gsel = run.opts.ground === "dirt" ? "dirt" : "grass";
+      var otherGround = gsel === "dirt" ? "grass" : "dirt";
+      exportRoles = new Array(state.cols * state.rows);
+      for (var ri = 0; ri < exportRoles.length; ri++) exportRoles[ri] = gsel + "-fill";
+      if (run.cross.byLabel.Ground !== undefined) exportRoles[run.cross.byLabel.Ground] = otherGround + "-fill";
+    }
     var res;
     try {
       res = TileExport.buildExport({
@@ -2066,7 +2077,7 @@
         imageWidth: state.sheet.width,
         imageHeight: state.sheet.height,
         tiles: run.tiles,
-        roles: state.sort.roles,
+        roles: exportRoles,
         flips: run.flips,
         ground: run.opts.ground,
         pngBytes: state.fileBytes,
