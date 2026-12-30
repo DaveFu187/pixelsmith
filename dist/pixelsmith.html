@@ -5454,9 +5454,11 @@ main {
     for (var oi = 0; oi < CROSS_LABEL_ORDER.length; oi++) {
       var nm = CROSS_LABEL_ORDER[oi];
       if (nm === "Fill") {
-        var fillN = (res.byLabel.Fill !== undefined ? 1 : 0) + (res.byLabel.Ground !== undefined ? 1 : 0);
-        if (fillN === 1) parts.push("Fill");
-        else if (fillN === 2) parts.push("2 Fill");
+        var hasFill = res.byLabel.Fill !== undefined;
+        var hasGround = res.byLabel.Ground !== undefined;
+        if (hasFill && hasGround) parts.push("2 Fill");
+        else if (hasFill) parts.push("Fill");
+        else if (hasGround) parts.push("Ground");
       } else if (res.byLabel[nm] !== undefined) parts.push(nm);
     }
     for (var mi2 = 0; mi2 < CROSS_LABEL_ORDER.length; mi2++) {
