@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="pixelsmith-build" content="45">
+  <meta name="pixelsmith-build" content="46">
   <title>PixelSmith</title>
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -16,13 +16,13 @@
       <button class="tab" role="tab" aria-selected="false" data-tab="cut" id="tab-cut">Cut &amp; Pack</button>
       <button class="tab" role="tab" aria-selected="false" data-tab="tilemaker" id="tab-tilemaker">Tile Maker</button>
     </nav>
-    <span class="build-stamp" id="build-stamp" title="PixelSmith build loaded in this page">Build 45</span>
+    <span class="build-stamp" id="build-stamp" title="PixelSmith build loaded in this page">Build 46</span>
   </header>
 
   <main>
     <section class="panel is-active" id="panel-map" role="tabpanel" aria-labelledby="tab-map">
       <p class="intro">Drop a raw tileset <code>.png</code> here. PixelSmith finds the tile size and cuts the grid.</p>
-      <p class="build-line" id="build-line">PixelSmith build 45 is loaded.</p>
+      <p class="build-line" id="build-line">PixelSmith build 46 is loaded.</p>
 
       <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Drop a tileset PNG or click to choose a file">
         <input type="file" id="file-input" accept="image/png,image/*" hidden>
@@ -32,31 +32,6 @@
       </div>
 
       <p class="message" id="message" role="status" aria-live="polite"></p>
-
-      <section class="result" id="result" hidden>
-        <div class="result-bar">
-          <div class="stat">
-            <span class="stat-label">File</span>
-            <span class="stat-value" id="stat-file">-</span>
-          </div>
-          <div class="stat">
-            <span class="stat-label">Image size</span>
-            <span class="stat-value" id="stat-size">-</span>
-          </div>
-          <div class="stat stat-tile">
-            <label class="stat-label" for="tile-size">Tile size</label>
-            <select id="tile-size" class="tile-select"></select>
-          </div>
-          <div class="stat">
-            <span class="stat-label">Tiles</span>
-            <span class="stat-value" id="stat-count">-</span>
-          </div>
-        </div>
-        <p class="tile-note" id="tile-note"></p>
-        <div class="tile-scroll">
-          <canvas id="tile-canvas" aria-label="Cut tiles"></canvas>
-        </div>
-      </section>
 
       <section class="map-section" id="map-section" hidden>
         <h2 class="section-title">Map</h2>
@@ -256,50 +231,53 @@
       </section>
 
       <section class="label-section" id="label-section" hidden>
-        <div class="sort-head">
-          <h2 class="section-title">Label tiles</h2>
-          <button id="label-tool" class="btn btn-small" type="button" aria-pressed="true">Label tiles: on</button>
-        </div>
-        <p class="sort-help">Drag over the sheet to draw a box, then pick a name for it. Click a box to rename or delete it. Labeled tiles keep their name and skip the auto sorter.</p>
+        <h2 class="section-title">Label tiles</h2>
+        <p class="sort-help">Draw one Edge ring box on the sheet. Click or right-click any sheet tile or any tile in the picker to set its label by hand. Hand labels alone can build a map.</p>
         <section class="edge-cross" id="edge-cross" aria-label="Edge ring">
           <div class="edge-cross-head">
             <h3 class="photo-title">Edge ring</h3>
             <button id="cross-draw" class="btn btn-small" type="button" aria-pressed="false">Draw Edge ring box</button>
             <button id="cross-clear" class="btn btn-small" type="button" hidden>Clear box</button>
           </div>
-          <p class="photo-help">Drag one box over the dirt ring around the grass patch at the top left of your tileset. Photo to map reads the tiles inside the box against the tile guide printed on the sheet and places them by compass label: the label names the side where the ground is. Click or right-click any tile on the sheet or in the tile picker to set or fix its label by hand, with or without a box (green = read from the sheet, yellow = set by hand, ? = check by hand). Hand labels alone can build a map. Saved with the label boxes.</p>
+          <p class="photo-help">Drag one box over the dirt ring around the grass patch at the top left of your tileset. Photo to map reads the tiles inside the box against the tile guide printed on the sheet and places them by compass label: the label names the side where the ground is. Click or right-click any tile on the sheet or in the tile picker to set or fix its label by hand, with or without a box (green = read from the sheet, yellow = set by hand, ? = check by hand). Hand labels alone can build a map. Labels and the box are saved with the tileset.</p>
           <p class="tile-note" id="cross-result" title="Labels: Fill = plain ground, no edge. N, NE, E, SE, S, SW, W, NW = ground on that side or corner of the tile. IN_NW, IN_NE, IN_SE, IN_SW = a notch in the patch at that corner. Click or right-click a tile in the box to set its label by hand.">Edge ring: no box set.</p>
           <p class="cross-table" id="cross-table">Tile table: no Edge ring box set.</p>
           <div class="tile-picker-wrap">
             <div class="tile-picker-head">
               <span class="photo-title">Tile picker</span>
-              <span class="tile-picker-help">Click or right-click a tile here to set its label. No box is needed.</span>
+              <span class="tile-picker-help">The sheet in its own column and row layout. Click or right-click a tile to set its label. No box is needed.</span>
             </div>
-            <div class="tile-picker" id="tile-picker" role="group" aria-label="Tile picker"></div>
+            <div class="tile-picker-controls">
+              <label class="picker-size-field" for="picker-tile-size">Tile size (px)</label>
+              <input id="picker-tile-size" class="picker-size-input" type="number" min="1" max="1024" step="1" value="32" list="picker-tile-size-list" autocomplete="off" spellcheck="false">
+              <datalist id="picker-tile-size-list">
+                <option value="16"></option>
+                <option value="32"></option>
+                <option value="64"></option>
+              </datalist>
+              <span class="picker-summary" id="picker-summary">-</span>
+              <button id="picker-clear-labels" class="btn btn-small" type="button">Clear hand labels</button>
+            </div>
+            <p class="message picker-message" id="picker-message" role="status" aria-live="polite"></p>
+            <div class="tile-picker" id="tile-picker" role="group" aria-label="Tile picker. The sheet in its original column and row layout.">
+              <div class="tile-picker-grid" id="tile-picker-grid">
+                <canvas id="tile-picker-canvas" aria-label="Tile picker grid"></canvas>
+                <canvas id="tile-picker-labels" aria-hidden="true"></canvas>
+              </div>
+            </div>
+            <p class="picker-status" id="picker-status">Point at a tile to see its column, row, and label.</p>
           </div>
           <div class="cross-zoom" id="cross-zoom" hidden>
             <canvas id="cross-zoom-canvas"></canvas>
             <div class="cross-zoom-grid" id="cross-zoom-grid"></div>
           </div>
         </section>
-        <div class="move-bar label-bar" id="label-bar" hidden></div>
         <div class="label-wrap" id="label-wrap">
           <div class="label-stage">
             <canvas id="label-canvas" aria-label="Tileset sheet with tile grid"></canvas>
             <div class="label-boxes is-tool-on" id="label-boxes"></div>
           </div>
         </div>
-      </section>
-
-      <section class="sort-section" id="sort-section" hidden>
-        <div class="sort-head">
-          <h2 class="section-title">Sort tiles</h2>
-          <button id="auto-sort" class="btn btn-small" type="button">Auto sort again</button>
-        </div>
-        <p class="sort-help">Click a tile, then pick a group to move it to. Your changes are saved for this tileset in this browser.</p>
-        <p class="message" id="sort-note" role="status" aria-live="polite"></p>
-        <div class="move-bar" id="move-bar" hidden></div>
-        <div class="sort-groups" id="sort-groups"></div>
       </section>
     </section>
 
@@ -789,20 +767,20 @@
 
   <footer class="footer">PixelSmith · works offline · no install</footer>
 
-  <script src="mapgen.js?v=45"></script>
-  <script src="tilesort.js?v=45"></script>
-  <script src="maptiles.js?v=45"></script>
-  <script src="photomap.js?v=45"></script>
-  <script src="mapedit.js?v=45"></script>
-  <script src="tileexport.js?v=45"></script>
-  <script src="spritecore.js?v=45"></script>
-  <script src="spriteconvert.js?v=45"></script>
-  <script src="spriteanim.js?v=45"></script>
-  <script src="spriteui.js?v=45"></script>
-  <script src="sheetcut.js?v=45"></script>
-  <script src="sheetcutui.js?v=45"></script>
-  <script src="tilemaker.js?v=45"></script>
-  <script src="tilemakerui.js?v=45"></script>
-  <script src="app.js?v=45"></script>
+  <script src="mapgen.js?v=46"></script>
+  <script src="tilesort.js?v=46"></script>
+  <script src="maptiles.js?v=46"></script>
+  <script src="photomap.js?v=46"></script>
+  <script src="mapedit.js?v=46"></script>
+  <script src="tileexport.js?v=46"></script>
+  <script src="spritecore.js?v=46"></script>
+  <script src="spriteconvert.js?v=46"></script>
+  <script src="spriteanim.js?v=46"></script>
+  <script src="spriteui.js?v=46"></script>
+  <script src="sheetcut.js?v=46"></script>
+  <script src="sheetcutui.js?v=46"></script>
+  <script src="tilemaker.js?v=46"></script>
+  <script src="tilemakerui.js?v=46"></script>
+  <script src="app.js?v=46"></script>
 </body>
 </html>

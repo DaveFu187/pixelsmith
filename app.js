@@ -222,125 +222,47 @@
     state.detected = detected;
     state.tileSize = detected;
 
-    buildSizeSelect(state.image.naturalWidth, state.image.naturalHeight, candidates, detected);
     renderResult(detected);
     showMapSection();
   }
 
-  function buildSizeSelect(w, h, candidates, detected) {
-    var select = document.getElementById("tile-size");
-    select.innerHTML = "";
-
-    var sizes = candidates.map(function (c) { return c.size; });
-    if (sizes.indexOf(detected) === -1) sizes.push(detected);
-
-    // Allow common sizes that fit the image, even if detection skipped them.
-    Sort.TILE_CANDIDATES.forEach(function (s) {
-      if (sizes.indexOf(s) === -1 && w % s === 0 && h % s === 0) sizes.push(s);
-    });
-    sizes.sort(function (a, b) { return a - b; });
-
-    sizes.forEach(function (s) {
-      var opt = document.createElement("option");
-      opt.value = String(s);
-      opt.textContent = s + " px";
-      if (s === detected) opt.selected = true;
-      select.appendChild(opt);
-    });
-
-    select.onchange = function () {
-      var size = parseInt(select.value, 10);
-      if (!size) return;
-      state.tileSize = size;
-      renderResult(size);
-      renderMaps();
-    };
-  }
-
   function renderResult(size) {
     var img = state.image;
-    var w = img.naturalWidth;
-    var h = img.naturalHeight;
-    var cols = Math.floor(w / size);
-    var rows = Math.floor(h / size);
-    var count = cols * rows;
+    var w = img.naturalWidth, h = img.naturalHeight;
+    var cols = Math.max(1, Math.floor(w / size));
+    var rows = Math.max(1, Math.floor(h / size));
     state.cols = cols;
     state.rows = rows;
-
-    document.getElementById("stat-file").textContent = state.fileName;
-    document.getElementById("stat-size").textContent = w + " x " + h + " px";
-    document.getElementById("stat-count").textContent = count + " tiles (" + cols + " x " + rows + ")";
-
-    var note = "";
-    if (size === state.detected) {
-      note = "Tile size " + size + " px was found automatically.";
-    } else {
-      note = "Tile size set by hand to " + size + " px." + (size % state.detected === 0 ? "" : " Some pixels at the right or bottom edge are left out.");
+    if (pickerTileSizeInput) {
+      pickerTileSizeInput.value = String(size);
+      pickerTileSizeInput.classList.remove("is-invalid");
     }
-    if (w % size !== 0 || h % size !== 0) {
-      note += " The image does not divide evenly, so " + (w % size) + " x " + (h % size) + " px are left out.";
-    }
-    document.getElementById("tile-note").textContent = note;
-
-    drawTiles(img, size, cols, rows);
-    document.getElementById("result").hidden = false;
+    updatePickerSummary();
     setupSort();
   }
 
-  /* ---------- Draw tile grid ---------- */
-
-  function drawTiles(img, size, cols, rows) {
-    var canvas = document.getElementById("tile-canvas");
-    var zoom = size <= 16 ? 4 : size <= 32 ? 3 : 2;
-    var pad = 4;
-    var cell = size * zoom;
-    var step = cell + pad;
-
-    canvas.width = cols * step + pad;
-    canvas.height = rows * step + pad;
-    canvas.style.width = canvas.width + "px";
-    canvas.style.height = canvas.height + "px";
-
-    var ctx = canvas.getContext("2d");
-    ctx.imageSmoothingEnabled = false;
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-
-    // Checkerboard under each tile, so transparent pixels are easy to see.
-    for (var r = 0; r < rows; r++) {
-      for (var c = 0; c < cols; c++) {
-        var x = pad + c * step;
-        var y = pad + r * step;
-        drawChecker(ctx, x, y, cell, Math.max(4, zoom * 2));
-        ctx.drawImage(img, c * size, r * size, size, size, x, y, size * zoom, size * zoom);
-      }
-    }
+  function updatePickerSummary() {
+    if (!pickerSummaryEl) return;
+    if (!state.image || !state.sheet) { pickerSummaryEl.textContent = "-"; return; }
+    pickerSummaryEl.textContent = (state.fileName || "tileset") + " · " + state.sheet.width + " x " + state.sheet.height +
+      " px · Tile " + state.tileSize + " px · " + state.cols + " x " + state.rows + " tiles (" + (state.cols * state.rows) + ")";
   }
 
-  function drawChecker(ctx, x, y, size, sq) {
-    var light = "#3a3f4f";
-    var dark = "#2b2f3c";
-    for (var yy = 0; yy < size; yy += sq) {
-      for (var xx = 0; xx < size; xx += sq) {
-        ctx.fillStyle = ((xx / sq + yy / sq) % 2 === 0) ? light : dark;
-        ctx.fillRect(x + xx, y + yy, Math.min(sq, size - xx), Math.min(sq, size - yy));
-      }
-    }
-  }
+  /* ---------- Sheet labels and Edge ring ---------- */
 
-  /* ---------- Tile sort panel ---------- */
-
-  var sortSection = document.getElementById("sort-section");
-  var sortNote = document.getElementById("sort-note");
-  var sortGroupsEl = document.getElementById("sort-groups");
-  var moveBar = document.getElementById("move-bar");
-  var autoSortBtn = document.getElementById("auto-sort");
+  var sortNote = document.getElementById("picker-message");
+  var pickerSummaryEl = document.getElementById("picker-summary");
+  var pickerTileSizeInput = document.getElementById("picker-tile-size");
+  var pickerClearLabelsBtn = document.getElementById("picker-clear-labels");
+  var pickerStatusEl = document.getElementById("picker-status");
   var labelSection = document.getElementById("label-section");
   var labelWrap = document.getElementById("label-wrap");
   var labelCanvas = document.getElementById("label-canvas");
   var labelBoxesEl = document.getElementById("label-boxes");
-  var labelBar = document.getElementById("label-bar");
-  var labelToolBtn = document.getElementById("label-tool");
   var labelDrag = null;
+  var previewBoxEl = null;
+  var previewRaf = 0;
+  var labelSheetCache = { key: "", base: null };
   var SORT_STORE_PREFIX = "pixelsmith.sort.v1:";
   var CROSS_VERSION = (typeof PhotoMap !== "undefined" && PhotoMap.CROSS_STORE_VERSION) ? PhotoMap.CROSS_STORE_VERSION : 2;
   var SORT_STORE_VERSION = 6; // step 41: old v5 sorts and label boxes are cleared on load
@@ -478,27 +400,24 @@
     }
   }
 
+  function defaultRoles(count) {
+    var out = new Array(count);
+    for (var i = 0; i < count; i++) out[i] = "transparent";
+    return out;
+  }
+
   function setupSort() {
     if (!state.sheet) return;
     var ts = state.tileSize;
     var cols = state.cols, rows = state.rows;
     var count = cols * rows;
     var key = sortKeyForCurrentSheet();
-    var auto = Sort.autoSortTiles(state.sheet.data, state.sheet.width, state.sheet.height, ts);
     var saved = loadSavedSort(key, count, cols, rows);
 
+    /* Step 46: the tile sorter is gone. Do not run the auto sorter on load or
+     * on every change. Old saved roles are kept only so old saves still load. */
     var oldSortCleared = !!(saved && saved.oldSort);
-    var labels = [];
-    var roles;
-    if (saved && !oldSortCleared) {
-      saved.labels.forEach(function (b, i) {
-        labels.push({ id: i + 1, x: b.x, y: b.y, w: b.w, h: b.h, group: b.group });
-      });
-      roles = saved.roles.slice();
-      if (labels.length) roles = Sort.applyLabels(roles, cols, rows, labels);
-    } else {
-      roles = auto.roles.slice();
-    }
+    var roles = (saved && !oldSortCleared && saved.roles) ? saved.roles.slice() : defaultRoles(count);
 
     var crossNotice = saved && saved.crossNotice ? saved.crossNotice : "";
     state.sort = {
@@ -506,11 +425,11 @@
       ts: ts,
       cols: cols,
       rows: rows,
-      autoRoles: auto.roles.slice(),
-      autoDetails: auto.details,
+      autoRoles: roles.slice(),
+      autoDetails: null,
       roles: roles,
-      labels: labels,
-      nextBoxId: labels.length + 1,
+      labels: [],
+      nextBoxId: 1,
       selectedBoxId: null,
       pendingBox: null,
       selected: -1,
@@ -536,21 +455,22 @@
       saveSort();
     }
     labelDrag = null;
-    updateCrossUI();
-
-    sortSection.hidden = false;
+    removePreviewBox();
+    labelSheetCache.key = "";
+    pickerCache.key = "";
+    if (pickerTileSizeInput) {
+      pickerTileSizeInput.value = String(ts);
+      pickerTileSizeInput.classList.remove("is-invalid");
+    }
+    updatePickerSummary();
     labelSection.hidden = false;
-    labelToolBtn.setAttribute("aria-pressed", "true");
-    labelToolBtn.textContent = "Label tiles: on";
-    labelToolBtn.classList.remove("is-off");
     labelBoxesEl.classList.add("is-tool-on");
 
     if (crossNotice) setMessage(sortNote, crossNotice, "error");
-    else setMessage(sortNote, saved ? "Loaded your saved sort for this tileset." : "Sorted " + count + " tiles automatically.", saved ? "ok" : "");
+    else setMessage(sortNote, saved ? "Loaded your saved labels for this tileset." : "", saved ? "ok" : "");
     renderLabelSheet();
+    updateCrossUI();
     renderLabelBoxes();
-    renderLabelBar();
-    renderSortPanel();
   }
 
   function groupLabel(id) {
@@ -562,7 +482,7 @@
 
   /* ---------- Label tiles: sheet with grid, drag boxes, name them ---------- */
 
-  function renderLabelSheet() {
+  function renderLabelSheet(force) {
     if (!state.sheet || !state.sort) return;
     var sheetW = state.sheet.width, sheetH = state.sheet.height;
     var ts = state.sort.ts;
@@ -572,27 +492,45 @@
     if (zoom < 1) zoom = 1;
     if (zoom > 12) zoom = 12;
     var cw = sheetW * zoom, ch = sheetH * zoom;
+    var key = [state.sheetHash, ts, state.sort.cols, state.sort.rows, zoom, cw, ch].join(":");
+
+    // Step 46: draw the sheet and its grid once into a cached bitmap. Label
+    // chips and boxes are DOM layers, so a label change never redraws this.
+    if (!force && labelSheetCache.key === key && labelSheetCache.base) {
+      if (labelCanvas.width !== cw || labelCanvas.height !== ch) {
+        labelCanvas.width = cw;
+        labelCanvas.height = ch;
+        labelCanvas.getContext("2d").drawImage(labelSheetCache.base, 0, 0);
+      }
+      return;
+    }
+    var base = labelSheetCache.base || document.createElement("canvas");
+    labelSheetCache.base = base;
+    base.width = cw;
+    base.height = ch;
+    var bctx = base.getContext("2d");
+    bctx.imageSmoothingEnabled = false;
+    bctx.clearRect(0, 0, cw, ch);
+    bctx.drawImage(state.image, 0, 0, sheetW, sheetH, 0, 0, cw, ch);
+    var cols = state.sort.cols, rows = state.sort.rows;
+    var stepX = ts * zoom, stepY = ts * zoom;
+    bctx.fillStyle = "rgba(255,255,255,0.32)";
+    for (var c = 1; c < cols; c++) bctx.fillRect(Math.round(c * stepX), 0, 1, ch);
+    for (var r = 1; r < rows; r++) bctx.fillRect(0, Math.round(r * stepY), cw, 1);
+    bctx.fillStyle = "rgba(255,255,255,0.5)";
+    bctx.fillRect(0, 0, cw, 1);
+    bctx.fillRect(0, ch - 1, cw, 1);
+    bctx.fillRect(0, 0, 1, ch);
+    bctx.fillRect(cw - 1, 0, 1, ch);
 
     labelCanvas.width = cw;
     labelCanvas.height = ch;
     labelCanvas.style.width = cw <= availW ? cw + "px" : "100%";
-
     var ctx = labelCanvas.getContext("2d");
     ctx.imageSmoothingEnabled = false;
     ctx.clearRect(0, 0, cw, ch);
-    ctx.drawImage(state.image, 0, 0, sheetW, sheetH, 0, 0, cw, ch);
-
-    // Tile grid lines.
-    var cols = state.sort.cols, rows = state.sort.rows;
-    var stepX = ts * zoom, stepY = ts * zoom;
-    ctx.fillStyle = "rgba(255,255,255,0.32)";
-    for (var c = 1; c < cols; c++) ctx.fillRect(Math.round(c * stepX), 0, 1, ch);
-    for (var r = 1; r < rows; r++) ctx.fillRect(0, Math.round(r * stepY), cw, 1);
-    ctx.fillStyle = "rgba(255,255,255,0.5)";
-    ctx.fillRect(0, 0, cw, 1);
-    ctx.fillRect(0, ch - 1, cw, 1);
-    ctx.fillRect(0, 0, 1, ch);
-    ctx.fillRect(cw - 1, 0, 1, ch);
+    ctx.drawImage(base, 0, 0);
+    labelSheetCache.key = key;
   }
 
   function boxStyle(el, box) {
@@ -606,30 +544,7 @@
   function renderLabelBoxes() {
     if (!state.sort) return;
     labelBoxesEl.innerHTML = "";
-
-    state.sort.labels.forEach(function (box) {
-      var div = document.createElement("div");
-      div.className = "label-box" + (state.sort.selectedBoxId === box.id ? " is-selected" : "");
-      div.setAttribute("data-id", String(box.id));
-      div.setAttribute("data-group", box.group);
-      boxStyle(div, box);
-      var tag = document.createElement("span");
-      tag.className = "label-tag";
-      tag.textContent = groupLabel(box.group);
-      div.appendChild(tag);
-      labelBoxesEl.appendChild(div);
-    });
-
-    if (state.sort.pendingBox) {
-      var pd = document.createElement("div");
-      pd.className = "label-box is-pending";
-      boxStyle(pd, state.sort.pendingBox);
-      var pt = document.createElement("span");
-      pt.className = "label-tag";
-      pt.textContent = "New box";
-      pd.appendChild(pt);
-      labelBoxesEl.appendChild(pd);
-    }
+    previewBoxEl = null;
 
     if (state.sort.cross) {
       var crossBox = state.sort.cross;
@@ -695,77 +610,281 @@
       cell.appendChild(chip);
       labelBoxesEl.appendChild(cell);
     });
-
-    if (labelDrag && labelDrag.moved && labelDrag.box) {
-      var dd = document.createElement("div");
-      dd.className = "label-box is-preview" + (labelDrag.crossMode ? " is-cross" : "");
-      boxStyle(dd, labelDrag.box);
-      labelBoxesEl.appendChild(dd);
-    }
-    renderTilePicker();
   }
 
-  /* Step 45: small thumbnails of every sheet tile, so a tile off screen can
-   * still be labelled by hand with the same menu. */
-  function renderTilePicker() {
-    if (!tilePickerEl) return;
-    tilePickerEl.innerHTML = "";
-    if (!state.sort || !state.sheet || !state.sheet.data) return;
+  /* Step 46: the picker is the full sheet grid in its original layout. One
+   * cached canvas holds the sheet tiles. A second canvas holds the labels, so
+   * a label change never moves or redraws a tile. */
+  var tilePickerEl = document.getElementById("tile-picker");
+  var tilePickerGridEl = document.getElementById("tile-picker-grid");
+  var tilePickerCanvas = document.getElementById("tile-picker-canvas");
+  var pickerLabelsCanvas = document.getElementById("tile-picker-labels");
+  var pickerCache = { key: "", cell: 0, cols: 0, rows: 0, labels: {} };
+  var pickerHoverEvent = null;
+  var pickerHoverRaf = 0;
+
+  function pickerCellSize(cols) {
+    var avail = (tilePickerEl ? tilePickerEl.clientWidth : 900) - 16;
+    if (avail < 64) avail = 880;
+    var cell = Math.floor(avail / cols);
+    if (cell < 16) cell = 16;
+    if (cell > 32) cell = 32;
+    return cell;
+  }
+
+  function pickerKey(cols, rows, cell) {
+    return [state.sheetHash, state.tileSize, cols, rows, cell, state.sheet.width, state.sheet.height].join(":");
+  }
+
+  /* Draw the cached tile grid, then the label layer in one pass. */
+  function renderTilePicker(force, skipLabels) {
+    if (!tilePickerEl || !tilePickerGridEl || !tilePickerCanvas || !pickerLabelsCanvas) return;
+    if (!state.sort || !state.sheet || !state.image) return;
     var cols = state.sort.cols, rows = state.sort.rows, ts = state.sort.ts;
-    var manualMap = state.sort.crossLabels || {};
+    var cell = pickerCellSize(cols);
+    var key = pickerKey(cols, rows, cell);
+    if (force || pickerCache.key !== key) {
+      pickerCache.key = key;
+      pickerCache.cell = cell;
+      pickerCache.cols = cols;
+      pickerCache.rows = rows;
+      var w = cols * cell, h = rows * cell;
+      tilePickerCanvas.width = w;
+      tilePickerCanvas.height = h;
+      pickerLabelsCanvas.width = w;
+      pickerLabelsCanvas.height = h;
+      var cssW = w + "px", cssH = h + "px";
+      tilePickerCanvas.style.width = cssW;
+      tilePickerCanvas.style.height = cssH;
+      pickerLabelsCanvas.style.width = cssW;
+      pickerLabelsCanvas.style.height = cssH;
+      tilePickerGridEl.style.width = cssW;
+      tilePickerGridEl.style.height = cssH;
+      var ctx = tilePickerCanvas.getContext("2d");
+      ctx.imageSmoothingEnabled = false;
+      ctx.clearRect(0, 0, w, h);
+      /* One scaled copy of the sheet keeps every column and row in place. */
+      ctx.drawImage(state.image, 0, 0, cols * ts, rows * ts, 0, 0, w, h);
+      ctx.fillStyle = "rgba(255,255,255,0.12)";
+      for (var c = 1; c < cols; c++) ctx.fillRect(Math.round(c * cell), 0, 1, h);
+      for (var r = 1; r < rows; r++) ctx.fillRect(0, Math.round(r * cell), w, 1);
+      tilePickerEl.setAttribute("data-cols", String(cols));
+      tilePickerEl.setAttribute("data-rows", String(rows));
+      tilePickerEl.setAttribute("data-tile-size", String(ts));
+      tilePickerEl.setAttribute("data-cell", String(cell));
+    }
+    if (skipLabels) return;
+    renderPickerLabels();
+  }
+
+  function pickerLabelMap() {
+    var out = {};
     var res = state.sort.cross ? currentCross() : manualLabelsCross();
-    var sheetW = state.sheet.width, sdata = state.sheet.data;
-    for (var pi = 0; pi < cols * rows; pi++) {
-      var px = pi % cols, py = Math.floor(pi / cols);
-      var btn = document.createElement("button");
-      btn.type = "button";
-      btn.className = "picker-cell";
-      btn.setAttribute("data-index", String(pi));
-      var thumb = document.createElement("canvas");
-      thumb.width = ts; thumb.height = ts;
-      var tctx = thumb.getContext("2d");
-      var timg = tctx.createImageData(ts, ts);
-      for (var yy = 0; yy < ts; yy++) {
-        for (var xx = 0; xx < ts; xx++) {
-          var si = ((py * ts + yy) * sheetW + px * ts + xx) * 4;
-          var di = (yy * ts + xx) * 4;
-          timg.data[di] = sdata[si]; timg.data[di + 1] = sdata[si + 1]; timg.data[di + 2] = sdata[si + 2]; timg.data[di + 3] = sdata[si + 3];
+    if (res && res.cells) {
+      for (var k in res.cells) {
+        if (!Object.prototype.hasOwnProperty.call(res.cells, k)) continue;
+        var c = res.cells[k];
+        if (c && c.label) {
+          out[k] = {
+            text: c.label + (c.uncertain && !c.manual ? "?" : ""),
+            manual: !!c.manual,
+            uncertain: !!(c.uncertain && !c.manual),
+            ignore: false
+          };
         }
       }
-      tctx.putImageData(timg, 0, 0);
-      btn.appendChild(thumb);
-      var cur = manualMap[String(pi)];
-      var info = res && res.cells ? res.cells[pi] : null;
-      var badgeTxt = "";
-      if (cur === "drop") badgeTxt = "Ignore";
-      else if (cur) badgeTxt = cur;
-      else if (info && info.label) badgeTxt = info.label + (info.uncertain && !info.manual ? "?" : "");
-      if (badgeTxt) {
-        var badge = document.createElement("span");
-        badge.className = "picker-label" + (cur ? " is-manual" : (info && info.uncertain && !info.manual ? " is-uncertain" : ""));
-        badge.textContent = badgeTxt;
-        btn.appendChild(badge);
-      } else {
-        var idxTag = document.createElement("span");
-        idxTag.className = "picker-idx";
-        idxTag.textContent = String(pi);
-        btn.appendChild(idxTag);
-      }
-      btn.title = "Tile " + pi + " (col " + px + ", row " + py + "): " + (badgeTxt || "no label") + ". Click or right-click to set its label by hand.";
-      btn.setAttribute("aria-label", btn.title);
-      (function (tileIndex) {
-        btn.addEventListener("click", function (ev) {
-          ev.preventDefault(); ev.stopPropagation();
-          openCrossMenu(tileIndex, ev.clientX, ev.clientY);
-        });
-        btn.addEventListener("contextmenu", function (ev) {
-          ev.preventDefault(); ev.stopPropagation();
-          openCrossMenu(tileIndex, ev.clientX, ev.clientY);
-        });
-      })(pi);
-      tilePickerEl.appendChild(btn);
+    }
+    var manual = state.sort.crossLabels || {};
+    var keys = Object.keys(manual);
+    for (var i = 0; i < keys.length; i++) {
+      var mk = keys[i], lab = manual[mk];
+      out[mk] = { text: lab === "drop" ? "Ignore" : lab, manual: true, uncertain: false, ignore: lab === "drop" };
+    }
+    return out;
+  }
+
+  function fitPickerText(ctx, text, maxW) {
+    if (ctx.measureText(text).width <= maxW) return text;
+    var t = text;
+    while (t.length > 1 && ctx.measureText(t + "…").width > maxW) t = t.slice(0, -1);
+    return t + "…";
+  }
+
+  function drawPickerBadge(ctx, idx, info, cell, cols) {
+    if (!info) return;
+    var x = (idx % cols) * cell, y = Math.floor(idx / cols) * cell;
+    var fontPx = cell >= 28 ? 10 : cell >= 20 ? 9 : 8;
+    ctx.font = "700 " + fontPx + "px system-ui, -apple-system, Segoe UI, Arial, sans-serif";
+    ctx.textAlign = "center";
+    ctx.textBaseline = "middle";
+    var pad = cell >= 24 ? 2 : 1;
+    var bh = Math.min(cell - 2, Math.max(10, Math.round(cell * 0.62)));
+    var by = y + cell - bh - (cell >= 24 ? 2 : 1);
+    var bx = x + pad, bw = cell - pad * 2;
+    if (info.manual) ctx.fillStyle = info.ignore ? "#6b7280" : "#ffd166";
+    else if (info.uncertain) ctx.fillStyle = "#3a2a12";
+    else ctx.fillStyle = "rgba(16,18,23,0.88)";
+    ctx.fillRect(bx, by, bw, bh);
+    if (info.uncertain) {
+      ctx.strokeStyle = "#ffb347";
+      ctx.lineWidth = 1;
+      ctx.strokeRect(bx + 0.5, by + 0.5, Math.max(1, bw - 1), Math.max(1, bh - 1));
+    }
+    ctx.fillStyle = info.manual ? "#101217" : info.uncertain ? "#ffb347" : "#9ee6b0";
+    ctx.save();
+    ctx.beginPath();
+    ctx.rect(bx, by, bw, bh);
+    ctx.clip();
+    ctx.fillText(fitPickerText(ctx, info.text, Math.max(4, bw - 2)), x + cell / 2, by + bh / 2 + 0.5);
+    ctx.restore();
+  }
+
+  /* Full label pass: clear once, then draw every label in one loop. */
+  function renderPickerLabels() {
+    if (!pickerLabelsCanvas || !pickerCache.cell || !state.sort) return;
+    var cell = pickerCache.cell, cols = pickerCache.cols, rows = pickerCache.rows;
+    var w = cols * cell, h = rows * cell;
+    var ctx = pickerLabelsCanvas.getContext("2d");
+    ctx.clearRect(0, 0, w, h);
+    var labels = pickerLabelMap();
+    pickerCache.labels = labels;
+    var keys = Object.keys(labels);
+    for (var i = 0; i < keys.length; i++) {
+      var idx = Number(keys[i]);
+      if (!isFinite(idx) || idx < 0 || idx >= cols * rows) continue;
+      drawPickerBadge(ctx, idx, labels[keys[i]], cell, cols);
     }
   }
+
+  /* Changed-cell redraw: clear and redraw only one picker tile label. */
+  function renderPickerCell(idx) {
+    if (!pickerLabelsCanvas || !pickerCache.cell || !state.sort) return;
+    var cols = pickerCache.cols, rows = pickerCache.rows, cell = pickerCache.cell;
+    if (!isFinite(idx) || idx < 0 || idx >= cols * rows) return;
+    var labels = pickerLabelMap();
+    pickerCache.labels = labels;
+    var x = (idx % cols) * cell, y = Math.floor(idx / cols) * cell;
+    var ctx = pickerLabelsCanvas.getContext("2d");
+    ctx.clearRect(x, y, cell, cell);
+    var info = labels[String(idx)];
+    if (info) drawPickerBadge(ctx, idx, info, cell, cols);
+  }
+
+  function pickerIdxAt(clientX, clientY) {
+    if (!tilePickerCanvas || !state.sort || !pickerCache.cell) return -1;
+    var r = tilePickerCanvas.getBoundingClientRect();
+    if (!r.width || !r.height) return -1;
+    var cols = pickerCache.cols, rows = pickerCache.rows;
+    var px = (clientX - r.left) / r.width * cols;
+    var py = (clientY - r.top) / r.height * rows;
+    if (px < 0 || py < 0 || px >= cols || py >= rows) return -1;
+    return Math.floor(py) * cols + Math.floor(px);
+  }
+
+  function pickerTileText(idx) {
+    if (!state.sort) return "";
+    var cols = state.sort.cols, rows = state.sort.rows;
+    if (!isFinite(idx) || idx < 0 || idx >= cols * rows) return "";
+    var info = (pickerCache.labels || {})[String(idx)];
+    var cur = state.sort.crossLabels ? state.sort.crossLabels[String(idx)] : undefined;
+    var txt = "no label";
+    if (cur === "drop") txt = "Ignore (set by hand)";
+    else if (cur) txt = cur + " (set by hand)";
+    else if (info) txt = info.text + (info.uncertain ? " (check this label by hand)" : " (from sheet)");
+    return "Tile " + idx + " (col " + (idx % cols) + ", row " + Math.floor(idx / cols) + "): " + txt + ". Click or right-click to set its label.";
+  }
+
+  function updatePickerHover() {
+    pickerHoverRaf = 0;
+    var ev = pickerHoverEvent;
+    pickerHoverEvent = null;
+    if (!ev || !tilePickerCanvas) return;
+    var idx = pickerIdxAt(ev.clientX, ev.clientY);
+    if (idx < 0) return;
+    var txt = pickerTileText(idx);
+    if (pickerStatusEl) pickerStatusEl.textContent = txt;
+    tilePickerCanvas.title = txt;
+  }
+
+  if (tilePickerCanvas) {
+    tilePickerCanvas.addEventListener("click", function (e) {
+      var idx = pickerIdxAt(e.clientX, e.clientY);
+      if (idx < 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      openCrossMenu(idx, e.clientX, e.clientY);
+    });
+    tilePickerCanvas.addEventListener("contextmenu", function (e) {
+      var idx = pickerIdxAt(e.clientX, e.clientY);
+      if (idx < 0) return;
+      e.preventDefault();
+      e.stopPropagation();
+      openCrossMenu(idx, e.clientX, e.clientY);
+    });
+    tilePickerCanvas.addEventListener("pointermove", function (e) {
+      pickerHoverEvent = { clientX: e.clientX, clientY: e.clientY };
+      if (pickerHoverRaf) return;
+      pickerHoverRaf = requestAnimationFrame(updatePickerHover);
+    });
+    tilePickerCanvas.addEventListener("pointerleave", function () {
+      pickerHoverEvent = null;
+      if (pickerStatusEl) pickerStatusEl.textContent = "Point at a tile to see its column, row, and label.";
+      tilePickerCanvas.removeAttribute("title");
+    });
+  }
+
+  function applyPickerTileSize(raw) {
+    if (!state.image || !state.sheet) return;
+    var txt = String(raw == null ? "" : raw).trim();
+    var v = Number(txt);
+    var maxS = Math.min(state.sheet.width, state.sheet.height);
+    var ok = txt !== "" && isFinite(v) && v === Math.floor(v) && v >= 1 && v <= maxS;
+    if (pickerTileSizeInput) pickerTileSizeInput.classList.toggle("is-invalid", !ok);
+    if (!ok) {
+      setMessage(sortNote, "Tile size must be a whole number from 1 to " + maxS + " px.", "error");
+      return;
+    }
+    if (v === state.tileSize && state.sort && state.sort.ts === v) {
+      if (pickerTileSizeInput) pickerTileSizeInput.value = String(v);
+      return;
+    }
+    closeCrossMenu();
+    state.tileSize = v;
+    state.tileProfiles = null;
+    renderResult(v);
+    renderMaps();
+    setMessage(sortNote, "Tile size set to " + v + " px. Grid: " + state.cols + " x " + state.rows + " tiles.", "ok");
+  }
+  if (pickerTileSizeInput) {
+    pickerTileSizeInput.addEventListener("change", function () { applyPickerTileSize(pickerTileSizeInput.value); });
+    pickerTileSizeInput.addEventListener("keydown", function (e) {
+      if (e.key === "Enter") { e.preventDefault(); applyPickerTileSize(pickerTileSizeInput.value); }
+    });
+    pickerTileSizeInput.addEventListener("blur", function () {
+      if (pickerTileSizeInput.classList.contains("is-invalid")) {
+        pickerTileSizeInput.value = String(state.tileSize || 32);
+        pickerTileSizeInput.classList.remove("is-invalid");
+      }
+    });
+  }
+
+  function clearAllHandLabels() {
+    if (!state.sort) return;
+    closeCrossMenu();
+    var n = Object.keys(state.sort.crossLabels || {}).length;
+    if (!n) {
+      setMessage(sortNote, "No hand labels to clear.", "");
+      return;
+    }
+    state.sort.crossLabels = {};
+    if (state.sort.cross) refreshStoredCross();
+    saveSort();
+    updateCrossUI();
+    renderLabelBoxes();
+    renderMaps();
+    setMessage(sortNote, "Cleared " + n + " hand label" + (n === 1 ? "" : "s") + ".", "ok");
+  }
+  if (pickerClearLabelsBtn) pickerClearLabelsBtn.addEventListener("click", clearAllHandLabels);
 
   function cellFromEvent(e) {
     var rect = labelBoxesEl.getBoundingClientRect();
@@ -791,29 +910,46 @@
     if (!state.sort) return;
     if (e.target && e.target.closest && e.target.closest(".cross-cell")) return;
     if (e.pointerType === "mouse" && e.button !== 0) return;
-    var el = e.target && e.target.closest ? e.target.closest(".label-box") : null;
-    var boxId = el && el.hasAttribute("data-id") ? Number(el.getAttribute("data-id")) : null;
     labelDrag = {
       startX: e.clientX,
       startY: e.clientY,
       startCell: cellFromEvent(e),
       box: null,
       moved: false,
-      boxId: boxId,
       crossMode: !!(state.sort.crossMode)
     };
     try { labelBoxesEl.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
     e.preventDefault();
   });
 
+  function removePreviewBox() {
+    if (previewRaf) { cancelAnimationFrame(previewRaf); previewRaf = 0; }
+    if (previewBoxEl && previewBoxEl.parentNode) previewBoxEl.parentNode.removeChild(previewBoxEl);
+    previewBoxEl = null;
+  }
+
+  function updatePreviewBox() {
+    previewRaf = 0;
+    if (!labelDrag || !labelDrag.crossMode || !labelDrag.moved || !labelDrag.box || !state.sort) return;
+    if (!previewBoxEl) {
+      var cols = state.sort.cols;
+      if (!cols) return;
+      previewBoxEl = document.createElement("div");
+      previewBoxEl.className = "label-box is-preview is-cross";
+      labelBoxesEl.appendChild(previewBoxEl);
+    }
+    boxStyle(previewBoxEl, labelDrag.box);
+  }
+
+  /* Step 46: pointer moves only update one box element, once per frame. */
   labelBoxesEl.addEventListener("pointermove", function (e) {
     if (!labelDrag || !state.sort) return;
     var dx = e.clientX - labelDrag.startX;
     var dy = e.clientY - labelDrag.startY;
     if (!labelDrag.moved && dx * dx + dy * dy > 30) labelDrag.moved = true;
-    if (labelDrag.moved && state.sort.toolOn) {
+    if (labelDrag.moved && labelDrag.crossMode) {
       labelDrag.box = cellsToBox(labelDrag.startCell, cellFromEvent(e));
-      renderLabelBoxes();
+      if (!previewRaf) previewRaf = requestAnimationFrame(updatePreviewBox);
     }
   });
 
@@ -821,6 +957,7 @@
     if (!labelDrag || !state.sort) return;
     var d = labelDrag;
     labelDrag = null;
+    removePreviewBox();
     if (d.crossMode) {
       var cbox = d.moved && d.box ? d.box : { x: d.startCell.cx, y: d.startCell.cy, w: 1, h: 1 };
       state.sort.cross = { v: CROSS_VERSION, x: cbox.x, y: cbox.y, w: cbox.w, h: cbox.h, ground: null, patch: null, mid: null, tiles: {}, byLabel: {} };
@@ -838,29 +975,18 @@
       else setMessage(sortNote, "Edge ring box set and saved.", "ok");
       return;
     }
-    if (d.moved && state.sort.toolOn && d.box) {
-      state.sort.pendingBox = d.box;
-      state.sort.selectedBoxId = null;
-    } else if (d.boxId !== null) {
-      state.sort.selectedBoxId = state.sort.selectedBoxId === d.boxId ? null : d.boxId;
-      state.sort.pendingBox = null;
-    } else {
-      state.sort.selectedBoxId = null;
-      state.sort.pendingBox = null;
-      /* Step 45: a click on any sheet tile opens the hand label menu. */
-      if (e && d.startCell && !d.moved) {
-        var clickIdx = d.startCell.cy * state.sort.cols + d.startCell.cx;
-        openCrossMenu(clickIdx, e.clientX, e.clientY);
-      }
+    /* Step 45: a click on any sheet tile opens the hand label menu. Step 46:
+     * a drag outside the Edge ring tool does nothing (the tile sorter is gone). */
+    if (e && d.startCell && !d.moved) {
+      var clickIdx = d.startCell.cy * state.sort.cols + d.startCell.cx;
+      openCrossMenu(clickIdx, e.clientX, e.clientY);
     }
-    renderLabelBoxes();
-    renderLabelBar();
   }
 
   labelBoxesEl.addEventListener("pointerup", function (e) { endLabelDrag(e); });
   labelBoxesEl.addEventListener("pointercancel", function () {
     labelDrag = null;
-    renderLabelBoxes();
+    removePreviewBox();
   });
   labelBoxesEl.addEventListener("click", function (e) {
     var cellEl = e.target && e.target.closest ? e.target.closest(".cross-cell") : null;
@@ -884,135 +1010,6 @@
     openCrossMenu(idx, e.clientX, e.clientY);
   });
 
-  function findLabel(id) {
-    if (!state.sort) return null;
-    for (var i = 0; i < state.sort.labels.length; i++) {
-      if (state.sort.labels[i].id === id) return state.sort.labels[i];
-    }
-    return null;
-  }
-
-  function renderLabelBar() {
-    labelBar.innerHTML = "";
-    if (!state.sort) { labelBar.hidden = true; return; }
-    var pending = state.sort.pendingBox;
-    var sel = state.sort.selectedBoxId !== null ? findLabel(state.sort.selectedBoxId) : null;
-    if (!pending && !sel) {
-      labelBar.hidden = true;
-      return;
-    }
-    labelBar.hidden = false;
-
-    var label = document.createElement("span");
-    label.className = "move-label";
-    labelBar.appendChild(label);
-
-    if (pending) {
-      label.textContent = "Name this box (" + pending.w + " x " + pending.h + " tiles):";
-      Sort.GROUPS.forEach(function (group) {
-        var b = document.createElement("button");
-        b.type = "button";
-        b.className = "btn-move";
-        b.textContent = group.label;
-        b.setAttribute("data-label-group", group.id);
-        b.addEventListener("click", function () { addLabel(pending, group.id); });
-        labelBar.appendChild(b);
-      });
-      var cancel = document.createElement("button");
-      cancel.type = "button";
-      cancel.className = "btn-move btn-cancel";
-      cancel.textContent = "Cancel";
-      cancel.addEventListener("click", function () {
-        state.sort.pendingBox = null;
-        renderLabelBoxes();
-        renderLabelBar();
-      });
-      labelBar.appendChild(cancel);
-      return;
-    }
-
-    label.textContent = "Box: " + groupLabel(sel.group) + " (" + sel.w + " x " + sel.h + " tiles). Rename or delete:";
-    Sort.GROUPS.forEach(function (group) {
-      var b = document.createElement("button");
-      b.type = "button";
-      b.className = "btn-move";
-      b.textContent = group.label;
-      b.setAttribute("data-label-group", group.id);
-      if (group.id === sel.group) b.disabled = true;
-      b.addEventListener("click", function () { renameLabel(sel.id, group.id); });
-      labelBar.appendChild(b);
-    });
-    var del = document.createElement("button");
-    del.type = "button";
-    del.className = "btn-move btn-delete";
-    del.textContent = "Delete box";
-    del.setAttribute("data-action", "delete");
-    del.addEventListener("click", function () { deleteLabel(sel.id); });
-    labelBar.appendChild(del);
-    var cancel2 = document.createElement("button");
-    cancel2.type = "button";
-    cancel2.className = "btn-move btn-cancel";
-    cancel2.textContent = "Cancel";
-    cancel2.addEventListener("click", function () {
-      state.sort.selectedBoxId = null;
-      renderLabelBoxes();
-      renderLabelBar();
-    });
-    labelBar.appendChild(cancel2);
-  }
-
-  /* Rebuild roles from auto sort plus the labeled boxes, then save. */
-  function applyLabelsAndSave(noteText) {
-    state.sort.roles = Sort.applyLabels(state.sort.autoRoles.slice(), state.sort.cols, state.sort.rows, state.sort.labels);
-    saveSort();
-    state.sort.selected = -1;
-    var saved = saveSort();
-    setMessage(sortNote, noteText + (saved ? " Saved." : " This browser did not let PixelSmith save it."), saved ? "ok" : "error");
-    renderLabelBoxes();
-    renderLabelBar();
-    renderSortPanel();
-    renderMaps();
-  }
-
-  function addLabel(box, groupId) {
-    var b = { id: state.sort.nextBoxId++, x: box.x, y: box.y, w: box.w, h: box.h, group: groupId };
-    state.sort.labels.push(b);
-    state.sort.pendingBox = null;
-    state.sort.selectedBoxId = null;
-    var n = b.w * b.h;
-    applyLabelsAndSave("Labeled " + n + (n === 1 ? " tile" : " tiles") + " as " + groupLabel(groupId) + ".");
-  }
-
-  function renameLabel(id, groupId) {
-    var box = findLabel(id);
-    if (!box) return;
-    box.group = groupId;
-    applyLabelsAndSave("Renamed the box to " + groupLabel(groupId) + ".");
-  }
-
-  function deleteLabel(id) {
-    state.sort.labels = state.sort.labels.filter(function (b) { return b.id !== id; });
-    state.sort.selectedBoxId = null;
-    applyLabelsAndSave("Deleted the box. Those tiles are auto sorted again.");
-  }
-
-  labelToolBtn.addEventListener("click", function () {
-    if (!state.sort) return;
-    state.sort.toolOn = !state.sort.toolOn;
-    labelToolBtn.setAttribute("aria-pressed", String(state.sort.toolOn));
-    labelToolBtn.textContent = "Label tiles: " + (state.sort.toolOn ? "on" : "off");
-    labelToolBtn.classList.toggle("is-off", !state.sort.toolOn);
-    labelBoxesEl.classList.toggle("is-tool-on", state.sort.toolOn);
-    if (!state.sort.toolOn) {
-      state.sort.pendingBox = null;
-      state.sort.crossMode = false;
-      updateCrossUI();
-      labelDrag = null;
-      renderLabelBoxes();
-      renderLabelBar();
-    }
-  });
-
   /* ---------- Edge ring box (step 33) ---------- */
 
   var crossDrawBtn = document.getElementById("cross-draw");
@@ -1020,7 +1017,6 @@
   var crossResultEl = document.getElementById("cross-result");
   var crossTableEl = document.getElementById("cross-table");
   var mapCrossTableEl = document.getElementById("map-cross-table");
-  var tilePickerEl = document.getElementById("tile-picker");
   var CROSS_TABLE_ORDER = ["Fill", "Ground", "N", "NE", "E", "SE", "S", "SW", "W", "NW", "IN_NW", "IN_NE", "IN_SE", "IN_SW"];
 
   /* STEP 41: label -> sheet cell (col,row) table from the Edge ring result. */
@@ -1130,26 +1126,10 @@
     ctx.clearRect(0, 0, crossZoomCanvas.width, crossZoomCanvas.height);
     var sw = state.sheet.width, sh = state.sheet.height;
     var sx = cb.x * ts, sy = cb.y * ts;
-    var bw = cb.w * ts, bh = cb.h * ts;
-    var tmp = document.createElement("canvas");
-    tmp.width = bw; tmp.height = bh;
-    var tctx = tmp.getContext("2d");
-    var region = tctx.createImageData(bw, bh);
-    for (var y = 0; y < bh; y++) {
-      for (var x = 0; x < bw; x++) {
-        var px = sx + x, py = sy + y;
-        var di = (y * bw + x) * 4;
-        if (px < sw && py < sh) {
-          var si = (py * sw + px) * 4;
-          region.data[di] = state.sheet.data[si];
-          region.data[di + 1] = state.sheet.data[si + 1];
-          region.data[di + 2] = state.sheet.data[si + 2];
-          region.data[di + 3] = state.sheet.data[si + 3];
-        }
-      }
+    var bw = Math.min(cb.w * ts, sw - sx), bh = Math.min(cb.h * ts, sh - sy);
+    if (bw > 0 && bh > 0) {
+      ctx.drawImage(state.image, sx, sy, bw, bh, 0, 0, bw * cell, bh * cell);
     }
-    tctx.putImageData(region, 0, 0);
-    ctx.drawImage(tmp, 0, 0, bw, bh, 0, 0, crossZoomCanvas.width, crossZoomCanvas.height);
     crossZoomGrid.innerHTML = "";
     crossZoomGrid.style.gridTemplateColumns = "repeat(" + cb.w + ", " + cell + "px)";
     crossZoomGrid.style.gridTemplateRows = "repeat(" + cb.h + ", " + cell + "px)";
@@ -1193,7 +1173,7 @@
     });
   }
 
-  function updateCrossUI() {
+  function updateCrossUI(deltaIdx) {
     if (!state.sort) return;
     if (crossClearBtn) crossClearBtn.hidden = !state.sort.cross;
     if (crossDrawBtn) crossDrawBtn.setAttribute("aria-pressed", state.sort.crossMode ? "true" : "false");
@@ -1215,7 +1195,10 @@
     } else if (res && res.ok) crossResultEl.textContent = res.text + (/\.$/.test(res.text) ? "" : ".");
     else crossResultEl.textContent = res && res.error ? res.error : "Edge ring: no clean tiles read.";
     showCrossTable(res);
-    renderTilePicker();
+    /* One hand label with no box only changes its own picker cell. */
+    var delta = typeof deltaIdx === "number" && deltaIdx >= 0 && !state.sort.cross;
+    renderTilePicker(false, delta);
+    if (delta) renderPickerCell(deltaIdx);
   }
 
   if (crossDrawBtn) {
@@ -1223,11 +1206,6 @@
       if (!state.sort) return;
       state.sort.crossMode = !state.sort.crossMode;
       if (state.sort.crossMode) {
-        state.sort.toolOn = true;
-        labelToolBtn.setAttribute("aria-pressed", "true");
-        labelToolBtn.textContent = "Label tiles: on";
-        labelToolBtn.classList.remove("is-off");
-        labelBoxesEl.classList.add("is-tool-on");
         setMessage(sortNote, "Drag a box over the dirt ring around the grass patch on the sheet.", "ok");
       }
       updateCrossUI();
@@ -1265,7 +1243,7 @@
     else state.sort.crossLabels[String(idx)] = label;
     if (state.sort.cross) refreshStoredCross();
     saveSort();
-    updateCrossUI();
+    updateCrossUI(idx);
     renderLabelBoxes();
     renderMaps();
     if (label === null) setMessage(sortNote, "Tile " + idx + ": hand label cleared.", "ok");
@@ -1288,7 +1266,7 @@
     var curTxt;
     if (cur === "drop") curTxt = "Ignore (by hand)";
     else if (cur) curTxt = cur + " (by hand)";
-    else if (info && info.label) curTxt = info.label + (info.uncertain ? "?" : "") + (state.sort.cross && !info.manual ? " (from sheet)" : " (from sheet)");
+    else if (info && info.label) curTxt = info.label + (info.uncertain ? "?" : "") + (info.manual ? " (by hand)" : " (from sheet)");
     else curTxt = "no label";
     head.textContent = "Tile " + idx + " (col " + (idx % cols) + ", row " + Math.floor(idx / cols) + ") - " + curTxt;
     menu.appendChild(head);
@@ -1325,17 +1303,6 @@
   }, true);
   document.addEventListener("keydown", function (e) {
     if (e.key === "Escape") closeCrossMenu();
-  });
-
-  document.addEventListener("keydown", function (e) {
-    if (e.key !== "Escape" || !state.sort) return;
-    if (state.sort.pendingBox || state.sort.selectedBoxId !== null) {
-      state.sort.pendingBox = null;
-      state.sort.selectedBoxId = null;
-      labelDrag = null;
-      renderLabelBoxes();
-      renderLabelBar();
-    }
   });
 
   function renderSortPanel() {
@@ -1468,12 +1435,6 @@
     renderSortPanel();
     renderMaps();
   }
-
-  autoSortBtn.addEventListener("click", function () {
-    if (!state.sort || !state.sheet) return;
-    // Labels stay. Everything else is guessed again from the pixels.
-    applyLabelsAndSave("Auto sorted again. Labels kept.");
-  });
 
   /* ---------- Map controls ---------- */
 
@@ -1928,7 +1889,6 @@
     var pathGround = pathSelect.value === "grass" ? "grass" : "dirt";
     /* Step 45: with no box, hand-set labels alone can build the map. */
     var crossRes = state.sort.cross ? currentCross() : manualLabelsCross();
-    if (photoMode) updateCrossUI();
     showCrossTable(crossRes);
     var photoProfiles = null;
     if (photoMode) {
@@ -3279,6 +3239,8 @@
     resizeTimer = setTimeout(function () {
       layoutMaps();
       renderLabelSheet();
+      renderTilePicker();
+      renderLabelBoxes();
     }, 100);
   });
 })();

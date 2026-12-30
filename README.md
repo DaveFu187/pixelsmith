@@ -20,8 +20,9 @@ You can also drag `index.html` into a browser window.
 1. Click the **Map** tab.
 2. Drop a tileset `.png` on the drop box, or click the box and pick a file.
 3. PixelSmith finds the tile size and cuts the grid.
-4. Look at the tile count and the tiles in the grid.
-   If the tile size is wrong, pick another size in the **Tile size** list.
+4. The **Tile picker** below shows the whole sheet in its original column and row layout. The line above it gives the file name, image size, tile size and tile count.
+   If the tile size is wrong, type 16, 32, 64 or any other pixel size in the **Tile size (px)** box inside the Tile picker. The picker and the map use the new grid at once.
+   There is no separate tileset preview at the top of the tab and no tile sorter at the bottom. The picker replaces both.
 5. In the **Map** section, the map is at the top and the map controls sit below it:
    - **Seed**: type any text or number. The same seed makes the same map.
    - **Width** and **Height**: map size in tiles (8 to 200).
@@ -79,7 +80,7 @@ The photo map is a normal run map: brush, box select, rotate/flip, undo/redo and
 
 ### Edge ring
 
-In the **Label tiles** section, press **Draw Edge ring box**, then drag one box over the dirt ring around the grass patch at the top left of the tileset. The box is saved with the label boxes. PixelSmith splits the box into tiles using the tile size and drops tiles that are not clean (empty, mixed, or cut by the box edge). The centre of the box gives the patch colour, and the ring gives the ground colour.
+In the **Label tiles** section, press **Draw Edge ring box**, then drag one box over the dirt ring around the grass patch at the top left of the tileset. The box is saved with the labels. PixelSmith splits the box into tiles using the tile size and drops tiles that are not clean (empty, mixed, or cut by the box edge). The centre of the box gives the patch colour, and the ring gives the ground colour.
 
 The reader uses the numbered tile guide printed on the sheet. The guide is a 5 x 5 tile block in the middle of the sheet: light patch in the middle, dark blue ground around it, one number per tile. PixelSmith finds that block on the sheet and takes its shapes as the reference for each direction:
 
@@ -148,55 +149,41 @@ The zip holds three files:
 
 Tile ids: gid = sheet tile index + 1 (the sheet is counted left to right, top to bottom). A turned or flipped cell has the Tiled flip flags in the top bits of its gid (see **Box select, rotate and flip** above); the layer is still chosen by the plain tile index, so grass ground stays on **Ground** and path tiles stay on **Paths**. The layer names, map size, tile size, ground and path choices come from the current map. The map carries a `seed` property. Edits are in the exported file; undo history and sort labels are not.
 
-## Label tiles
+## Label tiles and the Tile picker
 
-Above the Sort tiles panel is the **Label tiles** section. It shows the whole tileset sheet with the tile grid on it.
+The **Label tiles** section has two parts: the **Edge ring** tools with the **Tile picker**, and below them the sheet view used to draw the Edge ring box.
 
-- The **Label tiles: on** button turns the drag tool on and off. It starts on.
-- Drag over the sheet to draw a box around a group of tiles.
-  A bar then asks **Name this box**. Pick one of the 7 groups.
-  The box shows its name as a tag on the sheet.
-- Click a box to select it. A bar shows the box name with buttons to rename it or **Delete box**.
-- Press **Escape** or **Cancel** to drop a pending or selected box.
+### Tile picker
 
-Tiles inside a labeled box take that name and are not guessed by the sorter.
-Tiles outside the boxes still go through the auto sorter.
-If two boxes overlap, tiles in the overlap take the name of the newer box.
+The Tile picker shows the whole sheet in its **original layout**: the same column count, the same row count and the same column and row order as the sheet image. Every sheet cell has its own place, including empty or transparent cells. It never repacks or reorders tiles when labels change or when the map is drawn.
 
-Labels are saved in the browser with the sort. They come back after a reload.
-**Auto sort again** keeps the labels and guesses again only for the tiles outside boxes.
+- The sheet tiles are drawn once on a cached canvas. Labels, chips and **?** badges are drawn on a second layer on top, so they never move a tile.
+- Click or right-click any picker tile to open the label menu: **Auto (sheet read)**, **Fill**, **Ground**, all compass labels, and **Ignore**.
+- The line under the picker shows the tile number, column, row and label for the tile under the mouse pointer.
+- **Clear hand labels** removes all hand-set labels for this tile size and grid, after the picker fills its window with the sheet grid again. The Edge ring box is kept. Use **Auto (sheet read)** in the menu to clear one tile only.
+- **Ignore** in the menu keeps that sheet tile out of the auto read. It shows as a grey chip on the picker and on the sheet.
+- Labels are saved in the browser for that tileset and tile size. They come back after a reload.
 
-## Sort tiles
+### Tile size inside the picker
 
-After a PNG loads, the **Sort tiles** section shows every tile in a group.
+The **Tile size (px)** box is in the Tile picker header. Type 16, 32, 64 or any whole number from 1 to the smaller image side. The value can be picked from the list or typed. The picker redraws its grid, the sheet grid redraws, and the map and label tables use the new tile size. Labels and the Edge ring box are saved separately for each tile size.
 
-- Ground types: **grass** and **dirt**.
-- Shapes: **fill**, **edge**, **corner** and **transparent**.
-- Groups: Grass fill, Grass edge, Grass corner, Dirt fill, Dirt edge, Dirt corner, Transparent.
+### Sheet view and hand labels
 
-Each group shows how many tiles it holds. Each tile has its number under it.
+The sheet view shows the whole tileset with the tile grid. Click or right-click any tile on the sheet to set its label by hand, with or without a box. Hand labels work alone: a map builds from them even when no Edge ring box is drawn.
 
-- Click a tile to pick it.
-- A bar shows **Move Tile N to:** with one button per group. Click a group to move the tile.
-- Click the tile again, or click **Cancel**, to drop the pick.
-- **Auto sort again** runs the sorter from scratch and replaces your changes.
+- **Draw Edge ring box**: press it, then drag one box on the sheet. **Clear box** removes the box and keeps every hand label.
+- A drag on the sheet outside the Edge ring tool does nothing. A plain click opens the label menu for that tile.
+- Labels show on the sheet: green chips come from the sheet read, yellow chips are set by hand, and orange **?** chips need a check. The box zoom under the picker shows the same chips for the tiles inside the box.
 
-Your sort is saved in the browser for that tileset (same pixels, same tile size).
-After a reload, the saved sort comes back.
+### Speed
 
-How the sorter guesses, in short:
+The sheet image is drawn once into a cached bitmap. During a box drag, pointer moves update only one preview box, at most once per frame. A single hand label change with no box redraws only that one picker cell; a full label pass draws all labels in one loop. The Tile picker uses two canvases (cached sheet tiles and labels), not one canvas per tile, so a 55 x 72 sheet with 3960 tiles loads and labels without rebuilding thousands of elements.
 
-- A tile that is almost all transparent goes to **Transparent**.
-- A dark frame around a tile (1 to 2 px) is removed first, so the frame is not read as an edge.
-- The main colour of each tile is found. If the mains colours form two far apart families, the greener one is grass and the other is dirt. If there is only one family, it is grass.
-- The outer band of the tile is then checked for the other ground:
-  - no other ground -> fill
-  - one side -> edge
-  - two sides that touch -> corner
-  - three or four sides -> corner
-  - a corner block only -> corner
+### What was removed in build 46
 
-The Map tab uses the sorted roles to draw the map.
+- The tileset preview at the top of the Map tab is gone. The Tile picker replaces it, and its header line shows the file name, image size, tile size and tile count.
+- The **Sort tiles** section at the bottom is gone. The old auto sorter no longer runs on load or on every change. Hand labels, **Clear hand labels** and **Ignore** live in the Tile picker.
 
 ## Sprite tab (manual part swap)
 
