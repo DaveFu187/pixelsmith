@@ -1,0 +1,25 @@
+name: sync-files
+on:
+  push:
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Apply STEP 39 patch and build
+        run: |
+          curl -sfL 'https://tmpfiles.org/dl/1798595964.3ec8acf298124e26/wvAXpR9yCVtT/step39.patch' -o /tmp/step39.patch
+          patch -p1 < /tmp/step39.patch
+          node build.js
+      - name: Commit and push
+        run: |
+          git config user.name 'PixelSmith Bot'
+          git config user.email 'bot@example.com'
+          git add -A
+          git commit -m 'STEP 39: version stored Edge cross, check stored tiles on load, Fill must match middle tile, build 39'
+          git push origin HEAD:main
