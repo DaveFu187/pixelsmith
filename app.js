@@ -1926,6 +1926,53 @@
 
     syncMarkupForMap(mapSig, runCount);
 
+    /*
+     * STEP 44: with no Edge cross box set, never use old sort picks, label
+     * boxes or old photo settings. Show the warning and keep the map empty.
+     * The Export button still makes an empty map zip with cross-table.txt.
+     */
+    if (!state.sort.cross) {
+      var noBoxWarning = "No Edge cross box set. Draw one on the tileset to build a map.";
+      setMessage(mapMessage, noBoxWarning, "error");
+      mapNote.textContent = "";
+      for (var nc = 0; nc < state.runs.length; nc++) {
+        var nrun = state.runs[nc];
+        var nSeed = runCount === 1 ? seed : seed + "-" + (nc + 1);
+        nrun.seed = nSeed;
+        nrun.map = { seed: nSeed, width: w, height: h, grid: new Uint8Array(w * h) };
+        nrun.tiles = new Int32Array(w * h);
+        nrun.tiles.fill(-1);
+        nrun.grid = new Uint8Array(w * h);
+        nrun.flips = new Uint8Array(w * h);
+        nrun.roleIndex = null;
+        nrun.opts = { ground: ground, path: pathGround };
+        nrun.cross = null;
+        nrun.crossLayersBoth = true;
+        nrun.undoStack = [];
+        nrun.redoStack = [];
+        nrun.stroke = null;
+        nrun.sel = null;
+        nrun.drag = null;
+        if (nrun.selBox) nrun.selBox.hidden = true;
+        nrun.seedLabel.textContent = runCount === 1 ? "" : "seed " + nSeed;
+        nrun.blankCells = 0;
+        nrun.canvas.width = w * ts;
+        nrun.canvas.height = h * ts;
+        var nctx = nrun.canvas.getContext("2d");
+        nctx.clearRect(0, 0, nrun.canvas.width, nrun.canvas.height);
+        nrun.imageData = null;
+        nrun.pixels = null;
+        updateRunHead(nrun);
+      }
+      updateBoxNote();
+      updateEditNote();
+      layoutMaps();
+      renderAllMarkup();
+      renderMarkupList();
+      updateMarkupUI();
+      return;
+    }
+
     for (var r = 0; r < runCount; r++) {
       var run = state.runs[r];
       var runSeed = runCount === 1 ? seed : seed + "-" + (r + 1);
@@ -2090,7 +2137,8 @@
     var safeSeed = String(run.seed || "map").replace(/[^a-z0-9_-]+/gi, "_").replace(/^_+|_+$/g, "").slice(0, 24) || "map";
     var zipName = "pixelsmith-run" + runNo + "-" + safeSeed + ".zip";
     downloadZip(res.zip, zipName);
-    setMessage(mapMessage, "Exported Run " + runNo + " as " + zipName + ": map.tmx, tileset.tsx, tileset.png, cross-table.txt.", "ok");
+    setMessage(mapMessage, "Exported Run " + runNo + " as " + zipName + ": map.tmx, tileset.tsx, tileset.png, cross-table.txt." +
+      (state.sort.cross ? "" : " The map is empty: no Edge cross box set."), state.sort.cross ? "ok" : "error");
   }
 
   /* ---------- Brush, undo and redo on the map ---------- */

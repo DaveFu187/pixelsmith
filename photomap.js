@@ -451,6 +451,11 @@
       notes.push("The Edge cross box does not match the loaded sheet grid, so no tiles are used. Draw the box again.");
       return { ok: false, tiles: tiles, grid: new Uint8Array(n), notes: notes };
     }
+    /* Step 44: name every missing label in the map note, not only the ones
+     * that map cells happen to need. */
+    if (cross.missing && cross.missing.length) {
+      notes.push("Edge cross box is missing: " + cross.missing.join(", ") + ".");
+    }
     var useBoth = layersBoth !== false;
     var outGrid = new Uint8Array(n);
     if (useBoth) for (var g = 0; g < n; g++) outGrid[g] = grid[g] === 1 ? 1 : 0;
@@ -1653,23 +1658,106 @@
       var c0 = Math.floor(ts * 0.3), cw = Math.max(1, ts - 2 * c0);
       return avgPixels(data, sheetW, px + c0, py + c0, cw, cw);
     }
-    /* Patch colour = centre of the middle tile in the box. */
+    var cy, cx;
+    var tileArea = ts * ts;
+    /* Find every fully opaque plain (one-colour) tile inside the box. */
+    var plainTiles = [];
+    for (cy = cy0; cy < cy1; cy++) for (cx = cx0; cx < cx1; cx++) {
+      var qpx = cx * ts, qpy = cy * ts;
+      if (!tileFullyOpaque(data, sheetW, qpx, qpy, ts)) continue;
+      var qAvg = avgPixels(data, sheetW, qpx, qpy, ts, ts);
+      if (!qAvg) continue;
+      var qNear = 0;
+      for (var qy = 0; qy < ts; qy++) {
+        for (var qx = 0; qx < ts; qx++) {
+          var qi = ((qpy + qy) * sheetW + qpx + qx) * 4;
+          if (rgbDist({ r: data[qi], g: data[qi + 1], b: data[qi + 2] }, qAvg) <= PLAIN_DIFF) qNear++;
+        }
+      }
+      if (qNear < tileArea * 0.82) continue;
+      plainTiles.push({ cx: cx, cy: cy, index: cy * totalCols + cx, avg: { r: qAvg.r, g: qAvg.g, b: qAvg.b } });
+    }
+
+    /*
+     * Step 44: patch reference colour. Small boxes (1 row or 1 column) may not
+     * have a plain Fill tile in the middle cell. Pick a manual Fill tile first,
+     * then a plain middle tile, then the plain tile nearest the middle sample,
+     * then the middle tile centre sample. An empty middle cell no longer
+     * rejects the whole box.
+     */
     var midX = (cx0 + cx1 - 1) >> 1, midY = (cy0 + cy1 - 1) >> 1;
     var midCentre = sampleCentre(midX, midY);
-    if (!midCentre) { res.error = "The middle of the Edge cross box is empty."; return res; }
-    var P = { r: midCentre.r, g: midCentre.g, b: midCentre.b };
+    var boxCx = (cx0 + cx1 - 1) / 2, boxCy = (cy0 + cy1 - 1) / 2;
+    var ref = null, refSource = "";
+    for (cy = cy0; cy < cy1 && !ref; cy++) for (cx = cx0; cx < cx1 && !ref; cx++) {
+      var mfidx = cy * totalCols + cx;
+      if (Object.prototype.hasOwnProperty.call(manual, String(mfidx)) && manual[String(mfidx)] === "Fill" &&
+          tileFullyOpaque(data, sheetW, cx * ts, cy * ts, ts)) {
+        var mfAvg = avgPixels(data, sheetW, cx * ts, cy * ts, ts, ts);
+        if (mfAvg) { ref = { cx: cx, cy: cy, index: mfidx, avg: { r: mfAvg.r, g: mfAvg.g, b: mfAvg.b } }; refSource = "manual"; }
+      }
+    }
+    if (!ref) {
+      for (var pt0 = 0; pt0 < plainTiles.length; pt0++) {
+        if (plainTiles[pt0].cx === midX && plainTiles[pt0].cy === midY) { ref = plainTiles[pt0]; refSource = "middle"; break; }
+      }
+    }
+    if (!ref && midCentre && plainTiles.length) {
+      var nearRef = null, nearRefD = 999;
+      for (var pt1 = 0; pt1 < plainTiles.length; pt1++) {
+        var rd = rgbDist(plainTiles[pt1].avg, midCentre);
+        if (rd < nearRefD) { nearRefD = rd; nearRef = plainTiles[pt1]; }
+      }
+      if (nearRef && nearRefD <= 45) { ref = nearRef; refSource = "nearest"; }
+    }
+    if (!ref && midCentre) {
+      ref = { cx: midX, cy: midY, index: null, synthetic: true, avg: { r: midCentre.r, g: midCentre.g, b: midCentre.b } };
+      refSource = "middle-centre";
+    }
+    if (!ref && plainTiles.length) {
+      var nearBox = null, nearBoxD = 999;
+      for (var pt2 = 0; pt2 < plainTiles.length; pt2++) {
+        var bd = Math.abs(plainTiles[pt2].cx - boxCx) + Math.abs(plainTiles[pt2].cy - boxCy);
+        if (bd < nearBoxD) { nearBoxD = bd; nearBox = plainTiles[pt2]; }
+      }
+      ref = nearBox; refSource = "plain";
+    }
+    if (!ref) {
+      /* No plain tile and an empty middle: use the most common opaque pixel colour. */
+      var dBins = {};
+      for (cy = cy0; cy < cy1; cy++) for (cx = cx0; cx < cx1; cx++) {
+        for (var dy = 0; dy < ts; dy++) for (var dx = 0; dx < ts; dx++) {
+          var di = ((cy * ts + dy) * sheetW + cx * ts + dx) * 4;
+          if (data[di + 3] < ALPHA_CUT) continue;
+          var dr = data[di], dg2 = data[di + 1], db = data[di + 2];
+          var dkey = ((dr >> 4) << 8) | ((dg2 >> 4) << 4) | (db >> 4);
+          var dbn = dBins[dkey] || (dBins[dkey] = { n: 0, r: 0, g: 0, b: 0 });
+          dbn.n++; dbn.r += dr; dbn.g += dg2; dbn.b += db;
+        }
+      }
+      var bestD = null;
+      for (var dbk in dBins) if (Object.prototype.hasOwnProperty.call(dBins, dbk)) {
+        if (!bestD || dBins[dbk].n > bestD.n) bestD = dBins[dbk];
+      }
+      if (!bestD) { res.error = "The Edge cross box has no pixels."; return res; }
+      ref = { cx: midX, cy: midY, index: null, synthetic: true, avg: { r: Math.round(bestD.r / bestD.n), g: Math.round(bestD.g / bestD.n), b: Math.round(bestD.b / bestD.n) } };
+      refSource = "dominant";
+    }
+    var P = { r: ref.avg.r, g: ref.avg.g, b: ref.avg.b };
     res.patch = P;
-    /* Average of the whole middle tile: every Fill tile must match it. */
-    var midAvg = avgPixels(data, sheetW, midX * ts, midY * ts, ts, ts);
-    res.mid = midAvg ? { r: midAvg.r, g: midAvg.g, b: midAvg.b } : null;
+    res.patchSource = refSource;
+    /* Every plain Fill tile must match this patch colour. */
+    var midAvg = { r: P.r, g: P.g, b: P.b };
+    res.mid = midAvg;
+
     /*
      * Ground colour (step 42): the plain colour outside the patch. First use a
      * tile set by hand as Ground. Then look for a fully opaque, single-colour
      * tile in the box that is not the patch colour. A rock rim only appears in
      * edge tiles, so it is not picked as the ground colour. The old border
-     * colour scan is only a last fallback when no plain tile exists.
+     * colour scan is only a last fallback when no plain tile exists. If the box
+     * has no second colour at all, the box still reads its Fill label.
      */
-    var cy, cx;
     var G = null, groundSource = "";
     for (cy = cy0; cy < cy1 && !G; cy++) for (cx = cx0; cx < cx1 && !G; cx++) {
       var midx = cy * totalCols + cx;
@@ -1683,26 +1771,15 @@
     }
     if (!G) {
       var plainBins = {};
-      var pArea = ts * ts;
-      for (cy = cy0; cy < cy1; cy++) for (cx = cx0; cx < cx1; cx++) {
-        var ppx = cx * ts, ppy = cy * ts;
-        if (!tileFullyOpaque(data, sheetW, ppx, ppy, ts)) continue;
-        var pAvg = avgPixels(data, sheetW, ppx, ppy, ts, ts);
-        if (!pAvg) continue;
+      for (var pt3 = 0; pt3 < plainTiles.length; pt3++) {
+        var ptile = plainTiles[pt3];
+        if (ref && ref.index !== null && ptile.index === ref.index) continue;
+        var pAvg = ptile.avg;
         if (rgbDist(pAvg, P) < 45) continue;
         if (pAvg.r >= 228 && pAvg.g >= 228 && pAvg.b >= 228) continue;
         var pMx = Math.max(pAvg.r, pAvg.g, pAvg.b), pMn = Math.min(pAvg.r, pAvg.g, pAvg.b);
         var pLum = 0.299 * pAvg.r + 0.587 * pAvg.g + 0.114 * pAvg.b;
         if (pLum < 70 && (pMx - pMn) < 35) continue;
-        var nearAvg = 0;
-        for (var uy = 0; uy < ts; uy++) {
-          for (var ux = 0; ux < ts; ux++) {
-            var ui = ((ppy + uy) * sheetW + ppx + ux) * 4;
-            var rc = rgbDist({ r: data[ui], g: data[ui + 1], b: data[ui + 2] }, pAvg);
-            if (rc <= PLAIN_DIFF) nearAvg++;
-          }
-        }
-        if (nearAvg < pArea * 0.82) continue;
         var pkey = ((pAvg.r >> 4) << 8) | ((pAvg.g >> 4) << 4) | (pAvg.b >> 4);
         var pb = plainBins[pkey] || (plainBins[pkey] = { n: 0, r: 0, g: 0, b: 0 });
         pb.n++; pb.r += pAvg.r; pb.g += pAvg.g; pb.b += pAvg.b;
@@ -1738,7 +1815,11 @@
         groundSource = "border";
       }
     }
-    if (!G) { res.error = "Could not find a second colour in the Edge cross box."; return res; }
+    if (!G) {
+      /* One-colour box: read Fill only and let the normal fallback handle the rest. */
+      G = { r: 255 - P.r, g: 255 - P.g, b: 255 - P.b };
+      groundSource = "none";
+    }
     res.ground = G;
     res.groundSource = groundSource;
 
@@ -1755,7 +1836,6 @@
     var cells = {};
     var autoBest = {};     /* label -> best clean auto tile */
     var manualList = [];   /* tiles set by hand, in sheet order */
-    var tileArea = ts * ts;
     for (cy = cy0; cy < cy1; cy++) {
       for (cx = cx0; cx < cx1; cx++) {
         var idx = cy * totalCols + cx;
@@ -1986,7 +2066,11 @@
       for (var bi = 0; bi < bkeys.length; bi++) {
         var lb = bkeys[bi], bidx = stored.byLabel[lb];
         if (CROSS_MANUAL_LABELS.indexOf(lb) === -1) return { ok: false, reason: "it stores an unknown label" };
-        if (!tiles[String(bidx)] || tiles[String(bidx)] !== lb) return { ok: false, reason: "the stored label list does not match its tiles" };
+        var storedCellLabel = tiles[String(bidx)];
+        /* Step 44: a small box with no plain Ground tile aliases Ground to its
+         * opaque Fill tile, and a box with no Fill tile aliases Fill to Ground. */
+        var aliasOk = (lb === "Ground" && storedCellLabel === "Fill") || (lb === "Fill" && storedCellLabel === "Ground");
+        if (!storedCellLabel || (storedCellLabel !== lb && !aliasOk)) return { ok: false, reason: "the stored label list does not match its tiles" };
       }
     }
     return { ok: true, reason: "" };
