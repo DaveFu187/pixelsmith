@@ -994,6 +994,165 @@ function runShadowField(cleanUp) {
     rRoles[noCrossNote.tiles[0]].indexOf("grass-") === 0 && rRoles[noCrossNote.tiles[3 * 7 + 3]].indexOf("dirt-") === 0);
 })();
 
+
+/* ---- 17. Guide based edge cross and hand-set labels (step 36). ---- */
+(function () {
+  var ts = 16;
+  var NAVY = [28, 42, 74], BEIGE = [232, 226, 214], WHITE = [250, 250, 250], INK = [16, 16, 16];
+  var GRASS = [92, 182, 72], DIRT = [152, 106, 62], FLOWER = [242, 222, 84], PEBBLE = [118, 84, 46], SHADE = [64, 132, 56];
+  var COLS = 14, ROWS = 13, GX = 8, GY = 7;
+  var w = COLS * ts, h = ROWS * ts;
+  var data = new Uint8ClampedArray(w * h * 4);
+  var cellLabel = [];
+  function setPx(x, y, c, a) {
+    var i = (y * w + x) * 4;
+    data[i] = c[0]; data[i + 1] = c[1]; data[i + 2] = c[2]; data[i + 3] = a === undefined ? 255 : a;
+  }
+  function shapeGround(label, x, y) {
+    var thick = 4, notch = 6;
+    if (label === "Ground") return true;
+    if (label === "Fill") return false;
+    if (label.indexOf("extra") === 0) {
+      if (label === "extra0") return x + y < 13;
+      if (label === "extra1") return (ts - 1 - x) + y < 13;
+      if (label === "extra2") return x + (ts - 1 - y) < 13;
+      return (ts - 1 - x) + (ts - 1 - y) < 13;
+    }
+    if (label.indexOf("IN_") === 0) {
+      var nm = label.slice(3);
+      var nx = nm === "NW" || nm === "SW" ? x < notch : x >= ts - notch;
+      var ny = nm === "NW" || nm === "NE" ? y < notch : y >= ts - notch;
+      return nx && ny;
+    }
+    if (label.indexOf("N") >= 0 && y < thick) return true;
+    if (label.indexOf("S") >= 0 && y >= ts - thick) return true;
+    if (label.indexOf("W") >= 0 && x < thick) return true;
+    if (label.indexOf("E") >= 0 && x >= ts - thick) return true;
+    return false;
+  }
+  /* Guide block: dark blue ground, light patch, white tile gaps and black digit marks. */
+  function drawGuideTile(tx, ty, name) {
+    for (var y = 0; y < ts; y++) {
+      for (var x = 0; x < ts; x++) {
+        var px = tx * ts + x, py = ty * ts + y;
+        if (!name) { setPx(px, py, WHITE); continue; }
+        if (x === 0 || y === 0 || x === ts - 1 || y === ts - 1) { setPx(px, py, WHITE); continue; }
+        var ground = shapeGround(name, x, y);
+        var col = ground ? NAVY : BEIGE;
+        if (x >= 5 && x <= 10 && y >= 6 && y <= 9 && ((x + y) % 2 === 0 || (y === 6 && x >= 6) || x === 8)) col = INK;
+        setPx(px, py, col);
+      }
+    }
+  }
+  /* Terrain tiles: grass patch, dirt ground; clean tiles match the guide shapes, noisy tile does not. */
+  function drawTerrainTile(tx, ty, label, noisy) {
+    var seed = tx * 7 + ty * 13;
+    for (var y = 0; y < ts; y++) {
+      for (var x = 0; x < ts; x++) {
+        var ground, col;
+        if (noisy) {
+          var wave = Math.round(1.4 * Math.sin(x * 1.1 + seed) + 0.9 * Math.cos(y * 1.3 + seed));
+          ground = false;
+          if (label === "Ground") ground = true;
+          else if (label === "Fill") ground = false;
+          else if (label.indexOf("N") >= 0 && y < 4 + wave) ground = true;
+          else if (label.indexOf("S") >= 0 && y >= ts - 4 + wave) ground = true;
+          else if (label.indexOf("W") >= 0 && x < 4 + wave) ground = true;
+          else if (label.indexOf("E") >= 0 && x >= ts - 4 + wave) ground = true;
+          col = ground ? DIRT : GRASS;
+          if ((x * 5 + y * 7 + seed) % 9 === 0) col = FLOWER;
+          else if ((x * 3 + y * 11 + seed) % 13 === 0) col = PEBBLE;
+        } else {
+          ground = shapeGround(label, x, y);
+          col = ground ? DIRT : GRASS;
+          if (!ground && (x * 3 + y * 5 + seed) % 23 === 0) col = SHADE;
+          else if (ground && (x * 7 + y * 3 + seed) % 19 === 0) col = PEBBLE;
+        }
+        setPx(tx * ts + x, ty * ts + y, col);
+      }
+    }
+  }
+  var boxLayout = [
+    ["Ground", "Ground", "Ground", "Ground", "Ground", "Ground", "Ground"],
+    ["Ground", "NW", "N", "N_noisy", "NE", "IN_NW", "Ground"],
+    ["Ground", "W", "Fill", "Fill", "E", "IN_NE", "Ground"],
+    ["Ground", "IN_SW", "Fill", "Fill", "SE", "extra0", "Ground"],
+    ["Ground", "SW", "Fill", "Fill", "S", "IN_SE", "Ground"],
+    ["Ground", "Fill", "Fill", "Fill", "Fill", "Fill", "Ground"],
+    ["Ground", "Ground", "Ground", "Ground", "Ground", "Ground", "Ground"]
+  ];
+  var at = {};
+  for (var by = 0; by < 7; by++) {
+    for (var bx = 0; bx < 7; bx++) {
+      var name = boxLayout[by][bx];
+      var pure = name === "N_noisy" ? "N" : name;
+      cellLabel[by * COLS + bx] = pure;
+      if (at[name === "N_noisy" ? "noisyN" : pure] === undefined) at[name === "N_noisy" ? "noisyN" : pure] = by * COLS + bx;
+      if (name === "extra0") at.extra = by * COLS + bx;
+      if (pure === "Fill") (at.fills = at.fills || []).push(by * COLS + bx);
+      drawTerrainTile(bx, by, pure, name === "N_noisy");
+    }
+  }
+  for (var gy = 0; gy < 5; gy++) {
+    for (var gx = 0; gx < 5; gx++) {
+      drawGuideTile(GX + gx, GY + gy, PhotoMap.CROSS_GUIDE_LAYOUT[gy][gx]);
+    }
+  }
+  var guideFound = PhotoMap.findGuide(data, w, h, ts);
+  check("findGuide finds the 5 x 5 guide block on the sheet", !!guideFound && guideFound.gx === GX && guideFound.gy === GY && guideFound.templates.length === 21);
+  var gNames = guideFound ? guideFound.templates.map(function (t) { return t.name; }) : [];
+  check("guide templates cover the 12 compass shapes and the extra diagonal pieces",
+    ["N", "NE", "E", "SE", "S", "SW", "W", "NW", "IN_NW", "IN_NE", "IN_SE", "IN_SW", "extra0", "extra1", "extra2", "extra3"].every(function (n) { return gNames.indexOf(n) >= 0; }));
+
+  var BOX = { x: 0, y: 0, w: 7 * ts, h: 7 * ts };
+  var cross = PhotoMap.readEdgeCross(data, w, h, ts, BOX);
+  check("guide cross reports the guide it used", cross.guide && cross.guide.found === true && cross.guide.x === GX && cross.guide.y === GY);
+  check("guide cross reads all 14 labels with the guide text",
+    cross.ok === true && cross.read === 14 &&
+    cross.text === "Edge cross: 14 tiles read (2 Fill, N, NE, E, SE, S, SW, W, NW, IN_NW, IN_NE, IN_SE, IN_SW)");
+  function labelOf(idx) { return cross.byLabel[idx]; }
+  var dirsOk = true, dirsBad = "";
+  ["N", "NE", "E", "SE", "S", "SW", "W", "NW", "IN_NW", "IN_NE", "IN_SE", "IN_SW", "Ground"].forEach(function (lb) {
+    if (cross.byLabel[lb] !== at[lb]) { dirsOk = false; dirsBad += lb + ":" + cross.byLabel[lb] + "!=" + at[lb] + " "; }
+  });
+  if (!(typeof cross.byLabel.Fill === "number" && cellLabel[cross.byLabel.Fill] === "Fill")) { dirsOk = false; dirsBad += "Fill "; }
+  check("each direction points at its own tile from the guide" + (dirsBad ? " (" + dirsBad + ")" : ""), dirsOk);
+  check("the clean N tile beats the noisy N tile and the noisy tile still shows N",
+    cross.byLabel.N === at.N && cross.cells[at.noisyN].label === "N" && cross.cells[at.N].manual === false);
+  check("extra diagonal tiles are dropped, not named",
+    cross.cells[at.extra].label === "" && Object.keys(cross.byLabel).every(function (k) { return cross.byLabel[k] !== at.extra; }));
+
+  /* Hand-set labels: correct one tile, allow a second tile with the same label. */
+  var manualOne = {};
+  manualOne[String(at.SW)] = "W";
+  var crossOne = PhotoMap.readEdgeCross(data, w, h, ts, BOX, { manual: manualOne });
+  check("a hand-set label overrides the tile and becomes the W tile",
+    crossOne.ok && crossOne.read === 13 && crossOne.cells[at.SW].label === "W" && crossOne.cells[at.SW].manual === true &&
+    crossOne.byLabel.W === at.SW && crossOne.cells[at.W].label === "W" && crossOne.cells[at.W].manual === false &&
+    crossOne.missing.indexOf("SW") >= 0 && crossOne.missing.indexOf("W") < 0);
+  var manualTwo = {};
+  manualTwo[String(at.fills[0])] = "N";
+  manualTwo[String(at.fills[1])] = "N";
+  var crossTwo = PhotoMap.readEdgeCross(data, w, h, ts, BOX, { manual: manualTwo });
+  check("two tiles can carry the same hand-set label N",
+    crossTwo.cells[at.fills[0]].label === "N" && crossTwo.cells[at.fills[1]].label === "N" && crossTwo.cells[at.fills[0]].manual && crossTwo.cells[at.fills[1]].manual &&
+    crossTwo.byLabel.N === at.fills[0] && crossTwo.read === 14 && crossTwo.text.indexOf("Missing") < 0);
+  var manualDrop = {};
+  manualDrop[String(at.N)] = "drop";
+  var crossDrop = PhotoMap.readEdgeCross(data, w, h, ts, BOX, { manual: manualDrop });
+  check("ignoring the clean N tile falls back to the noisy N tile",
+    crossDrop.cells[at.N].label === "" && crossDrop.cells[at.N].manual === true && crossDrop.byLabel.N === at.noisyN && crossDrop.read === 14);
+  var manualBad = {};
+  manualBad[String(at.N)] = "Bogus";
+  var crossBad = PhotoMap.readEdgeCross(data, w, h, ts, BOX, { manual: manualBad });
+  check("an unknown hand label is ignored and the sheet read stays", crossBad.byLabel.N === at.N && crossBad.cells[at.N].manual === false);
+  var manualFill = {};
+  manualFill[String(at.SW)] = "Fill";
+  var crossFill = PhotoMap.readEdgeCross(data, w, h, ts, BOX, { manual: manualFill });
+  check("a hand-set Fill tile is used as the Fill tile and its old label is named missing",
+    crossFill.byLabel.Fill === at.SW && crossFill.text.indexOf("2 Fill") >= 0 && crossFill.read === 13 && crossFill.missing.indexOf("SW") >= 0);
+})();
+
 if (fail) {
   console.log(fail + " check(s) failed.");
   process.exit(1);

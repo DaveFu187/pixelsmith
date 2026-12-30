@@ -225,8 +225,12 @@
             <button id="cross-draw" class="btn btn-small" type="button" aria-pressed="false">Draw Edge cross box</button>
             <button id="cross-clear" class="btn btn-small" type="button" hidden>Clear box</button>
           </div>
-          <p class="photo-help">Drag one box over the dirt ring around the grass patch at the top left of your tileset. Photo to map then reads the tiles inside the box and places them by compass label. Saved with the label boxes.</p>
-          <p class="tile-note" id="cross-result" title="Labels: Fill = plain ground, no edge. N, NE, E, SE, S, SW, W, NW = ground on that side or corner of the tile. IN_NW, IN_NE, IN_SE, IN_SW = a notch in the patch at that corner.">Edge cross: no box set.</p>
+          <p class="photo-help">Drag one box over the dirt ring around the grass patch at the top left of your tileset. Photo to map reads the tiles inside the box against the tile guide printed on the sheet and places them by compass label: the label names the side where the ground is. Click or right-click a tile in the box to set or fix its label by hand (green = read from the sheet, yellow = set by hand). Saved with the label boxes.</p>
+          <p class="tile-note" id="cross-result" title="Labels: Fill = plain ground, no edge. N, NE, E, SE, S, SW, W, NW = ground on that side or corner of the tile. IN_NW, IN_NE, IN_SE, IN_SW = a notch in the patch at that corner. Click or right-click a tile in the box to set its label by hand.">Edge cross: no box set.</p>
+          <div class="cross-zoom" id="cross-zoom" hidden>
+            <canvas id="cross-zoom-canvas"></canvas>
+            <div class="cross-zoom-grid" id="cross-zoom-grid"></div>
+          </div>
         </section>
         <div class="move-bar label-bar" id="label-bar" hidden></div>
         <div class="label-wrap" id="label-wrap">

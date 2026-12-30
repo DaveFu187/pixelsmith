@@ -81,14 +81,22 @@ The photo map is a normal run map: brush, box select, rotate/flip, undo/redo and
 
 In the **Label tiles** section, press **Draw Edge cross box**, then drag one box over the dirt ring around the grass patch at the top left of the tileset. The box is saved with the label boxes. PixelSmith splits the box into tiles using the tile size and drops tiles that are not clean (empty, mixed, or cut by the box edge). The centre of the box gives the patch colour, and the ring gives the ground colour.
 
-Each clean tile gets one compass label. The label names the side of the tile that faces the ground, the way a map reader sees it:
+The reader uses the numbered tile guide printed on the sheet. The guide is a 5 x 5 tile block in the middle of the sheet: light patch in the middle, dark blue ground around it, one number per tile. PixelSmith finds that block on the sheet and takes its shapes as the reference for each direction:
 
-- **Fill**: plain ground, no edge.
-- **N**: border on the north side of the patch (ground on the top side of the tile, patch colour on the other 3 sides).
-- **NE, E, SE, S, SW, W, NW**: one for each side and corner. For example, **NE** means ground on the top and right sides of the tile.
-- **IN_NW, IN_NE, IN_SE, IN_SW**: inner corners, a notch in the patch where three sides are patch and one corner is ground.
+- **8 = N**: dark blue ground on the top side.
+- **7 = NE**: ground on the top and right sides.
+- **4 = E**: ground on the right side.
+- **1 = SE**: ground on the right and bottom sides.
+- **16 = S**: ground on the bottom side.
+- **15 = SW**: ground on the bottom and left sides.
+- **12 = W**: ground on the left side.
+- **9 = NW**: ground on the top and left sides.
+- **10 = IN_NW, 6 = IN_NE, 2 = IN_SE, 14 = IN_SW**: inner corners, a notch in the patch at that corner.
+- **11, 5, 13, 3**: extra diagonal pieces. They are kept as reject shapes, so a tile that matches one of them is dropped, not named as a direction.
 
-Inside the tile the other pixels are the patch colour. If the ring is the other way round (grass ring around a dirt patch), the same labels hold: **N** is still ground on the top side of the tile. Tiles that do not fit a label are dropped.
+Every box tile is compared with the guide shapes, using the ring colour as ground and the centre colour as patch. The label names the side where the ground is. Clean tiles only, and the best tile for each direction is kept. A plain patch tile gets **Fill**; a plain ground tile gets **Ground** (shown as a second **Fill** in the result line). If a sheet has no guide block, the reader falls back to the colour-side method: side and corner shares of the ring colour, with inner notches by corner.
+
+You can also set a label by hand. Click or right-click a tile in the box to open a small menu with **Auto (sheet read)**, **Fill**, **Ground**, all compass labels, and **Ignore tile**. Labels are shown on the box: green chips come from the sheet read, yellow chips are set by hand. A hand label beats the sheet read and can sit on several tiles (for example two tiles marked **N**); the first hand tile for a label is the one the map uses. Hand labels are saved with the cross box and the label boxes. A new box keeps only the hand labels on tiles still inside it; **Clear** removes the box and the hand labels.
 
 A short line shows the result, for example `Edge cross: 14 tiles read (2 Fill, N, NE, E, SE, S, SW, W, NW, IN_NW, IN_NE, IN_SE, IN_SW)`. When a label has no tile, the line names it, for example `Missing: IN_NE`. The same label words are in the tooltip of the result line.
 

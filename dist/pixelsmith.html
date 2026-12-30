@@ -580,9 +580,103 @@ main {
 .label-box.is-cross {
   border-color: #ffd166;
   background: rgba(255, 209, 102, 0.14);
+  overflow: visible;
+  z-index: 3;
 }
-.label-box.is-cross .label-tag { background: #ffd166; color: #101217; }
+.label-box.is-cross > .label-tag {
+  top: auto;
+  bottom: 100%;
+  left: -2px;
+  border-radius: 4px 4px 0 0;
+  background: #ffd166;
+  color: #101217;
+}
 .label-boxes.is-cross-tool { cursor: cell; }
+.cross-grid {
+  position: absolute;
+  inset: 0;
+  display: grid;
+}
+.cross-cell {
+  position: relative;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 0;
+  min-height: 0;
+  cursor: pointer;
+  overflow: visible;
+}
+.cross-cell:hover { background: rgba(255, 255, 255, 0.22); }
+.cross-cell.is-manual { background: rgba(255, 209, 102, 0.18); }
+.cross-label {
+  display: block;
+  padding: 1px 2px;
+  border-radius: 2px;
+  background: rgba(16, 18, 23, 0.82);
+  color: #9ee6b0;
+  font-size: 9px;
+  font-weight: 700;
+  line-height: 1.1;
+  letter-spacing: -0.03em;
+  white-space: nowrap;
+  pointer-events: none;
+}
+.cross-cell.is-manual .cross-label { background: #ffd166; color: #101217; }
+.cross-zoom {
+  position: relative;
+  display: inline-block;
+  margin-top: 8px;
+  max-width: 100%;
+  background: #101217;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+  overflow: hidden;
+  line-height: 0;
+}
+.cross-zoom[hidden] { display: none; }
+.cross-zoom canvas { display: block; image-rendering: pixelated; image-rendering: crisp-edges; }
+.cross-zoom-grid { position: absolute; inset: 0; display: grid; }
+.cross-zoom .cross-label { font-size: 10px; padding: 2px 3px; letter-spacing: 0; }
+.cross-menu {
+  position: fixed;
+  z-index: 80;
+  min-width: 168px;
+  padding: 6px;
+  background: #1b1e26;
+  border: 1px solid var(--line);
+  border-radius: 8px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.55);
+}
+.cross-menu-head {
+  padding: 3px 6px 6px;
+  color: var(--muted);
+  font-size: 11px;
+  border-bottom: 1px solid var(--line);
+  margin-bottom: 5px;
+  white-space: nowrap;
+}
+.cross-menu-list {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 4px;
+}
+.cross-menu-btn {
+  padding: 5px 4px;
+  background: var(--panel-2);
+  color: var(--text);
+  border: 1px solid var(--line);
+  border-radius: 5px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+  white-space: nowrap;
+}
+.cross-menu-btn:hover { border-color: var(--accent); }
+.cross-menu-btn.is-current { background: #ffd166; color: #101217; border-color: #ffd166; }
+.cross-menu-btn:first-child,
+.cross-menu-btn:nth-child(2) { grid-column: span 1; }
+.cross-menu-btn:first-child { grid-column: 1 / -1; }
 
 .label-bar { margin-top: 8px; }
 
@@ -1445,8 +1539,12 @@ main {
             <button id="cross-draw" class="btn btn-small" type="button" aria-pressed="false">Draw Edge cross box</button>
             <button id="cross-clear" class="btn btn-small" type="button" hidden>Clear box</button>
           </div>
-          <p class="photo-help">Drag one box over the dirt ring around the grass patch at the top left of your tileset. Photo to map then reads the tiles inside the box and places them by compass label. Saved with the label boxes.</p>
-          <p class="tile-note" id="cross-result" title="Labels: Fill = plain ground, no edge. N, NE, E, SE, S, SW, W, NW = ground on that side or corner of the tile. IN_NW, IN_NE, IN_SE, IN_SW = a notch in the patch at that corner.">Edge cross: no box set.</p>
+          <p class="photo-help">Drag one box over the dirt ring around the grass patch at the top left of your tileset. Photo to map reads the tiles inside the box against the tile guide printed on the sheet and places them by compass label: the label names the side where the ground is. Click or right-click a tile in the box to set or fix its label by hand (green = read from the sheet, yellow = set by hand). Saved with the label boxes.</p>
+          <p class="tile-note" id="cross-result" title="Labels: Fill = plain ground, no edge. N, NE, E, SE, S, SW, W, NW = ground on that side or corner of the tile. IN_NW, IN_NE, IN_SE, IN_SW = a notch in the patch at that corner. Click or right-click a tile in the box to set its label by hand.">Edge cross: no box set.</p>
+          <div class="cross-zoom" id="cross-zoom" hidden>
+            <canvas id="cross-zoom-canvas"></canvas>
+            <div class="cross-zoom-grid" id="cross-zoom-grid"></div>
+          </div>
         </section>
         <div class="move-bar label-bar" id="label-bar" hidden></div>
         <div class="label-wrap" id="label-wrap">
@@ -3955,9 +4053,14 @@ main {
           var cM1 = { r: cSum[1].r / cSum[1].n, g: cSum[1].g / cSum[1].n, b: cSum[1].b / cSum[1].n };
           groundGrid = rgbDist(cM1, cross.ground) < rgbDist(cM0, cross.ground) ? 1 : 0;
         } else if (cSum[0].n && !cSum[1].n) {
-          groundGrid = 0;
+          /* Only one grid value in the photo: compare its colour with the cross ring and patch. */
+          var cOnly0 = { r: cSum[0].r / cSum[0].n, g: cSum[0].g / cSum[0].n, b: cSum[0].b / cSum[0].n };
+          if (cross.patch) groundGrid = rgbDist(cOnly0, cross.ground) < rgbDist(cOnly0, cross.patch) ? 0 : 1;
+          else groundGrid = ground === "dirt" ? 0 : 1;
         } else if (!cSum[0].n && cSum[1].n) {
-          groundGrid = 1;
+          var cOnly1 = { r: cSum[1].r / cSum[1].n, g: cSum[1].g / cSum[1].n, b: cSum[1].b / cSum[1].n };
+          if (cross.patch) groundGrid = rgbDist(cOnly1, cross.ground) < rgbDist(cOnly1, cross.patch) ? 1 : 0;
+          else groundGrid = ground === "dirt" ? 0 : 1;
         } else if (ground === "dirt") {
           groundGrid = 0;
         }
@@ -4055,9 +4158,165 @@ main {
   var CROSS_GROUND_MASK = { 1: "N", 2: "E", 4: "S", 8: "W", 3: "NE", 6: "SE", 12: "SW", 9: "NW" };
   var CROSS_LABEL_MASK = { Fill: 0, Ground: 15, N: 1, NE: 3, E: 2, SE: 6, S: 4, SW: 12, W: 8, NW: 9, IN_NW: 0, IN_NE: 0, IN_SE: 0, IN_SW: 0 };
   var CROSS_LABEL_ORDER = ["Fill", "N", "NE", "E", "SE", "S", "SW", "W", "NW", "IN_NW", "IN_NE", "IN_SE", "IN_SW"];
-  var CROSS_TIP = "Labels: Fill = plain ground, no edge. N, NE, E, SE, S, SW, W, NW = ground on that side or corner of the tile. IN_NW, IN_NE, IN_SE, IN_SW = a notch in the patch at that corner.";
+  var CROSS_TIP = "Labels: Fill = plain ground, no edge. N, NE, E, SE, S, SW, W, NW = ground on that side or corner of the tile. IN_NW, IN_NE, IN_SE, IN_SW = a notch in the patch at that corner. Click or right-click a tile in the box to set its label by hand.";
   var CROSS_SIDES_AT = { NW: ["N", "W"], NE: ["N", "E"], SE: ["S", "E"], SW: ["S", "W"] };
   var CROSS_SIDE_BIT = { N: 1, E: 2, S: 4, W: 8 };
+
+  /*
+   * Guide layout (step 36). Dave's sheet has a numbered 5 x 5 guide in the
+   * middle: light patch in the middle, dark blue ground around it. Verified
+   * against the 4x guide crop:
+   *   9 = NW, 8 = N, 7 = NE, 4 = E, 1 = SE, 16 = S, 15 = SW, 12 = W;
+   *   10 = IN_NW, 6 = IN_NE, 2 = IN_SE, 14 = IN_SW;
+   *   11, 5, 13, 3 = extra diagonal pieces.
+   * Each guide position names the side of the tile where the ground is.
+   */
+  var CROSS_GUIDE_LAYOUT = [
+    ["", "NW", "N", "NE", ""],
+    ["extra0", "IN_NW", "Fill", "IN_NE", "extra1"],
+    ["W", "Fill", "Fill", "Fill", "E"],
+    ["extra2", "IN_SW", "Fill", "IN_SE", "extra3"],
+    ["", "SW", "S", "SE", ""]
+  ];
+  var CROSS_GUIDE_TOL = 100;
+  var CROSS_GUIDE_MIN = 0.56;
+  var CROSS_MANUAL_LABELS = ["Fill", "Ground", "N", "NE", "E", "SE", "S", "SW", "W", "NW", "IN_NW", "IN_NE", "IN_SE", "IN_SW"];
+
+  function guidePixelKind(c) {
+    var lum = 0.299 * c.r + 0.587 * c.g + 0.114 * c.b;
+    var mx = Math.max(c.r, c.g, c.b), mn = Math.min(c.r, c.g, c.b);
+    /* Dark blue ground of the guide. */
+    if (lum < 110 && c.b > c.r + 10 && c.b >= c.g + 2) return 1;
+    /* Warm light grey/beige patch of the guide (white gaps and black digits are not counted). */
+    if (lum >= 140 && (c.r - c.b) >= 5 && (mx - mn) <= 85) return 0;
+    return -1;
+  }
+
+  /*
+   * Find the guide block on the sheet: 5 x 5 tiles with dark blue ground on
+   * the outer ring and a light patch in the middle. Returns the guide tiles
+   * as binary shapes (1 = ground, 0 = patch, -1 = other).
+   */
+  function findGuide(data, sheetW, sheetH, ts) {
+    var cols = Math.floor(sheetW / ts), rows = Math.floor(sheetH / ts);
+    if (cols < 5 || rows < 5) return null;
+    var fracs = new Array(cols * rows);
+    var cy, cx, y, x;
+    for (cy = 0; cy < rows; cy++) {
+      for (cx = 0; cx < cols; cx++) {
+        var navy = 0, light = 0, opaque = 0;
+        for (y = 0; y < ts; y++) {
+          for (x = 0; x < ts; x++) {
+            var i = ((cy * ts + y) * sheetW + cx * ts + x) * 4;
+            if (data[i + 3] < ALPHA_CUT) continue;
+            opaque++;
+            var k = guidePixelKind({ r: data[i], g: data[i + 1], b: data[i + 2] });
+            if (k === 1) navy++;
+            else if (k === 0) light++;
+          }
+        }
+        fracs[cy * cols + cx] = opaque ? { navy: navy / opaque, light: light / opaque } : { navy: 0, light: 0 };
+      }
+    }
+    var outerPos = [[0, 1], [0, 2], [0, 3], [1, 0], [2, 0], [3, 0], [1, 4], [2, 4], [3, 4], [4, 1], [4, 2], [4, 3]];
+    var centrePos = [[1, 2], [2, 1], [2, 2], [2, 3], [3, 2]];
+    var innerPos = [[1, 1], [1, 3], [3, 1], [3, 3]];
+    var extraPos = [[1, 0], [1, 4], [3, 0], [3, 4]];
+    var cornerPos = [[0, 0], [0, 4], [4, 0], [4, 4]];
+    function at(gx, gy, p) { return fracs[(gy + p[0]) * cols + (gx + p[1])]; }
+    var best = null;
+    for (var gy = 0; gy + 5 <= rows; gy++) {
+      for (var gx = 0; gx + 5 <= cols; gx++) {
+        var outer = 0, centre = 0, inner = 0, extra = 0, ok = true;
+        var oi;
+        for (oi = 0; oi < outerPos.length; oi++) {
+          var fo = at(gx, gy, outerPos[oi]);
+          if (fo.navy >= 0.10 && fo.navy + fo.light >= 0.45) outer++;
+        }
+        for (oi = 0; oi < centrePos.length; oi++) {
+          var fc = at(gx, gy, centrePos[oi]);
+          if (fc.light >= 0.45 && fc.navy < 0.15) centre++;
+        }
+        for (oi = 0; oi < innerPos.length; oi++) {
+          var fi = at(gx, gy, innerPos[oi]);
+          if (fi.light >= 0.32 && fi.navy >= 0.05) inner++;
+        }
+        for (oi = 0; oi < extraPos.length; oi++) {
+          var fe = at(gx, gy, extraPos[oi]);
+          if (fe.light >= 0.12 && fe.navy >= 0.10) extra++;
+        }
+        for (oi = 0; oi < cornerPos.length; oi++) {
+          if (at(gx, gy, cornerPos[oi]).navy >= 0.25) { ok = false; break; }
+        }
+        if (!ok || outer < 10 || centre < 4 || inner < 3 || extra < 2) continue;
+        var score = outer * 2 + centre * 2 + inner + extra;
+        if (!best || score > best.score) best = { gx: gx, gy: gy, score: score };
+      }
+    }
+    if (!best) return null;
+
+    /* Build one shape per guide position from the sheet's own guide pixels. */
+    var templates = [];
+    for (var ly = 0; ly < 5; ly++) {
+      for (var lx = 0; lx < 5; lx++) {
+        var name = CROSS_GUIDE_LAYOUT[ly][lx];
+        if (!name) continue;
+        var mask = new Int8Array(ts * ts);
+        var tx = best.gx + lx, ty = best.gy + ly;
+        for (y = 0; y < ts; y++) {
+          for (x = 0; x < ts; x++) {
+            var gi = ((ty * ts + y) * sheetW + tx * ts + x) * 4;
+            mask[y * ts + x] = data[gi + 3] < ALPHA_CUT ? -1 : guidePixelKind({ r: data[gi], g: data[gi + 1], b: data[gi + 2] });
+          }
+        }
+        templates.push({ name: name, extra: name.indexOf("extra") === 0, mask: mask });
+      }
+    }
+    return { found: true, gx: best.gx, gy: best.gy, cols: 5, rows: 5, templates: templates };
+  }
+
+  var crossGuideCache = typeof WeakMap !== "undefined" ? new WeakMap() : null;
+  function findGuideCached(data, sheetW, sheetH, ts) {
+    if (!crossGuideCache) return findGuide(data, sheetW, sheetH, ts);
+    var hit = crossGuideCache.get(data);
+    var key = sheetW + "x" + sheetH + ":" + ts;
+    if (hit && hit.key === key) return hit.guide;
+    var guide = findGuide(data, sheetW, sheetH, ts);
+    crossGuideCache.set(data, { key: key, guide: guide });
+    return guide;
+  }
+
+  /*
+   * Compare one box tile with a guide shape. Ground pixels of the box tile
+   * are the ring colour, patch pixels are the box centre colour. Only pixels
+   * that are clear on both sides are compared.
+   */
+  function compareWithGuide(data, sheetW, px, py, ts, ground, patch, tpl) {
+    var mask = tpl.mask, agree = 0, compared = 0, gCount = 0, pCount = 0, clear = 0, total = ts * ts;
+    for (var y = 0; y < ts; y++) {
+      for (var x = 0; x < ts; x++) {
+        var i = ((py + y) * sheetW + px + x) * 4;
+        if (data[i + 3] < ALPHA_CUT) { clear++; continue; }
+        var c = { r: data[i], g: data[i + 1], b: data[i + 2] };
+        var dg = rgbDist(c, ground), dp = rgbDist(c, patch);
+        var tc = -1;
+        if (dg <= CROSS_TOL && dg < dp) { tc = 1; gCount++; }
+        else if (dp <= CROSS_TOL && dp < dg) { tc = 0; pCount++; }
+        var m = mask[y * ts + x];
+        if (tc < 0 || m < 0) continue;
+        compared++;
+        if (tc === m) agree++;
+      }
+    }
+    return {
+      score: compared ? agree / compared : 0,
+      compared: compared,
+      gCount: gCount,
+      pCount: pCount,
+      clear: clear,
+      total: total
+    };
+  }
 
   function crossKind(mask) {
     if (mask === 15) return "Ground";
@@ -4112,22 +4371,82 @@ main {
   }
 
   /*
-   * Read a cross box on the tile sheet (step 35).
+   * Label one box tile with the colour-side method (step 35 fallback for
+   * sheets that have no guide block). Returns a label or "" for drop.
+   */
+  function crossColourLabel(px, py, sideShare, cornerShare) {
+    var sideState = {};
+    var mask = 0, unclearSides = 0;
+    var sideBits = [1, 2, 4, 8];
+    for (var si = 0; si < sideBits.length; si++) {
+      var sk = sideBits[si], sh = sideShare(px, py, sk);
+      if (sh < 0 || (sh > 0.4 && sh < 0.6)) { sideState[sk] = "U"; unclearSides++; }
+      else if (sh >= 0.6) { sideState[sk] = "G"; mask |= sk; }
+      else sideState[sk] = "P";
+    }
+    var cShare = {};
+    ["NW", "NE", "SE", "SW"].forEach(function (nm) { cShare[nm] = cornerShare(px, py, nm); });
+    function cornerState(nm) {
+      var v = cShare[nm];
+      if (v < 0) return "U";
+      if (v >= 0.55) return "G";
+      if (v <= 0.4) return "P";
+      return "U";
+    }
+    if (mask === 15) return "Ground";
+    if (mask !== 0) {
+      if (unclearSides) return "";
+      var label = CROSS_GROUND_MASK[mask] || "";
+      if (!label) return "";
+      var cornerOk = true;
+      ["NW", "NE", "SE", "SW"].forEach(function (nm) {
+        if (!cornerOk) return;
+        var adjBits = CROSS_SIDE_BIT[CROSS_SIDES_AT[nm][0]] | CROSS_SIDE_BIT[CROSS_SIDES_AT[nm][1]];
+        if ((mask & adjBits) === 0 && cornerState(nm) !== "P") cornerOk = false;
+      });
+      return cornerOk ? label : "";
+    }
+    var gCorners = [];
+    ["NW", "NE", "SE", "SW"].forEach(function (nm) { if (cornerState(nm) === "G") gCorners.push(nm); });
+    if (gCorners.length === 0) {
+      if (unclearSides) return "";
+      return "Fill";
+    }
+    if (gCorners.length === 1) {
+      var gc = gCorners[0];
+      var adj = CROSS_SIDES_AT[gc];
+      var adjBits2 = CROSS_SIDE_BIT[adj[0]] | CROSS_SIDE_BIT[adj[1]];
+      var oppBits = 15 & ~adjBits2;
+      if ((mask & oppBits) !== 0) return "";
+      for (var oi = 0; oi < sideBits.length; oi++) {
+        if ((sideBits[oi] & oppBits) && sideState[sideBits[oi]] !== "P") return "";
+      }
+      return "IN_" + gc;
+    }
+    return "";
+  }
+
+  /*
+   * Read a cross box on the tile sheet (step 36).
    * The patch colour is the centre of the box; the ground colour is the ring
    * colour (the most common border colour far from the patch colour).
-   * Every tile fully inside the box gets one compass label by which sides
-   * face the ground, or IN_* when the sides are patch colour and one corner
-   * is a ground notch. Tiles that are not clean, or that do not fit a
-   * label, are dropped. Each label keeps the first clean tile. Every tile
-   * index is the absolute sheet cell (row * sheet columns + col).
+   * Every tile fully inside the box is compared with the sheet's own guide
+   * shapes (findGuide): the label names the side where the ground is.
+   * Clean tiles only; the best tile per direction is kept. A tile can also
+   * be set by hand (opts.manual: {sheet cell index: label}), and the same
+   * label can sit on several tiles. Without a guide the colour-side method
+   * is used (step 35). Every index is the absolute sheet cell
+   * (row * sheet columns + col).
    */
-  function readEdgeCross(data, sheetW, sheetH, tileSize, box) {
+  function readEdgeCross(data, sheetW, sheetH, tileSize, box, opts) {
     var ts = Math.floor(tileSize) || 32;
     var totalCols = Math.floor(sheetW / ts), totalRows = Math.floor(sheetH / ts);
-    var res = { ok: false, byLabel: {}, tiles: {}, cols: totalCols, rows: totalRows, sheetW: sheetW, sheetH: sheetH,
-      tileSize: ts, patch: null, ground: null, missing: [], read: 0, text: "Edge cross: no box set.", error: "" };
+    var res = { ok: false, byLabel: {}, tiles: {}, cells: {}, cols: totalCols, rows: totalRows, sheetW: sheetW, sheetH: sheetH,
+      tileSize: ts, patch: null, ground: null, missing: [], read: 0, text: "Edge cross: no box set.", error: "",
+      guide: { found: false } };
     if (!data || !box) return res;
     if (!totalCols || !totalRows) { res.error = "The sheet is smaller than one tile."; return res; }
+    var manual = (opts && opts.manual && typeof opts.manual === "object") ? opts.manual : {};
     var bx0 = Math.max(0, Math.round(box.x)), by0 = Math.max(0, Math.round(box.y));
     var bx1 = Math.round(box.x + box.w), by1 = Math.round(box.y + box.h);
     if (bx1 <= bx0 || by1 <= by0) { res.error = "The Edge cross box is empty."; return res; }
@@ -4152,9 +4471,9 @@ main {
       return groundShare(data, sheetW, px + ts - sideDepth, py + sideStart, sideDepth, sideLen, G, P);
     }
     function cornerShare(px, py, name) {
-      var cx = name === "NE" || name === "SE" ? px + ts - corner : px;
-      var cy = name === "SE" || name === "SW" ? py + ts - corner : py;
-      return groundShare(data, sheetW, cx, cy, corner, corner, G, P);
+      var ccx = name === "NE" || name === "SE" ? px + ts - corner : px;
+      var ccy = name === "SE" || name === "SW" ? py + ts - corner : py;
+      return groundShare(data, sheetW, ccx, ccy, corner, corner, G, P);
     }
     function sampleCentre(tx, ty) {
       var px = tx * ts, py = ty * ts;
@@ -4187,83 +4506,109 @@ main {
     if (!G) { res.error = "Could not find a second colour in the Edge cross box."; return res; }
     res.ground = G;
 
-    var best = {};
-    for (cy = cy0; cy < cy1; cy++) {
-      for (cx = cx0; cx < cx1; cx++) {
-        var px = cx * ts, py = cy * ts;
-        var sideState = {};
-        var mask = 0, unclearSides = 0;
-        var sideBits = [1, 2, 4, 8];
-        for (var si = 0; si < sideBits.length; si++) {
-          var sk = sideBits[si], sh = sideShare(px, py, sk);
-          if (sh < 0 || (sh > 0.4 && sh < 0.6)) { sideState[sk] = "U"; unclearSides++; }
-          else if (sh >= 0.6) { sideState[sk] = "G"; mask |= sk; }
-          else sideState[sk] = "P";
-        }
-        var cShare = {};
-        ["NW", "NE", "SE", "SW"].forEach(function (nm) { cShare[nm] = cornerShare(px, py, nm); });
-        function cornerState(nm) {
-          var v = cShare[nm];
-          if (v < 0) return "U";
-          if (v >= 0.55) return "G";
-          if (v <= 0.4) return "P";
-          return "U";
-        }
-        var label = "";
-        if (mask === 15) {
-          label = "Ground";
-        } else if (mask !== 0) {
-          if (unclearSides) continue;
-          label = CROSS_GROUND_MASK[mask] || "";
-          if (!label) continue; /* three ground sides or opposite sides: not a compass label */
-          var cornerOk = true;
-          ["NW", "NE", "SE", "SW"].forEach(function (nm) {
-            if (!cornerOk) return;
-            var adjBits = CROSS_SIDE_BIT[CROSS_SIDES_AT[nm][0]] | CROSS_SIDE_BIT[CROSS_SIDES_AT[nm][1]];
-            if ((mask & adjBits) === 0 && cornerState(nm) !== "P") cornerOk = false;
-          });
-          if (!cornerOk) continue;
-        } else {
-          var gCorners = [];
-          ["NW", "NE", "SE", "SW"].forEach(function (nm) { if (cornerState(nm) === "G") gCorners.push(nm); });
-          if (gCorners.length === 0) {
-            if (unclearSides) continue;
-            label = "Fill";
-          } else if (gCorners.length === 1) {
-            var gc = gCorners[0];
-            var adj = CROSS_SIDES_AT[gc];
-            var adjBits2 = CROSS_SIDE_BIT[adj[0]] | CROSS_SIDE_BIT[adj[1]];
-            var oppBits = 15 & ~adjBits2;
-            if ((mask & oppBits) !== 0) continue;
-            var oppClear = true, oppKeys = [1, 2, 4, 8];
-            for (var oi = 0; oi < oppKeys.length; oi++) {
-              if ((oppKeys[oi] & oppBits) && sideState[oppKeys[oi]] !== "P") oppClear = false;
-            }
-            if (!oppClear) continue;
-            label = "IN_" + gc;
-          } else continue;
-        }
-        if (!label) continue;
-        var idx = cy * totalCols + cx;
-        if (idx < 0 || idx >= totalCols * totalRows) continue;
-        if (!best[label]) best[label] = { index: idx, cx: cx, cy: cy };
+    /* The sheet's own guide gives the shape for each direction. */
+    var guide = findGuideCached(data, sheetW, sheetH, ts);
+    var fillTpl = null;
+    if (guide) {
+      res.guide = { found: true, x: guide.gx, y: guide.gy, w: guide.cols, h: guide.rows };
+      for (var ti = 0; ti < guide.templates.length; ti++) {
+        if (guide.templates[ti].name === "Fill") fillTpl = guide.templates[ti];
       }
     }
+
+    var cells = {};
+    var autoBest = {};     /* label -> best clean auto tile */
+    var manualList = [];   /* tiles set by hand, in sheet order */
+    var tileArea = ts * ts;
+    for (cy = cy0; cy < cy1; cy++) {
+      for (cx = cx0; cx < cx1; cx++) {
+        var idx = cy * totalCols + cx;
+        if (idx < 0 || idx >= totalCols * totalRows) continue;
+        var px = cx * ts, py = cy * ts;
+        var info = { index: idx, cx: cx, cy: cy, label: "", autoLabel: "", score: 0, manual: false, clean: false, dropped: false };
+        var mraw = Object.prototype.hasOwnProperty.call(manual, String(idx)) ? manual[String(idx)] : undefined;
+        if (typeof mraw === "string" && mraw) {
+          if (mraw === "drop") {
+            info.manual = true; info.dropped = true;
+            cells[idx] = info;
+            continue;
+          }
+          if (CROSS_MANUAL_LABELS.indexOf(mraw) >= 0) {
+            info.manual = true; info.clean = true; info.label = mraw; info.autoLabel = mraw;
+            manualList.push(info);
+            cells[idx] = info;
+            continue;
+          }
+        }
+        var lab = "", sc = 0;
+        if (guide && fillTpl) {
+          /* Compare the tile with the guide shapes: ground = ring colour, patch = centre colour. */
+          var base = compareWithGuide(data, sheetW, px, py, ts, G, P, fillTpl);
+          if (base.clear <= tileArea * 0.35 && base.gCount + base.pCount >= tileArea * 0.45) {
+            var gShare = base.gCount / (base.gCount + base.pCount);
+            if (gShare <= 0.02) { lab = "Fill"; sc = 1 - gShare; }
+            else {
+              var bestT = null, second = null;
+              for (ti = 0; ti < guide.templates.length; ti++) {
+                var tpl = guide.templates[ti];
+                var cmp = compareWithGuide(data, sheetW, px, py, ts, G, P, tpl);
+                if (cmp.compared < tileArea * 0.25) continue;
+                var cand = { name: tpl.name, extra: tpl.extra, score: cmp.score };
+                if (!bestT || cand.score > bestT.score) { second = bestT; bestT = cand; }
+                else if (!second || cand.score > second.score) second = cand;
+              }
+              if (bestT && !bestT.extra && bestT.score >= CROSS_GUIDE_MIN) {
+                lab = bestT.name;
+                sc = bestT.score;
+              } else if (gShare >= 0.85) {
+                /* Plain ground: no guide tile for it, so all-over ground counts. */
+                lab = "Ground";
+                sc = gShare;
+              }
+            }
+          }
+        } else {
+          lab = crossColourLabel(px, py, sideShare, cornerShare);
+          sc = lab ? 1 : 0;
+        }
+        if (lab) {
+          info.label = lab; info.autoLabel = lab; info.score = sc; info.clean = true;
+          if (!autoBest[lab] || sc > autoBest[lab].score) {
+            autoBest[lab] = { index: idx, cx: cx, cy: cy, label: lab, auto: true, score: sc };
+          }
+        }
+        cells[idx] = info;
+      }
+    }
+    res.cells = cells;
+
+    var manualByLabel = {};
+    for (var mi = 0; mi < manualList.length; mi++) {
+      var mt = manualList[mi];
+      if (!manualByLabel[mt.label]) manualByLabel[mt.label] = { index: mt.index, cx: mt.cx, cy: mt.cy, label: mt.label, manual: true, score: 1 };
+    }
+    function pick(label) {
+      if (manualByLabel[label]) return manualByLabel[label];
+      return autoBest[label] || null;
+    }
+    var best = {};
     res.read = 0;
     for (var li = 0; li < CROSS_LABEL_ORDER.length; li++) {
       var ln = CROSS_LABEL_ORDER[li];
       if (ln === "Fill") {
-        if (best.Fill || best.Ground) { res.byLabel.Fill = (best.Fill || best.Ground).index; if (best.Fill) res.tiles.Fill = best.Fill; }
-        if (best.Ground) { res.byLabel.Ground = best.Ground.index; res.tiles.Ground = best.Ground; }
-        if (best.Fill) res.read++;
-        if (best.Ground) res.read++;
-        if (!best.Fill && !best.Ground) res.missing.push("Fill");
-      } else if (best[ln]) {
-        res.byLabel[ln] = best[ln].index;
-        res.tiles[ln] = best[ln];
-        res.read++;
+        var fillPick = pick("Fill"), groundPick = pick("Ground");
+        if (fillPick) { best.Fill = fillPick; res.tiles.Fill = fillPick; res.byLabel.Fill = fillPick.index; res.read++; }
+        if (groundPick) { best.Ground = groundPick; res.tiles.Ground = groundPick; res.byLabel.Ground = groundPick.index; res.read++; }
+        if (fillPick && !groundPick) res.byLabel.Fill = fillPick.index;
+        else if (!fillPick && groundPick) res.byLabel.Fill = groundPick.index;
+        if (!fillPick && !groundPick) res.missing.push("Fill");
       } else {
-        res.missing.push(ln);
+        var pp = pick(ln);
+        if (pp) {
+          best[ln] = pp; res.tiles[ln] = pp; res.byLabel[ln] = pp.index; res.read++;
+        } else {
+          res.missing.push(ln);
+        }
       }
     }
     if (!res.read) { res.error = "No clean tiles were found inside the Edge cross box."; return res; }
@@ -4323,10 +4668,13 @@ main {
     buildTileProfiles: buildTileProfiles,
     generatePhotoMap: generatePhotoMap,
     readEdgeCross: readEdgeCross,
+    findGuide: findGuide,
     crossFindLabel: crossFindLabel,
     crossKind: crossKind,
     crossMaskName: crossMaskName,
     CROSS_LABEL_ORDER: CROSS_LABEL_ORDER,
+    CROSS_MANUAL_LABELS: CROSS_MANUAL_LABELS,
+    CROSS_GUIDE_LAYOUT: CROSS_GUIDE_LAYOUT,
     CROSS_TIP: CROSS_TIP,
     scoreColours: scoreColours,
     rgbDist: rgbDist
@@ -10550,7 +10898,7 @@ main {
       for (var i = 0; i < count; i++) {
         if (Sort.GROUP_IDS.indexOf(obj.roles[i]) === -1) return null;
       }
-      return { roles: obj.roles, labels: sanitizeLabels(obj.labels, cols, rows), cross: sanitizeCross(obj.cross, cols, rows) };
+      return { roles: obj.roles, labels: sanitizeLabels(obj.labels, cols, rows), cross: sanitizeCross(obj.cross, cols, rows), crossLabels: sanitizeCrossLabels(obj.crossLabels, count) };
     } catch (err) {
       return null;
     }
@@ -10568,13 +10916,27 @@ main {
     return { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
   }
 
+  function sanitizeCrossLabels(raw, count) {
+    var out = {};
+    if (!raw || typeof raw !== "object") return out;
+    var allowed = ["Fill", "Ground", "N", "NE", "E", "SE", "S", "SW", "W", "NW", "IN_NW", "IN_NE", "IN_SE", "IN_SW", "drop"];
+    for (var k in raw) {
+      if (!Object.prototype.hasOwnProperty.call(raw, k)) continue;
+      var idx = Number(k);
+      if (!isFinite(idx) || idx !== Math.floor(idx) || idx < 0 || idx >= count) continue;
+      if (typeof raw[k] !== "string" || allowed.indexOf(raw[k]) === -1) continue;
+      out[String(idx)] = raw[k];
+    }
+    return out;
+  }
+
   function saveSort() {
     if (!state.sort) return false;
     try {
       var labels = state.sort.labels.map(function (b) {
         return { x: b.x, y: b.y, w: b.w, h: b.h, group: b.group };
       });
-      window.localStorage.setItem(state.sort.key, JSON.stringify({ v: 3, roles: state.sort.roles, labels: labels, cross: state.sort.cross || null }));
+      window.localStorage.setItem(state.sort.key, JSON.stringify({ v: 4, roles: state.sort.roles, labels: labels, cross: state.sort.cross || null, crossLabels: state.sort.crossLabels || {} }));
       return true;
     } catch (err) {
       return false;
@@ -10618,6 +10980,7 @@ main {
       els: [],
       toolOn: true,
       cross: saved && saved.cross ? saved.cross : null,
+      crossLabels: saved && saved.crossLabels ? saved.crossLabels : {},
       crossMode: false
     };
     labelDrag = null;
@@ -10725,6 +11088,31 @@ main {
       ct.className = "label-tag";
       ct.textContent = "Edge cross";
       cd.appendChild(ct);
+      var crossRes = currentCross();
+      var grid = document.createElement("div");
+      grid.className = "cross-grid";
+      grid.style.gridTemplateColumns = "repeat(" + crossBox.w + ", minmax(0, 1fr))";
+      grid.style.gridTemplateRows = "repeat(" + crossBox.h + ", minmax(0, 1fr))";
+      for (var ry = 0; ry < crossBox.h; ry++) {
+        for (var rx = 0; rx < crossBox.w; rx++) {
+          var cIdx = (crossBox.y + ry) * state.sort.cols + (crossBox.x + rx);
+          var cInfo = crossRes && crossRes.cells ? crossRes.cells[cIdx] : null;
+          var cellEl = document.createElement("div");
+          cellEl.className = "cross-cell";
+          cellEl.setAttribute("data-index", String(cIdx));
+          cellEl.title = "Sheet tile " + cIdx + ": " + (cInfo && cInfo.label ? cInfo.label : "no label") +
+            (cInfo && cInfo.manual ? " (set by hand)" : "") + ". Click or right-click to set the label.";
+          if (cInfo && cInfo.label) {
+            var chip = document.createElement("span");
+            chip.className = "cross-label";
+            chip.textContent = cInfo.label;
+            if (cInfo.manual) cellEl.classList.add("is-manual");
+            cellEl.appendChild(chip);
+          }
+          grid.appendChild(cellEl);
+        }
+      }
+      cd.appendChild(grid);
       labelBoxesEl.appendChild(cd);
     }
 
@@ -10758,6 +11146,7 @@ main {
 
   labelBoxesEl.addEventListener("pointerdown", function (e) {
     if (!state.sort) return;
+    if (e.target && e.target.closest && e.target.closest(".cross-cell")) return;
     if (e.pointerType === "mouse" && e.button !== 0) return;
     var el = e.target && e.target.closest ? e.target.closest(".label-box") : null;
     var boxId = el && el.hasAttribute("data-id") ? Number(el.getAttribute("data-id")) : null;
@@ -10793,6 +11182,18 @@ main {
       var cbox = d.moved && d.box ? d.box : { x: d.startCell.cx, y: d.startCell.cy, w: 1, h: 1 };
       state.sort.cross = cbox;
       state.sort.crossMode = false;
+      closeCrossMenu();
+      /* Keep hand-set labels only for tiles that are still inside the box. */
+      if (state.sort.crossLabels) {
+        var keptLabels = {};
+        for (var lk in state.sort.crossLabels) {
+          if (!Object.prototype.hasOwnProperty.call(state.sort.crossLabels, lk)) continue;
+          var lcell = Number(lk);
+          var lx = lcell % state.sort.cols, ly = Math.floor(lcell / state.sort.cols);
+          if (lx >= cbox.x && lx < cbox.x + cbox.w && ly >= cbox.y && ly < cbox.y + cbox.h) keptLabels[lk] = state.sort.crossLabels[lk];
+        }
+        state.sort.crossLabels = keptLabels;
+      }
       var csaved = saveSort();
       updateCrossUI();
       renderLabelBoxes();
@@ -10818,6 +11219,20 @@ main {
   labelBoxesEl.addEventListener("pointercancel", function () {
     labelDrag = null;
     renderLabelBoxes();
+  });
+  labelBoxesEl.addEventListener("click", function (e) {
+    var cellEl = e.target && e.target.closest ? e.target.closest(".cross-cell") : null;
+    if (!cellEl || !state.sort || !state.sort.cross) return;
+    e.preventDefault();
+    e.stopPropagation();
+    openCrossMenu(Number(cellEl.getAttribute("data-index")), e.clientX, e.clientY);
+  });
+  labelBoxesEl.addEventListener("contextmenu", function (e) {
+    var cellEl = e.target && e.target.closest ? e.target.closest(".cross-cell") : null;
+    if (!cellEl || !state.sort || !state.sort.cross) return;
+    e.preventDefault();
+    e.stopPropagation();
+    openCrossMenu(Number(cellEl.getAttribute("data-index")), e.clientX, e.clientY);
   });
 
   function findLabel(id) {
@@ -10955,11 +11370,97 @@ main {
   var crossClearBtn = document.getElementById("cross-clear");
   var crossResultEl = document.getElementById("cross-result");
 
+  var crossCache = { key: "", data: null, res: null };
   function currentCross() {
     if (!state.sort || !state.sort.cross || !state.sheet || !state.sheet.data || !state.tileSize || !PhotoMap) return null;
     var cb = state.sort.cross, ts = state.tileSize;
-    return PhotoMap.readEdgeCross(state.sheet.data, state.sheet.width, state.sheet.height, ts,
-      { x: cb.x * ts, y: cb.y * ts, w: cb.w * ts, h: cb.h * ts });
+    var manual = state.sort.crossLabels || {};
+    var key = cb.x + "," + cb.y + "," + cb.w + "," + cb.h + ":" + ts + ":" + JSON.stringify(manual);
+    if (crossCache.res && crossCache.key === key && crossCache.data === state.sheet.data) return crossCache.res;
+    var res = PhotoMap.readEdgeCross(state.sheet.data, state.sheet.width, state.sheet.height, ts,
+      { x: cb.x * ts, y: cb.y * ts, w: cb.w * ts, h: cb.h * ts }, { manual: manual });
+    crossCache = { key: key, data: state.sheet.data, res: res };
+    return res;
+  }
+  var crossZoomEl = document.getElementById("cross-zoom");
+  var crossZoomCanvas = document.getElementById("cross-zoom-canvas");
+  var crossZoomGrid = document.getElementById("cross-zoom-grid");
+  function renderCrossZoom() {
+    if (!crossZoomEl || !crossZoomCanvas || !crossZoomGrid) return;
+    if (!state.sort || !state.sort.cross || !state.sheet || !state.sheet.data) { crossZoomEl.hidden = true; return; }
+    var res = currentCross();
+    var cb = state.sort.cross, ts = state.tileSize, sCols = state.sort.cols;
+    var hostW = crossZoomEl.parentNode ? crossZoomEl.parentNode.clientWidth : 300;
+    var maxW = Math.max(180, (hostW || 320) - 26);
+    var cell = Math.max(18, Math.min(44, Math.floor(maxW / cb.w)));
+    crossZoomCanvas.width = cb.w * cell;
+    crossZoomCanvas.height = cb.h * cell;
+    crossZoomCanvas.style.width = (cb.w * cell) + "px";
+    crossZoomCanvas.style.height = (cb.h * cell) + "px";
+    var ctx = crossZoomCanvas.getContext("2d");
+    ctx.imageSmoothingEnabled = false;
+    ctx.clearRect(0, 0, crossZoomCanvas.width, crossZoomCanvas.height);
+    var sw = state.sheet.width, sh = state.sheet.height;
+    var sx = cb.x * ts, sy = cb.y * ts;
+    var bw = cb.w * ts, bh = cb.h * ts;
+    var tmp = document.createElement("canvas");
+    tmp.width = bw; tmp.height = bh;
+    var tctx = tmp.getContext("2d");
+    var region = tctx.createImageData(bw, bh);
+    for (var y = 0; y < bh; y++) {
+      for (var x = 0; x < bw; x++) {
+        var px = sx + x, py = sy + y;
+        var di = (y * bw + x) * 4;
+        if (px < sw && py < sh) {
+          var si = (py * sw + px) * 4;
+          region.data[di] = state.sheet.data[si];
+          region.data[di + 1] = state.sheet.data[si + 1];
+          region.data[di + 2] = state.sheet.data[si + 2];
+          region.data[di + 3] = state.sheet.data[si + 3];
+        }
+      }
+    }
+    tctx.putImageData(region, 0, 0);
+    ctx.drawImage(tmp, 0, 0, bw, bh, 0, 0, crossZoomCanvas.width, crossZoomCanvas.height);
+    crossZoomGrid.innerHTML = "";
+    crossZoomGrid.style.gridTemplateColumns = "repeat(" + cb.w + ", " + cell + "px)";
+    crossZoomGrid.style.gridTemplateRows = "repeat(" + cb.h + ", " + cell + "px)";
+    for (var ry = 0; ry < cb.h; ry++) {
+      for (var rx = 0; rx < cb.w; rx++) {
+        var idx = (cb.y + ry) * sCols + (cb.x + rx);
+        var info = res && res.cells ? res.cells[idx] : null;
+        var cellEl = document.createElement("div");
+        cellEl.className = "cross-cell";
+        cellEl.setAttribute("data-index", String(idx));
+        cellEl.title = "Sheet tile " + idx + ": " + (info && info.label ? info.label : "no label") +
+          (info && info.manual ? " (set by hand)" : "") + ". Click or right-click to set the label.";
+        if (info && info.label) {
+          var chip = document.createElement("span");
+          chip.className = "cross-label";
+          chip.textContent = info.label;
+          if (info.manual) cellEl.classList.add("is-manual");
+          cellEl.appendChild(chip);
+        }
+        crossZoomGrid.appendChild(cellEl);
+      }
+    }
+    crossZoomEl.hidden = false;
+  }
+  if (crossZoomGrid) {
+    crossZoomGrid.addEventListener("click", function (e) {
+      var cellEl = e.target && e.target.closest ? e.target.closest(".cross-cell") : null;
+      if (!cellEl || !state.sort || !state.sort.cross) return;
+      e.preventDefault();
+      e.stopPropagation();
+      openCrossMenu(Number(cellEl.getAttribute("data-index")), e.clientX, e.clientY);
+    });
+    crossZoomGrid.addEventListener("contextmenu", function (e) {
+      var cellEl = e.target && e.target.closest ? e.target.closest(".cross-cell") : null;
+      if (!cellEl || !state.sort || !state.sort.cross) return;
+      e.preventDefault();
+      e.stopPropagation();
+      openCrossMenu(Number(cellEl.getAttribute("data-index")), e.clientX, e.clientY);
+    });
   }
 
   function updateCrossUI() {
@@ -10967,6 +11468,7 @@ main {
     if (crossClearBtn) crossClearBtn.hidden = !state.sort.cross;
     if (crossDrawBtn) crossDrawBtn.setAttribute("aria-pressed", state.sort.crossMode ? "true" : "false");
     labelBoxesEl.classList.toggle("is-cross-tool", !!state.sort.crossMode);
+    renderCrossZoom();
     if (!crossResultEl) return;
     var tip = PhotoMap && PhotoMap.CROSS_TIP ? PhotoMap.CROSS_TIP :
       "Labels: Fill = plain ground, no edge. N, NE, E, SE, S, SW, W, NW = ground on that side or corner of the tile. IN_NW, IN_NE, IN_SE, IN_SW = a notch in the patch at that corner.";
@@ -11001,12 +11503,75 @@ main {
       if (!state.sort) return;
       state.sort.cross = null;
       state.sort.crossMode = false;
+      state.sort.crossLabels = {};
+      closeCrossMenu();
       saveSort();
       updateCrossUI();
       renderLabelBoxes();
       renderMaps();
     });
   }
+
+  /* ---------- Hand-set cross labels (step 36) ---------- */
+
+  var crossMenuEl = null;
+  function closeCrossMenu() {
+    if (crossMenuEl && crossMenuEl.parentNode) crossMenuEl.parentNode.removeChild(crossMenuEl);
+    crossMenuEl = null;
+  }
+  function setCrossLabel(idx, label) {
+    if (!state.sort || !state.sort.cross) return;
+    if (!state.sort.crossLabels) state.sort.crossLabels = {};
+    if (label === null) delete state.sort.crossLabels[String(idx)];
+    else state.sort.crossLabels[String(idx)] = label;
+    saveSort();
+    updateCrossUI();
+    renderLabelBoxes();
+    renderMaps();
+  }
+  function openCrossMenu(idx, clientX, clientY) {
+    closeCrossMenu();
+    if (!state.sort || !state.sort.cross) return;
+    var res = currentCross();
+    var info = res && res.cells ? res.cells[idx] : null;
+    var cur = state.sort.crossLabels ? state.sort.crossLabels[String(idx)] : undefined;
+    var menu = document.createElement("div");
+    menu.className = "cross-menu";
+    menu.setAttribute("role", "menu");
+    var head = document.createElement("div");
+    head.className = "cross-menu-head";
+    head.textContent = "Tile " + idx + " - " + (info && info.label ? info.label + (info.manual ? " (by hand)" : " (from sheet)") : "no label");
+    menu.appendChild(head);
+    var list = document.createElement("div");
+    list.className = "cross-menu-list";
+    var opts = [["", "Auto (sheet read)"], ["Fill", "Fill"], ["Ground", "Ground"], ["N", "N"], ["NE", "NE"], ["E", "E"], ["SE", "SE"], ["S", "S"], ["SW", "SW"], ["W", "W"], ["NW", "NW"], ["IN_NW", "IN_NW"], ["IN_NE", "IN_NE"], ["IN_SE", "IN_SE"], ["IN_SW", "IN_SW"], ["drop", "Ignore tile"]];
+    opts.forEach(function (o) {
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "cross-menu-btn";
+      btn.textContent = o[1];
+      if ((o[0] === "" && !cur) || (o[0] && cur === o[0])) btn.classList.add("is-current");
+      btn.addEventListener("click", function () {
+        setCrossLabel(idx, o[0] === "" ? null : o[0]);
+        closeCrossMenu();
+      });
+      list.appendChild(btn);
+    });
+    menu.appendChild(list);
+    document.body.appendChild(menu);
+    crossMenuEl = menu;
+    var w = menu.offsetWidth, h = menu.offsetHeight;
+    var x = Math.max(6, Math.min(window.innerWidth - w - 6, clientX + 6));
+    var y = Math.max(6, Math.min(window.innerHeight - h - 6, clientY + 6));
+    menu.style.left = x + "px";
+    menu.style.top = y + "px";
+  }
+  document.addEventListener("pointerdown", function (e) {
+    if (crossMenuEl && !(e.target && e.target.closest && e.target.closest(".cross-menu"))) closeCrossMenu();
+  }, true);
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") closeCrossMenu();
+  });
 
   document.addEventListener("keydown", function (e) {
     if (e.key !== "Escape" || !state.sort) return;

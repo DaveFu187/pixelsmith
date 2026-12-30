@@ -1038,9 +1038,14 @@
           var cM1 = { r: cSum[1].r / cSum[1].n, g: cSum[1].g / cSum[1].n, b: cSum[1].b / cSum[1].n };
           groundGrid = rgbDist(cM1, cross.ground) < rgbDist(cM0, cross.ground) ? 1 : 0;
         } else if (cSum[0].n && !cSum[1].n) {
-          groundGrid = 0;
+          /* Only one grid value in the photo: compare its colour with the cross ring and patch. */
+          var cOnly0 = { r: cSum[0].r / cSum[0].n, g: cSum[0].g / cSum[0].n, b: cSum[0].b / cSum[0].n };
+          if (cross.patch) groundGrid = rgbDist(cOnly0, cross.ground) < rgbDist(cOnly0, cross.patch) ? 0 : 1;
+          else groundGrid = ground === "dirt" ? 0 : 1;
         } else if (!cSum[0].n && cSum[1].n) {
-          groundGrid = 1;
+          var cOnly1 = { r: cSum[1].r / cSum[1].n, g: cSum[1].g / cSum[1].n, b: cSum[1].b / cSum[1].n };
+          if (cross.patch) groundGrid = rgbDist(cOnly1, cross.ground) < rgbDist(cOnly1, cross.patch) ? 1 : 0;
+          else groundGrid = ground === "dirt" ? 0 : 1;
         } else if (ground === "dirt") {
           groundGrid = 0;
         }
@@ -1138,9 +1143,165 @@
   var CROSS_GROUND_MASK = { 1: "N", 2: "E", 4: "S", 8: "W", 3: "NE", 6: "SE", 12: "SW", 9: "NW" };
   var CROSS_LABEL_MASK = { Fill: 0, Ground: 15, N: 1, NE: 3, E: 2, SE: 6, S: 4, SW: 12, W: 8, NW: 9, IN_NW: 0, IN_NE: 0, IN_SE: 0, IN_SW: 0 };
   var CROSS_LABEL_ORDER = ["Fill", "N", "NE", "E", "SE", "S", "SW", "W", "NW", "IN_NW", "IN_NE", "IN_SE", "IN_SW"];
-  var CROSS_TIP = "Labels: Fill = plain ground, no edge. N, NE, E, SE, S, SW, W, NW = ground on that side or corner of the tile. IN_NW, IN_NE, IN_SE, IN_SW = a notch in the patch at that corner.";
+  var CROSS_TIP = "Labels: Fill = plain ground, no edge. N, NE, E, SE, S, SW, W, NW = ground on that side or corner of the tile. IN_NW, IN_NE, IN_SE, IN_SW = a notch in the patch at that corner. Click or right-click a tile in the box to set its label by hand.";
   var CROSS_SIDES_AT = { NW: ["N", "W"], NE: ["N", "E"], SE: ["S", "E"], SW: ["S", "W"] };
   var CROSS_SIDE_BIT = { N: 1, E: 2, S: 4, W: 8 };
+
+  /*
+   * Guide layout (step 36). Dave's sheet has a numbered 5 x 5 guide in the
+   * middle: light patch in the middle, dark blue ground around it. Verified
+   * against the 4x guide crop:
+   *   9 = NW, 8 = N, 7 = NE, 4 = E, 1 = SE, 16 = S, 15 = SW, 12 = W;
+   *   10 = IN_NW, 6 = IN_NE, 2 = IN_SE, 14 = IN_SW;
+   *   11, 5, 13, 3 = extra diagonal pieces.
+   * Each guide position names the side of the tile where the ground is.
+   */
+  var CROSS_GUIDE_LAYOUT = [
+    ["", "NW", "N", "NE", ""],
+    ["extra0", "IN_NW", "Fill", "IN_NE", "extra1"],
+    ["W", "Fill", "Fill", "Fill", "E"],
+    ["extra2", "IN_SW", "Fill", "IN_SE", "extra3"],
+    ["", "SW", "S", "SE", ""]
+  ];
+  var CROSS_GUIDE_TOL = 100;
+  var CROSS_GUIDE_MIN = 0.56;
+  var CROSS_MANUAL_LABELS = ["Fill", "Ground", "N", "NE", "E", "SE", "S", "SW", "W", "NW", "IN_NW", "IN_NE", "IN_SE", "IN_SW"];
+
+  function guidePixelKind(c) {
+    var lum = 0.299 * c.r + 0.587 * c.g + 0.114 * c.b;
+    var mx = Math.max(c.r, c.g, c.b), mn = Math.min(c.r, c.g, c.b);
+    /* Dark blue ground of the guide. */
+    if (lum < 110 && c.b > c.r + 10 && c.b >= c.g + 2) return 1;
+    /* Warm light grey/beige patch of the guide (white gaps and black digits are not counted). */
+    if (lum >= 140 && (c.r - c.b) >= 5 && (mx - mn) <= 85) return 0;
+    return -1;
+  }
+
+  /*
+   * Find the guide block on the sheet: 5 x 5 tiles with dark blue ground on
+   * the outer ring and a light patch in the middle. Returns the guide tiles
+   * as binary shapes (1 = ground, 0 = patch, -1 = other).
+   */
+  function findGuide(data, sheetW, sheetH, ts) {
+    var cols = Math.floor(sheetW / ts), rows = Math.floor(sheetH / ts);
+    if (cols < 5 || rows < 5) return null;
+    var fracs = new Array(cols * rows);
+    var cy, cx, y, x;
+    for (cy = 0; cy < rows; cy++) {
+      for (cx = 0; cx < cols; cx++) {
+        var navy = 0, light = 0, opaque = 0;
+        for (y = 0; y < ts; y++) {
+          for (x = 0; x < ts; x++) {
+            var i = ((cy * ts + y) * sheetW + cx * ts + x) * 4;
+            if (data[i + 3] < ALPHA_CUT) continue;
+            opaque++;
+            var k = guidePixelKind({ r: data[i], g: data[i + 1], b: data[i + 2] });
+            if (k === 1) navy++;
+            else if (k === 0) light++;
+          }
+        }
+        fracs[cy * cols + cx] = opaque ? { navy: navy / opaque, light: light / opaque } : { navy: 0, light: 0 };
+      }
+    }
+    var outerPos = [[0, 1], [0, 2], [0, 3], [1, 0], [2, 0], [3, 0], [1, 4], [2, 4], [3, 4], [4, 1], [4, 2], [4, 3]];
+    var centrePos = [[1, 2], [2, 1], [2, 2], [2, 3], [3, 2]];
+    var innerPos = [[1, 1], [1, 3], [3, 1], [3, 3]];
+    var extraPos = [[1, 0], [1, 4], [3, 0], [3, 4]];
+    var cornerPos = [[0, 0], [0, 4], [4, 0], [4, 4]];
+    function at(gx, gy, p) { return fracs[(gy + p[0]) * cols + (gx + p[1])]; }
+    var best = null;
+    for (var gy = 0; gy + 5 <= rows; gy++) {
+      for (var gx = 0; gx + 5 <= cols; gx++) {
+        var outer = 0, centre = 0, inner = 0, extra = 0, ok = true;
+        var oi;
+        for (oi = 0; oi < outerPos.length; oi++) {
+          var fo = at(gx, gy, outerPos[oi]);
+          if (fo.navy >= 0.10 && fo.navy + fo.light >= 0.45) outer++;
+        }
+        for (oi = 0; oi < centrePos.length; oi++) {
+          var fc = at(gx, gy, centrePos[oi]);
+          if (fc.light >= 0.45 && fc.navy < 0.15) centre++;
+        }
+        for (oi = 0; oi < innerPos.length; oi++) {
+          var fi = at(gx, gy, innerPos[oi]);
+          if (fi.light >= 0.32 && fi.navy >= 0.05) inner++;
+        }
+        for (oi = 0; oi < extraPos.length; oi++) {
+          var fe = at(gx, gy, extraPos[oi]);
+          if (fe.light >= 0.12 && fe.navy >= 0.10) extra++;
+        }
+        for (oi = 0; oi < cornerPos.length; oi++) {
+          if (at(gx, gy, cornerPos[oi]).navy >= 0.25) { ok = false; break; }
+        }
+        if (!ok || outer < 10 || centre < 4 || inner < 3 || extra < 2) continue;
+        var score = outer * 2 + centre * 2 + inner + extra;
+        if (!best || score > best.score) best = { gx: gx, gy: gy, score: score };
+      }
+    }
+    if (!best) return null;
+
+    /* Build one shape per guide position from the sheet's own guide pixels. */
+    var templates = [];
+    for (var ly = 0; ly < 5; ly++) {
+      for (var lx = 0; lx < 5; lx++) {
+        var name = CROSS_GUIDE_LAYOUT[ly][lx];
+        if (!name) continue;
+        var mask = new Int8Array(ts * ts);
+        var tx = best.gx + lx, ty = best.gy + ly;
+        for (y = 0; y < ts; y++) {
+          for (x = 0; x < ts; x++) {
+            var gi = ((ty * ts + y) * sheetW + tx * ts + x) * 4;
+            mask[y * ts + x] = data[gi + 3] < ALPHA_CUT ? -1 : guidePixelKind({ r: data[gi], g: data[gi + 1], b: data[gi + 2] });
+          }
+        }
+        templates.push({ name: name, extra: name.indexOf("extra") === 0, mask: mask });
+      }
+    }
+    return { found: true, gx: best.gx, gy: best.gy, cols: 5, rows: 5, templates: templates };
+  }
+
+  var crossGuideCache = typeof WeakMap !== "undefined" ? new WeakMap() : null;
+  function findGuideCached(data, sheetW, sheetH, ts) {
+    if (!crossGuideCache) return findGuide(data, sheetW, sheetH, ts);
+    var hit = crossGuideCache.get(data);
+    var key = sheetW + "x" + sheetH + ":" + ts;
+    if (hit && hit.key === key) return hit.guide;
+    var guide = findGuide(data, sheetW, sheetH, ts);
+    crossGuideCache.set(data, { key: key, guide: guide });
+    return guide;
+  }
+
+  /*
+   * Compare one box tile with a guide shape. Ground pixels of the box tile
+   * are the ring colour, patch pixels are the box centre colour. Only pixels
+   * that are clear on both sides are compared.
+   */
+  function compareWithGuide(data, sheetW, px, py, ts, ground, patch, tpl) {
+    var mask = tpl.mask, agree = 0, compared = 0, gCount = 0, pCount = 0, clear = 0, total = ts * ts;
+    for (var y = 0; y < ts; y++) {
+      for (var x = 0; x < ts; x++) {
+        var i = ((py + y) * sheetW + px + x) * 4;
+        if (data[i + 3] < ALPHA_CUT) { clear++; continue; }
+        var c = { r: data[i], g: data[i + 1], b: data[i + 2] };
+        var dg = rgbDist(c, ground), dp = rgbDist(c, patch);
+        var tc = -1;
+        if (dg <= CROSS_TOL && dg < dp) { tc = 1; gCount++; }
+        else if (dp <= CROSS_TOL && dp < dg) { tc = 0; pCount++; }
+        var m = mask[y * ts + x];
+        if (tc < 0 || m < 0) continue;
+        compared++;
+        if (tc === m) agree++;
+      }
+    }
+    return {
+      score: compared ? agree / compared : 0,
+      compared: compared,
+      gCount: gCount,
+      pCount: pCount,
+      clear: clear,
+      total: total
+    };
+  }
 
   function crossKind(mask) {
     if (mask === 15) return "Ground";
@@ -1195,22 +1356,82 @@
   }
 
   /*
-   * Read a cross box on the tile sheet (step 35).
+   * Label one box tile with the colour-side method (step 35 fallback for
+   * sheets that have no guide block). Returns a label or "" for drop.
+   */
+  function crossColourLabel(px, py, sideShare, cornerShare) {
+    var sideState = {};
+    var mask = 0, unclearSides = 0;
+    var sideBits = [1, 2, 4, 8];
+    for (var si = 0; si < sideBits.length; si++) {
+      var sk = sideBits[si], sh = sideShare(px, py, sk);
+      if (sh < 0 || (sh > 0.4 && sh < 0.6)) { sideState[sk] = "U"; unclearSides++; }
+      else if (sh >= 0.6) { sideState[sk] = "G"; mask |= sk; }
+      else sideState[sk] = "P";
+    }
+    var cShare = {};
+    ["NW", "NE", "SE", "SW"].forEach(function (nm) { cShare[nm] = cornerShare(px, py, nm); });
+    function cornerState(nm) {
+      var v = cShare[nm];
+      if (v < 0) return "U";
+      if (v >= 0.55) return "G";
+      if (v <= 0.4) return "P";
+      return "U";
+    }
+    if (mask === 15) return "Ground";
+    if (mask !== 0) {
+      if (unclearSides) return "";
+      var label = CROSS_GROUND_MASK[mask] || "";
+      if (!label) return "";
+      var cornerOk = true;
+      ["NW", "NE", "SE", "SW"].forEach(function (nm) {
+        if (!cornerOk) return;
+        var adjBits = CROSS_SIDE_BIT[CROSS_SIDES_AT[nm][0]] | CROSS_SIDE_BIT[CROSS_SIDES_AT[nm][1]];
+        if ((mask & adjBits) === 0 && cornerState(nm) !== "P") cornerOk = false;
+      });
+      return cornerOk ? label : "";
+    }
+    var gCorners = [];
+    ["NW", "NE", "SE", "SW"].forEach(function (nm) { if (cornerState(nm) === "G") gCorners.push(nm); });
+    if (gCorners.length === 0) {
+      if (unclearSides) return "";
+      return "Fill";
+    }
+    if (gCorners.length === 1) {
+      var gc = gCorners[0];
+      var adj = CROSS_SIDES_AT[gc];
+      var adjBits2 = CROSS_SIDE_BIT[adj[0]] | CROSS_SIDE_BIT[adj[1]];
+      var oppBits = 15 & ~adjBits2;
+      if ((mask & oppBits) !== 0) return "";
+      for (var oi = 0; oi < sideBits.length; oi++) {
+        if ((sideBits[oi] & oppBits) && sideState[sideBits[oi]] !== "P") return "";
+      }
+      return "IN_" + gc;
+    }
+    return "";
+  }
+
+  /*
+   * Read a cross box on the tile sheet (step 36).
    * The patch colour is the centre of the box; the ground colour is the ring
    * colour (the most common border colour far from the patch colour).
-   * Every tile fully inside the box gets one compass label by which sides
-   * face the ground, or IN_* when the sides are patch colour and one corner
-   * is a ground notch. Tiles that are not clean, or that do not fit a
-   * label, are dropped. Each label keeps the first clean tile. Every tile
-   * index is the absolute sheet cell (row * sheet columns + col).
+   * Every tile fully inside the box is compared with the sheet's own guide
+   * shapes (findGuide): the label names the side where the ground is.
+   * Clean tiles only; the best tile per direction is kept. A tile can also
+   * be set by hand (opts.manual: {sheet cell index: label}), and the same
+   * label can sit on several tiles. Without a guide the colour-side method
+   * is used (step 35). Every index is the absolute sheet cell
+   * (row * sheet columns + col).
    */
-  function readEdgeCross(data, sheetW, sheetH, tileSize, box) {
+  function readEdgeCross(data, sheetW, sheetH, tileSize, box, opts) {
     var ts = Math.floor(tileSize) || 32;
     var totalCols = Math.floor(sheetW / ts), totalRows = Math.floor(sheetH / ts);
-    var res = { ok: false, byLabel: {}, tiles: {}, cols: totalCols, rows: totalRows, sheetW: sheetW, sheetH: sheetH,
-      tileSize: ts, patch: null, ground: null, missing: [], read: 0, text: "Edge cross: no box set.", error: "" };
+    var res = { ok: false, byLabel: {}, tiles: {}, cells: {}, cols: totalCols, rows: totalRows, sheetW: sheetW, sheetH: sheetH,
+      tileSize: ts, patch: null, ground: null, missing: [], read: 0, text: "Edge cross: no box set.", error: "",
+      guide: { found: false } };
     if (!data || !box) return res;
     if (!totalCols || !totalRows) { res.error = "The sheet is smaller than one tile."; return res; }
+    var manual = (opts && opts.manual && typeof opts.manual === "object") ? opts.manual : {};
     var bx0 = Math.max(0, Math.round(box.x)), by0 = Math.max(0, Math.round(box.y));
     var bx1 = Math.round(box.x + box.w), by1 = Math.round(box.y + box.h);
     if (bx1 <= bx0 || by1 <= by0) { res.error = "The Edge cross box is empty."; return res; }
@@ -1235,9 +1456,9 @@
       return groundShare(data, sheetW, px + ts - sideDepth, py + sideStart, sideDepth, sideLen, G, P);
     }
     function cornerShare(px, py, name) {
-      var cx = name === "NE" || name === "SE" ? px + ts - corner : px;
-      var cy = name === "SE" || name === "SW" ? py + ts - corner : py;
-      return groundShare(data, sheetW, cx, cy, corner, corner, G, P);
+      var ccx = name === "NE" || name === "SE" ? px + ts - corner : px;
+      var ccy = name === "SE" || name === "SW" ? py + ts - corner : py;
+      return groundShare(data, sheetW, ccx, ccy, corner, corner, G, P);
     }
     function sampleCentre(tx, ty) {
       var px = tx * ts, py = ty * ts;
@@ -1270,83 +1491,109 @@
     if (!G) { res.error = "Could not find a second colour in the Edge cross box."; return res; }
     res.ground = G;
 
-    var best = {};
-    for (cy = cy0; cy < cy1; cy++) {
-      for (cx = cx0; cx < cx1; cx++) {
-        var px = cx * ts, py = cy * ts;
-        var sideState = {};
-        var mask = 0, unclearSides = 0;
-        var sideBits = [1, 2, 4, 8];
-        for (var si = 0; si < sideBits.length; si++) {
-          var sk = sideBits[si], sh = sideShare(px, py, sk);
-          if (sh < 0 || (sh > 0.4 && sh < 0.6)) { sideState[sk] = "U"; unclearSides++; }
-          else if (sh >= 0.6) { sideState[sk] = "G"; mask |= sk; }
-          else sideState[sk] = "P";
-        }
-        var cShare = {};
-        ["NW", "NE", "SE", "SW"].forEach(function (nm) { cShare[nm] = cornerShare(px, py, nm); });
-        function cornerState(nm) {
-          var v = cShare[nm];
-          if (v < 0) return "U";
-          if (v >= 0.55) return "G";
-          if (v <= 0.4) return "P";
-          return "U";
-        }
-        var label = "";
-        if (mask === 15) {
-          label = "Ground";
-        } else if (mask !== 0) {
-          if (unclearSides) continue;
-          label = CROSS_GROUND_MASK[mask] || "";
-          if (!label) continue; /* three ground sides or opposite sides: not a compass label */
-          var cornerOk = true;
-          ["NW", "NE", "SE", "SW"].forEach(function (nm) {
-            if (!cornerOk) return;
-            var adjBits = CROSS_SIDE_BIT[CROSS_SIDES_AT[nm][0]] | CROSS_SIDE_BIT[CROSS_SIDES_AT[nm][1]];
-            if ((mask & adjBits) === 0 && cornerState(nm) !== "P") cornerOk = false;
-          });
-          if (!cornerOk) continue;
-        } else {
-          var gCorners = [];
-          ["NW", "NE", "SE", "SW"].forEach(function (nm) { if (cornerState(nm) === "G") gCorners.push(nm); });
-          if (gCorners.length === 0) {
-            if (unclearSides) continue;
-            label = "Fill";
-          } else if (gCorners.length === 1) {
-            var gc = gCorners[0];
-            var adj = CROSS_SIDES_AT[gc];
-            var adjBits2 = CROSS_SIDE_BIT[adj[0]] | CROSS_SIDE_BIT[adj[1]];
-            var oppBits = 15 & ~adjBits2;
-            if ((mask & oppBits) !== 0) continue;
-            var oppClear = true, oppKeys = [1, 2, 4, 8];
-            for (var oi = 0; oi < oppKeys.length; oi++) {
-              if ((oppKeys[oi] & oppBits) && sideState[oppKeys[oi]] !== "P") oppClear = false;
-            }
-            if (!oppClear) continue;
-            label = "IN_" + gc;
-          } else continue;
-        }
-        if (!label) continue;
-        var idx = cy * totalCols + cx;
-        if (idx < 0 || idx >= totalCols * totalRows) continue;
-        if (!best[label]) best[label] = { index: idx, cx: cx, cy: cy };
+    /* The sheet's own guide gives the shape for each direction. */
+    var guide = findGuideCached(data, sheetW, sheetH, ts);
+    var fillTpl = null;
+    if (guide) {
+      res.guide = { found: true, x: guide.gx, y: guide.gy, w: guide.cols, h: guide.rows };
+      for (var ti = 0; ti < guide.templates.length; ti++) {
+        if (guide.templates[ti].name === "Fill") fillTpl = guide.templates[ti];
       }
     }
+
+    var cells = {};
+    var autoBest = {};     /* label -> best clean auto tile */
+    var manualList = [];   /* tiles set by hand, in sheet order */
+    var tileArea = ts * ts;
+    for (cy = cy0; cy < cy1; cy++) {
+      for (cx = cx0; cx < cx1; cx++) {
+        var idx = cy * totalCols + cx;
+        if (idx < 0 || idx >= totalCols * totalRows) continue;
+        var px = cx * ts, py = cy * ts;
+        var info = { index: idx, cx: cx, cy: cy, label: "", autoLabel: "", score: 0, manual: false, clean: false, dropped: false };
+        var mraw = Object.prototype.hasOwnProperty.call(manual, String(idx)) ? manual[String(idx)] : undefined;
+        if (typeof mraw === "string" && mraw) {
+          if (mraw === "drop") {
+            info.manual = true; info.dropped = true;
+            cells[idx] = info;
+            continue;
+          }
+          if (CROSS_MANUAL_LABELS.indexOf(mraw) >= 0) {
+            info.manual = true; info.clean = true; info.label = mraw; info.autoLabel = mraw;
+            manualList.push(info);
+            cells[idx] = info;
+            continue;
+          }
+        }
+        var lab = "", sc = 0;
+        if (guide && fillTpl) {
+          /* Compare the tile with the guide shapes: ground = ring colour, patch = centre colour. */
+          var base = compareWithGuide(data, sheetW, px, py, ts, G, P, fillTpl);
+          if (base.clear <= tileArea * 0.35 && base.gCount + base.pCount >= tileArea * 0.45) {
+            var gShare = base.gCount / (base.gCount + base.pCount);
+            if (gShare <= 0.02) { lab = "Fill"; sc = 1 - gShare; }
+            else {
+              var bestT = null, second = null;
+              for (ti = 0; ti < guide.templates.length; ti++) {
+                var tpl = guide.templates[ti];
+                var cmp = compareWithGuide(data, sheetW, px, py, ts, G, P, tpl);
+                if (cmp.compared < tileArea * 0.25) continue;
+                var cand = { name: tpl.name, extra: tpl.extra, score: cmp.score };
+                if (!bestT || cand.score > bestT.score) { second = bestT; bestT = cand; }
+                else if (!second || cand.score > second.score) second = cand;
+              }
+              if (bestT && !bestT.extra && bestT.score >= CROSS_GUIDE_MIN) {
+                lab = bestT.name;
+                sc = bestT.score;
+              } else if (gShare >= 0.85) {
+                /* Plain ground: no guide tile for it, so all-over ground counts. */
+                lab = "Ground";
+                sc = gShare;
+              }
+            }
+          }
+        } else {
+          lab = crossColourLabel(px, py, sideShare, cornerShare);
+          sc = lab ? 1 : 0;
+        }
+        if (lab) {
+          info.label = lab; info.autoLabel = lab; info.score = sc; info.clean = true;
+          if (!autoBest[lab] || sc > autoBest[lab].score) {
+            autoBest[lab] = { index: idx, cx: cx, cy: cy, label: lab, auto: true, score: sc };
+          }
+        }
+        cells[idx] = info;
+      }
+    }
+    res.cells = cells;
+
+    var manualByLabel = {};
+    for (var mi = 0; mi < manualList.length; mi++) {
+      var mt = manualList[mi];
+      if (!manualByLabel[mt.label]) manualByLabel[mt.label] = { index: mt.index, cx: mt.cx, cy: mt.cy, label: mt.label, manual: true, score: 1 };
+    }
+    function pick(label) {
+      if (manualByLabel[label]) return manualByLabel[label];
+      return autoBest[label] || null;
+    }
+    var best = {};
     res.read = 0;
     for (var li = 0; li < CROSS_LABEL_ORDER.length; li++) {
       var ln = CROSS_LABEL_ORDER[li];
       if (ln === "Fill") {
-        if (best.Fill || best.Ground) { res.byLabel.Fill = (best.Fill || best.Ground).index; if (best.Fill) res.tiles.Fill = best.Fill; }
-        if (best.Ground) { res.byLabel.Ground = best.Ground.index; res.tiles.Ground = best.Ground; }
-        if (best.Fill) res.read++;
-        if (best.Ground) res.read++;
-        if (!best.Fill && !best.Ground) res.missing.push("Fill");
-      } else if (best[ln]) {
-        res.byLabel[ln] = best[ln].index;
-        res.tiles[ln] = best[ln];
-        res.read++;
+        var fillPick = pick("Fill"), groundPick = pick("Ground");
+        if (fillPick) { best.Fill = fillPick; res.tiles.Fill = fillPick; res.byLabel.Fill = fillPick.index; res.read++; }
+        if (groundPick) { best.Ground = groundPick; res.tiles.Ground = groundPick; res.byLabel.Ground = groundPick.index; res.read++; }
+        if (fillPick && !groundPick) res.byLabel.Fill = fillPick.index;
+        else if (!fillPick && groundPick) res.byLabel.Fill = groundPick.index;
+        if (!fillPick && !groundPick) res.missing.push("Fill");
       } else {
-        res.missing.push(ln);
+        var pp = pick(ln);
+        if (pp) {
+          best[ln] = pp; res.tiles[ln] = pp; res.byLabel[ln] = pp.index; res.read++;
+        } else {
+          res.missing.push(ln);
+        }
       }
     }
     if (!res.read) { res.error = "No clean tiles were found inside the Edge cross box."; return res; }
@@ -1406,10 +1653,13 @@
     buildTileProfiles: buildTileProfiles,
     generatePhotoMap: generatePhotoMap,
     readEdgeCross: readEdgeCross,
+    findGuide: findGuide,
     crossFindLabel: crossFindLabel,
     crossKind: crossKind,
     crossMaskName: crossMaskName,
     CROSS_LABEL_ORDER: CROSS_LABEL_ORDER,
+    CROSS_MANUAL_LABELS: CROSS_MANUAL_LABELS,
+    CROSS_GUIDE_LAYOUT: CROSS_GUIDE_LAYOUT,
     CROSS_TIP: CROSS_TIP,
     scoreColours: scoreColours,
     rgbDist: rgbDist

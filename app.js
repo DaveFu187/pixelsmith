@@ -368,7 +368,7 @@
       for (var i = 0; i < count; i++) {
         if (Sort.GROUP_IDS.indexOf(obj.roles[i]) === -1) return null;
       }
-      return { roles: obj.roles, labels: sanitizeLabels(obj.labels, cols, rows), cross: sanitizeCross(obj.cross, cols, rows) };
+      return { roles: obj.roles, labels: sanitizeLabels(obj.labels, cols, rows), cross: sanitizeCross(obj.cross, cols, rows), crossLabels: sanitizeCrossLabels(obj.crossLabels, count) };
     } catch (err) {
       return null;
     }
@@ -386,13 +386,27 @@
     return { x: x0, y: y0, w: x1 - x0 + 1, h: y1 - y0 + 1 };
   }
 
+  function sanitizeCrossLabels(raw, count) {
+    var out = {};
+    if (!raw || typeof raw !== "object") return out;
+    var allowed = ["Fill", "Ground", "N", "NE", "E", "SE", "S", "SW", "W", "NW", "IN_NW", "IN_NE", "IN_SE", "IN_SW", "drop"];
+    for (var k in raw) {
+      if (!Object.prototype.hasOwnProperty.call(raw, k)) continue;
+      var idx = Number(k);
+      if (!isFinite(idx) || idx !== Math.floor(idx) || idx < 0 || idx >= count) continue;
+      if (typeof raw[k] !== "string" || allowed.indexOf(raw[k]) === -1) continue;
+      out[String(idx)] = raw[k];
+    }
+    return out;
+  }
+
   function saveSort() {
     if (!state.sort) return false;
     try {
       var labels = state.sort.labels.map(function (b) {
         return { x: b.x, y: b.y, w: b.w, h: b.h, group: b.group };
       });
-      window.localStorage.setItem(state.sort.key, JSON.stringify({ v: 3, roles: state.sort.roles, labels: labels, cross: state.sort.cross || null }));
+      window.localStorage.setItem(state.sort.key, JSON.stringify({ v: 4, roles: state.sort.roles, labels: labels, cross: state.sort.cross || null, crossLabels: state.sort.crossLabels || {} }));
       return true;
     } catch (err) {
       return false;
@@ -436,6 +450,7 @@
       els: [],
       toolOn: true,
       cross: saved && saved.cross ? saved.cross : null,
+      crossLabels: saved && saved.crossLabels ? saved.crossLabels : {},
       crossMode: false
     };
     labelDrag = null;
@@ -543,6 +558,31 @@
       ct.className = "label-tag";
       ct.textContent = "Edge cross";
       cd.appendChild(ct);
+      var crossRes = currentCross();
+      var grid = document.createElement("div");
+      grid.className = "cross-grid";
+      grid.style.gridTemplateColumns = "repeat(" + crossBox.w + ", minmax(0, 1fr))";
+      grid.style.gridTemplateRows = "repeat(" + crossBox.h + ", minmax(0, 1fr))";
+      for (var ry = 0; ry < crossBox.h; ry++) {
+        for (var rx = 0; rx < crossBox.w; rx++) {
+          var cIdx = (crossBox.y + ry) * state.sort.cols + (crossBox.x + rx);
+          var cInfo = crossRes && crossRes.cells ? crossRes.cells[cIdx] : null;
+          var cellEl = document.createElement("div");
+          cellEl.className = "cross-cell";
+          cellEl.setAttribute("data-index", String(cIdx));
+          cellEl.title = "Sheet tile " + cIdx + ": " + (cInfo && cInfo.label ? cInfo.label : "no label") +
+            (cInfo && cInfo.manual ? " (set by hand)" : "") + ". Click or right-click to set the label.";
+          if (cInfo && cInfo.label) {
+            var chip = document.createElement("span");
+            chip.className = "cross-label";
+            chip.textContent = cInfo.label;
+            if (cInfo.manual) cellEl.classList.add("is-manual");
+            cellEl.appendChild(chip);
+          }
+          grid.appendChild(cellEl);
+        }
+      }
+      cd.appendChild(grid);
       labelBoxesEl.appendChild(cd);
     }
 
@@ -576,6 +616,7 @@
 
   labelBoxesEl.addEventListener("pointerdown", function (e) {
     if (!state.sort) return;
+    if (e.target && e.target.closest && e.target.closest(".cross-cell")) return;
     if (e.pointerType === "mouse" && e.button !== 0) return;
     var el = e.target && e.target.closest ? e.target.closest(".label-box") : null;
     var boxId = el && el.hasAttribute("data-id") ? Number(el.getAttribute("data-id")) : null;
@@ -611,6 +652,18 @@
       var cbox = d.moved && d.box ? d.box : { x: d.startCell.cx, y: d.startCell.cy, w: 1, h: 1 };
       state.sort.cross = cbox;
       state.sort.crossMode = false;
+      closeCrossMenu();
+      /* Keep hand-set labels only for tiles that are still inside the box. */
+      if (state.sort.crossLabels) {
+        var keptLabels = {};
+        for (var lk in state.sort.crossLabels) {
+          if (!Object.prototype.hasOwnProperty.call(state.sort.crossLabels, lk)) continue;
+          var lcell = Number(lk);
+          var lx = lcell % state.sort.cols, ly = Math.floor(lcell / state.sort.cols);
+          if (lx >= cbox.x && lx < cbox.x + cbox.w && ly >= cbox.y && ly < cbox.y + cbox.h) keptLabels[lk] = state.sort.crossLabels[lk];
+        }
+        state.sort.crossLabels = keptLabels;
+      }
       var csaved = saveSort();
       updateCrossUI();
       renderLabelBoxes();
@@ -636,6 +689,20 @@
   labelBoxesEl.addEventListener("pointercancel", function () {
     labelDrag = null;
     renderLabelBoxes();
+  });
+  labelBoxesEl.addEventListener("click", function (e) {
+    var cellEl = e.target && e.target.closest ? e.target.closest(".cross-cell") : null;
+    if (!cellEl || !state.sort || !state.sort.cross) return;
+    e.preventDefault();
+    e.stopPropagation();
+    openCrossMenu(Number(cellEl.getAttribute("data-index")), e.clientX, e.clientY);
+  });
+  labelBoxesEl.addEventListener("contextmenu", function (e) {
+    var cellEl = e.target && e.target.closest ? e.target.closest(".cross-cell") : null;
+    if (!cellEl || !state.sort || !state.sort.cross) return;
+    e.preventDefault();
+    e.stopPropagation();
+    openCrossMenu(Number(cellEl.getAttribute("data-index")), e.clientX, e.clientY);
   });
 
   function findLabel(id) {
@@ -773,11 +840,97 @@
   var crossClearBtn = document.getElementById("cross-clear");
   var crossResultEl = document.getElementById("cross-result");
 
+  var crossCache = { key: "", data: null, res: null };
   function currentCross() {
     if (!state.sort || !state.sort.cross || !state.sheet || !state.sheet.data || !state.tileSize || !PhotoMap) return null;
     var cb = state.sort.cross, ts = state.tileSize;
-    return PhotoMap.readEdgeCross(state.sheet.data, state.sheet.width, state.sheet.height, ts,
-      { x: cb.x * ts, y: cb.y * ts, w: cb.w * ts, h: cb.h * ts });
+    var manual = state.sort.crossLabels || {};
+    var key = cb.x + "," + cb.y + "," + cb.w + "," + cb.h + ":" + ts + ":" + JSON.stringify(manual);
+    if (crossCache.res && crossCache.key === key && crossCache.data === state.sheet.data) return crossCache.res;
+    var res = PhotoMap.readEdgeCross(state.sheet.data, state.sheet.width, state.sheet.height, ts,
+      { x: cb.x * ts, y: cb.y * ts, w: cb.w * ts, h: cb.h * ts }, { manual: manual });
+    crossCache = { key: key, data: state.sheet.data, res: res };
+    return res;
+  }
+  var crossZoomEl = document.getElementById("cross-zoom");
+  var crossZoomCanvas = document.getElementById("cross-zoom-canvas");
+  var crossZoomGrid = document.getElementById("cross-zoom-grid");
+  function renderCrossZoom() {
+    if (!crossZoomEl || !crossZoomCanvas || !crossZoomGrid) return;
+    if (!state.sort || !state.sort.cross || !state.sheet || !state.sheet.data) { crossZoomEl.hidden = true; return; }
+    var res = currentCross();
+    var cb = state.sort.cross, ts = state.tileSize, sCols = state.sort.cols;
+    var hostW = crossZoomEl.parentNode ? crossZoomEl.parentNode.clientWidth : 300;
+    var maxW = Math.max(180, (hostW || 320) - 26);
+    var cell = Math.max(18, Math.min(44, Math.floor(maxW / cb.w)));
+    crossZoomCanvas.width = cb.w * cell;
+    crossZoomCanvas.height = cb.h * cell;
+    crossZoomCanvas.style.width = (cb.w * cell) + "px";
+    crossZoomCanvas.style.height = (cb.h * cell) + "px";
+    var ctx = crossZoomCanvas.getContext("2d");
+    ctx.imageSmoothingEnabled = false;
+    ctx.clearRect(0, 0, crossZoomCanvas.width, crossZoomCanvas.height);
+    var sw = state.sheet.width, sh = state.sheet.height;
+    var sx = cb.x * ts, sy = cb.y * ts;
+    var bw = cb.w * ts, bh = cb.h * ts;
+    var tmp = document.createElement("canvas");
+    tmp.width = bw; tmp.height = bh;
+    var tctx = tmp.getContext("2d");
+    var region = tctx.createImageData(bw, bh);
+    for (var y = 0; y < bh; y++) {
+      for (var x = 0; x < bw; x++) {
+        var px = sx + x, py = sy + y;
+        var di = (y * bw + x) * 4;
+        if (px < sw && py < sh) {
+          var si = (py * sw + px) * 4;
+          region.data[di] = state.sheet.data[si];
+          region.data[di + 1] = state.sheet.data[si + 1];
+          region.data[di + 2] = state.sheet.data[si + 2];
+          region.data[di + 3] = state.sheet.data[si + 3];
+        }
+      }
+    }
+    tctx.putImageData(region, 0, 0);
+    ctx.drawImage(tmp, 0, 0, bw, bh, 0, 0, crossZoomCanvas.width, crossZoomCanvas.height);
+    crossZoomGrid.innerHTML = "";
+    crossZoomGrid.style.gridTemplateColumns = "repeat(" + cb.w + ", " + cell + "px)";
+    crossZoomGrid.style.gridTemplateRows = "repeat(" + cb.h + ", " + cell + "px)";
+    for (var ry = 0; ry < cb.h; ry++) {
+      for (var rx = 0; rx < cb.w; rx++) {
+        var idx = (cb.y + ry) * sCols + (cb.x + rx);
+        var info = res && res.cells ? res.cells[idx] : null;
+        var cellEl = document.createElement("div");
+        cellEl.className = "cross-cell";
+        cellEl.setAttribute("data-index", String(idx));
+        cellEl.title = "Sheet tile " + idx + ": " + (info && info.label ? info.label : "no label") +
+          (info && info.manual ? " (set by hand)" : "") + ". Click or right-click to set the label.";
+        if (info && info.label) {
+          var chip = document.createElement("span");
+          chip.className = "cross-label";
+          chip.textContent = info.label;
+          if (info.manual) cellEl.classList.add("is-manual");
+          cellEl.appendChild(chip);
+        }
+        crossZoomGrid.appendChild(cellEl);
+      }
+    }
+    crossZoomEl.hidden = false;
+  }
+  if (crossZoomGrid) {
+    crossZoomGrid.addEventListener("click", function (e) {
+      var cellEl = e.target && e.target.closest ? e.target.closest(".cross-cell") : null;
+      if (!cellEl || !state.sort || !state.sort.cross) return;
+      e.preventDefault();
+      e.stopPropagation();
+      openCrossMenu(Number(cellEl.getAttribute("data-index")), e.clientX, e.clientY);
+    });
+    crossZoomGrid.addEventListener("contextmenu", function (e) {
+      var cellEl = e.target && e.target.closest ? e.target.closest(".cross-cell") : null;
+      if (!cellEl || !state.sort || !state.sort.cross) return;
+      e.preventDefault();
+      e.stopPropagation();
+      openCrossMenu(Number(cellEl.getAttribute("data-index")), e.clientX, e.clientY);
+    });
   }
 
   function updateCrossUI() {
@@ -785,6 +938,7 @@
     if (crossClearBtn) crossClearBtn.hidden = !state.sort.cross;
     if (crossDrawBtn) crossDrawBtn.setAttribute("aria-pressed", state.sort.crossMode ? "true" : "false");
     labelBoxesEl.classList.toggle("is-cross-tool", !!state.sort.crossMode);
+    renderCrossZoom();
     if (!crossResultEl) return;
     var tip = PhotoMap && PhotoMap.CROSS_TIP ? PhotoMap.CROSS_TIP :
       "Labels: Fill = plain ground, no edge. N, NE, E, SE, S, SW, W, NW = ground on that side or corner of the tile. IN_NW, IN_NE, IN_SE, IN_SW = a notch in the patch at that corner.";
@@ -819,12 +973,75 @@
       if (!state.sort) return;
       state.sort.cross = null;
       state.sort.crossMode = false;
+      state.sort.crossLabels = {};
+      closeCrossMenu();
       saveSort();
       updateCrossUI();
       renderLabelBoxes();
       renderMaps();
     });
   }
+
+  /* ---------- Hand-set cross labels (step 36) ---------- */
+
+  var crossMenuEl = null;
+  function closeCrossMenu() {
+    if (crossMenuEl && crossMenuEl.parentNode) crossMenuEl.parentNode.removeChild(crossMenuEl);
+    crossMenuEl = null;
+  }
+  function setCrossLabel(idx, label) {
+    if (!state.sort || !state.sort.cross) return;
+    if (!state.sort.crossLabels) state.sort.crossLabels = {};
+    if (label === null) delete state.sort.crossLabels[String(idx)];
+    else state.sort.crossLabels[String(idx)] = label;
+    saveSort();
+    updateCrossUI();
+    renderLabelBoxes();
+    renderMaps();
+  }
+  function openCrossMenu(idx, clientX, clientY) {
+    closeCrossMenu();
+    if (!state.sort || !state.sort.cross) return;
+    var res = currentCross();
+    var info = res && res.cells ? res.cells[idx] : null;
+    var cur = state.sort.crossLabels ? state.sort.crossLabels[String(idx)] : undefined;
+    var menu = document.createElement("div");
+    menu.className = "cross-menu";
+    menu.setAttribute("role", "menu");
+    var head = document.createElement("div");
+    head.className = "cross-menu-head";
+    head.textContent = "Tile " + idx + " - " + (info && info.label ? info.label + (info.manual ? " (by hand)" : " (from sheet)") : "no label");
+    menu.appendChild(head);
+    var list = document.createElement("div");
+    list.className = "cross-menu-list";
+    var opts = [["", "Auto (sheet read)"], ["Fill", "Fill"], ["Ground", "Ground"], ["N", "N"], ["NE", "NE"], ["E", "E"], ["SE", "SE"], ["S", "S"], ["SW", "SW"], ["W", "W"], ["NW", "NW"], ["IN_NW", "IN_NW"], ["IN_NE", "IN_NE"], ["IN_SE", "IN_SE"], ["IN_SW", "IN_SW"], ["drop", "Ignore tile"]];
+    opts.forEach(function (o) {
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "cross-menu-btn";
+      btn.textContent = o[1];
+      if ((o[0] === "" && !cur) || (o[0] && cur === o[0])) btn.classList.add("is-current");
+      btn.addEventListener("click", function () {
+        setCrossLabel(idx, o[0] === "" ? null : o[0]);
+        closeCrossMenu();
+      });
+      list.appendChild(btn);
+    });
+    menu.appendChild(list);
+    document.body.appendChild(menu);
+    crossMenuEl = menu;
+    var w = menu.offsetWidth, h = menu.offsetHeight;
+    var x = Math.max(6, Math.min(window.innerWidth - w - 6, clientX + 6));
+    var y = Math.max(6, Math.min(window.innerHeight - h - 6, clientY + 6));
+    menu.style.left = x + "px";
+    menu.style.top = y + "px";
+  }
+  document.addEventListener("pointerdown", function (e) {
+    if (crossMenuEl && !(e.target && e.target.closest && e.target.closest(".cross-menu"))) closeCrossMenu();
+  }, true);
+  document.addEventListener("keydown", function (e) {
+    if (e.key === "Escape") closeCrossMenu();
+  });
 
   document.addEventListener("keydown", function (e) {
     if (e.key !== "Escape" || !state.sort) return;
