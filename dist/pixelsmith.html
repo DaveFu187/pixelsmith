@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="pixelsmith-build" content="44">
+  <meta name="pixelsmith-build" content="45">
   <title>PixelSmith</title>
   <style>
 :root {
@@ -609,6 +609,77 @@ main {
 .edge-cross-head .photo-title { margin: 0; flex: 1 1 100px; }
 .edge-cross .photo-help { margin: 6px 0 0; }
 .edge-cross .tile-note { margin: 6px 0 0; }
+.tile-picker-wrap {
+  margin-top: 10px;
+}
+.tile-picker-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: 4px 10px;
+}
+.tile-picker-help { font-size: 12px; color: var(--muted); }
+.tile-picker {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(34px, 1fr));
+  gap: 4px;
+  margin-top: 6px;
+  max-height: 216px;
+  overflow: auto;
+  padding: 6px;
+  background: #101217;
+  border: 1px solid var(--line);
+  border-radius: 6px;
+}
+.picker-cell {
+  position: relative;
+  display: block;
+  padding: 0;
+  line-height: 0;
+  background: #15171d;
+  border: 1px solid var(--line);
+  border-radius: 4px;
+  cursor: pointer;
+  overflow: hidden;
+  aspect-ratio: 1 / 1;
+}
+.picker-cell:hover { border-color: var(--accent); }
+.picker-cell:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.picker-cell canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+  image-rendering: pixelated;
+  image-rendering: crisp-edges;
+}
+.picker-label {
+  position: absolute;
+  left: 1px;
+  right: 1px;
+  bottom: 1px;
+  padding: 1px 2px;
+  border-radius: 2px;
+  background: rgba(16, 18, 23, 0.86);
+  color: #9ee6b0;
+  font-size: 8px;
+  font-weight: 700;
+  line-height: 1.15;
+  text-align: center;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.picker-label.is-manual { background: #ffd166; color: #101217; }
+.picker-label.is-uncertain { background: #3a2a12; color: #ffb347; }
+.picker-idx {
+  position: absolute;
+  right: 2px;
+  bottom: 1px;
+  font-size: 8px;
+  color: var(--muted);
+  line-height: 1;
+  pointer-events: none;
+}
 .label-box.is-cross {
   border-color: #ffd166;
   background: rgba(255, 209, 102, 0.14);
@@ -640,7 +711,29 @@ main {
   overflow: visible;
 }
 .cross-cell:hover { background: rgba(255, 255, 255, 0.22); }
+.sheet-label-cell {
+  position: absolute;
+  box-sizing: border-box;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  overflow: visible;
+  pointer-events: none;
+  z-index: 2;
+  line-height: 1;
+}
+.sheet-label-cell .cross-label {
+  background: #ffd166;
+  color: #101217;
+  box-shadow: 0 0 0 1px rgba(16, 18, 23, 0.7);
+}
+.sheet-label-cell.is-ignore .cross-label {
+  background: #6b7280;
+  color: #f3f4f6;
+}
 .cross-cell.is-manual { background: rgba(255, 209, 102, 0.18); }
+.cross-cell.is-uncertain { background: rgba(255, 179, 71, 0.18); }
+.cross-cell.is-manual.is-uncertain { background: rgba(255, 209, 102, 0.18); }
 .cross-label {
   display: block;
   padding: 1px 2px;
@@ -655,6 +748,12 @@ main {
   pointer-events: none;
 }
 .cross-cell.is-manual .cross-label { background: #ffd166; color: #101217; }
+.cross-label.is-uncertain {
+  background: #3a2a12;
+  color: #ffb347;
+  box-shadow: 0 0 0 1px rgba(255, 179, 71, 0.55);
+}
+.cross-cell.is-manual .cross-label.is-uncertain { background: #ffd166; color: #101217; box-shadow: none; }
 .cross-cell.has-label::after {
   content: "";
   display: block;
@@ -1315,6 +1414,9 @@ main {
   font-weight: 600;
   color: var(--text);
 }
+.map-section > .map-stage {
+  margin: 8px 0 10px;
+}
 .map-stage {
   display: flex;
   align-items: flex-start;
@@ -1478,13 +1580,13 @@ main {
       <button class="tab" role="tab" aria-selected="false" data-tab="cut" id="tab-cut">Cut &amp; Pack</button>
       <button class="tab" role="tab" aria-selected="false" data-tab="tilemaker" id="tab-tilemaker">Tile Maker</button>
     </nav>
-    <span class="build-stamp" id="build-stamp" title="PixelSmith build loaded in this page">Build 44</span>
+    <span class="build-stamp" id="build-stamp" title="PixelSmith build loaded in this page">Build 45</span>
   </header>
 
   <main>
     <section class="panel is-active" id="panel-map" role="tabpanel" aria-labelledby="tab-map">
       <p class="intro">Drop a raw tileset <code>.png</code> here. PixelSmith finds the tile size and cuts the grid.</p>
-      <p class="build-line" id="build-line">PixelSmith build 44 is loaded.</p>
+      <p class="build-line" id="build-line">PixelSmith build 45 is loaded.</p>
 
       <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Drop a tileset PNG or click to choose a file">
         <input type="file" id="file-input" accept="image/png,image/*" hidden>
@@ -1522,6 +1624,20 @@ main {
 
       <section class="map-section" id="map-section" hidden>
         <h2 class="section-title">Map</h2>
+
+        <div class="map-stage">
+          <aside class="photo-side" id="photo-side" hidden>
+            <span class="photo-side-label">Photo</span>
+            <canvas id="photo-preview" aria-label="Photo preview"></canvas>
+            <span class="photo-side-meta" id="photo-meta"></span>
+          </aside>
+          <div class="runs" id="runs-grid"></div>
+        </div>
+        <p class="edit-note" id="edit-note"></p>
+
+        <p class="map-note" id="map-note" role="status" aria-live="polite"></p>
+        <p class="cross-table" id="map-cross-table">Tile table: no Edge ring box set.</p>
+        <p class="message" id="map-message" role="status" aria-live="polite"></p>
 
         <div class="controls">
           <div class="field field-seed">
@@ -1665,9 +1781,6 @@ main {
         </div>
         <p class="message" id="box-note" role="status" aria-live="polite"></p>
 
-        <p class="map-note" id="map-note" role="status" aria-live="polite"></p>
-        <p class="cross-table" id="map-cross-table">Tile table: no Edge cross box set.</p>
-        <p class="message" id="map-message" role="status" aria-live="polite"></p>
 
         <section class="markup-bar" id="markup-bar" aria-label="Map markup">
           <div class="markup-row">
@@ -1703,15 +1816,7 @@ main {
           <p class="message" id="markup-message" role="status" aria-live="polite"></p>
         </section>
 
-        <div class="map-stage">
-          <aside class="photo-side" id="photo-side" hidden>
-            <span class="photo-side-label">Photo</span>
-            <canvas id="photo-preview" aria-label="Photo preview"></canvas>
-            <span class="photo-side-meta" id="photo-meta"></span>
-          </aside>
-          <div class="runs" id="runs-grid"></div>
-        </div>
-        <p class="edit-note" id="edit-note"></p>
+
       </section>
 
       <section class="label-section" id="label-section" hidden>
@@ -1720,15 +1825,22 @@ main {
           <button id="label-tool" class="btn btn-small" type="button" aria-pressed="true">Label tiles: on</button>
         </div>
         <p class="sort-help">Drag over the sheet to draw a box, then pick a name for it. Click a box to rename or delete it. Labeled tiles keep their name and skip the auto sorter.</p>
-        <section class="edge-cross" id="edge-cross" aria-label="Edge cross">
+        <section class="edge-cross" id="edge-cross" aria-label="Edge ring">
           <div class="edge-cross-head">
-            <h3 class="photo-title">Edge cross</h3>
-            <button id="cross-draw" class="btn btn-small" type="button" aria-pressed="false">Draw Edge cross box</button>
+            <h3 class="photo-title">Edge ring</h3>
+            <button id="cross-draw" class="btn btn-small" type="button" aria-pressed="false">Draw Edge ring box</button>
             <button id="cross-clear" class="btn btn-small" type="button" hidden>Clear box</button>
           </div>
-          <p class="photo-help">Drag one box over the dirt ring around the grass patch at the top left of your tileset. Photo to map reads the tiles inside the box against the tile guide printed on the sheet and places them by compass label: the label names the side where the ground is. Click or right-click a tile in the box to set or fix its label by hand (green = read from the sheet, yellow = set by hand). Saved with the label boxes.</p>
-          <p class="tile-note" id="cross-result" title="Labels: Fill = plain ground, no edge. N, NE, E, SE, S, SW, W, NW = ground on that side or corner of the tile. IN_NW, IN_NE, IN_SE, IN_SW = a notch in the patch at that corner. Click or right-click a tile in the box to set its label by hand.">Edge cross: no box set.</p>
-          <p class="cross-table" id="cross-table">Tile table: no Edge cross box set.</p>
+          <p class="photo-help">Drag one box over the dirt ring around the grass patch at the top left of your tileset. Photo to map reads the tiles inside the box against the tile guide printed on the sheet and places them by compass label: the label names the side where the ground is. Click or right-click any tile on the sheet or in the tile picker to set or fix its label by hand, with or without a box (green = read from the sheet, yellow = set by hand, ? = check by hand). Hand labels alone can build a map. Saved with the label boxes.</p>
+          <p class="tile-note" id="cross-result" title="Labels: Fill = plain ground, no edge. N, NE, E, SE, S, SW, W, NW = ground on that side or corner of the tile. IN_NW, IN_NE, IN_SE, IN_SW = a notch in the patch at that corner. Click or right-click a tile in the box to set its label by hand.">Edge ring: no box set.</p>
+          <p class="cross-table" id="cross-table">Tile table: no Edge ring box set.</p>
+          <div class="tile-picker-wrap">
+            <div class="tile-picker-head">
+              <span class="photo-title">Tile picker</span>
+              <span class="tile-picker-help">Click or right-click a tile here to set its label. No box is needed.</span>
+            </div>
+            <div class="tile-picker" id="tile-picker" role="group" aria-label="Tile picker"></div>
+          </div>
           <div class="cross-zoom" id="cross-zoom" hidden>
             <canvas id="cross-zoom-canvas"></canvas>
             <div class="cross-zoom-grid" id="cross-zoom-grid"></div>
@@ -3599,7 +3711,7 @@ main {
   }
 
   /*
-   * Step 41: edge cross only tiles.
+   * Step 41: edge ring only tiles.
    * grid value 1 is the ring ground (the Ground label) and 0 is the patch
    * (Fill and edge labels). These helpers never read roles, saved labels or
    * old sort picks. The cross box is the only source of tile indices.
@@ -3646,18 +3758,21 @@ main {
     for (var z = 0; z < n; z++) tiles[z] = -1;
     var notes = [];
     if (!cross || !cross.ok || !cross.byLabel) {
-      notes.push("The Edge cross box is set but could not be read, so no old sort or label tiles are used. Fix the box or press Clear box.");
+      notes.push("The Edge ring box is set but could not be read, so no old sort or label tiles are used. Fix the box or press Clear box.");
       return { ok: false, tiles: tiles, grid: new Uint8Array(n), notes: notes };
     }
     var cc = cross.cols || 0, cr = cross.rows || 0;
     if (!cc || !cr || (tileCount && cc * cr !== tileCount)) {
-      notes.push("The Edge cross box does not match the loaded sheet grid, so no tiles are used. Draw the box again.");
+      notes.push("The Edge ring box does not match the loaded sheet grid, so no tiles are used. Draw the box again.");
       return { ok: false, tiles: tiles, grid: new Uint8Array(n), notes: notes };
     }
     /* Step 44: name every missing label in the map note, not only the ones
      * that map cells happen to need. */
     if (cross.missing && cross.missing.length) {
-      notes.push("Edge cross box is missing: " + cross.missing.join(", ") + ".");
+      notes.push((cross.manualOnly ? "Edge ring is missing: " : "Edge ring box is missing: ") + cross.missing.join(", ") + ".");
+    }
+    if (cross.manualOnly) {
+      notes.push("Map built from " + cross.read + " hand-set Edge ring label" + (cross.read === 1 ? "" : "s") + ".");
     }
     var useBoth = layersBoth !== false;
     var outGrid = new Uint8Array(n);
@@ -3798,7 +3913,7 @@ main {
     }
 
     /*
-     * Step 41: when an edge cross box exists, it is the only source of map
+     * Step 41: when an edge ring box exists, it is the only source of map
      * tiles. The ground/patch grid comes straight from the photo colours
      * against the cross ring and patch colours. Roles, saved sort picks,
      * label boxes and old photo settings are not read here.
@@ -4344,7 +4459,7 @@ main {
     }
 
     /*
-     * 9. Edge cross pass (step 35): when a cross was read from the sheet,
+     * 9. Edge ring pass (step 35): when a cross was read from the sheet,
      * each cell gets a compass label from its ground neighbours and draws
      * the tile read for that label. Ground cells use the plain ground tile.
      * A label with no tile falls back to a known label tile, and the missing
@@ -4356,7 +4471,7 @@ main {
       var gridCount = opts.profiles ? opts.profiles.length : 0;
       var crossCols = cross.cols || 0, crossRows = cross.rows || 0;
       if (crossCols && crossRows && crossCols * crossRows !== gridCount) {
-        addNote("The Edge cross box does not match the loaded sheet grid, so the photo map keeps the plain tiles. Draw the box again.");
+        addNote("The Edge ring box does not match the loaded sheet grid, so the photo map keeps the plain tiles. Draw the box again.");
       } else {
         /* Find which grid value (0 or 1) is the ground colour of the ring. */
         var cSum = [{ r: 0, g: 0, b: 0, n: 0 }, { r: 0, g: 0, b: 0, n: 0 }];
@@ -4462,7 +4577,7 @@ main {
     };
   }
 
-  /* ---------- Edge cross (step 35) ---------- */
+  /* ---------- Edge ring (step 35) ---------- */
 
   /*
    * Compass labels for the cross tiles. A label names the side of the tile
@@ -4477,7 +4592,7 @@ main {
   var CROSS_GROUND_MASK = { 1: "N", 2: "E", 4: "S", 8: "W", 3: "NE", 6: "SE", 12: "SW", 9: "NW" };
   var CROSS_LABEL_MASK = { Fill: 0, Ground: 15, N: 1, NE: 3, E: 2, SE: 6, S: 4, SW: 12, W: 8, NW: 9, IN_NW: 0, IN_NE: 0, IN_SE: 0, IN_SW: 0 };
   var CROSS_LABEL_ORDER = ["Fill", "N", "NE", "E", "SE", "S", "SW", "W", "NW", "IN_NW", "IN_NE", "IN_SE", "IN_SW"];
-  var CROSS_TIP = "Labels: Fill = plain ground, no edge. N, NE, E, SE, S, SW, W, NW = ground on that side or corner of the tile. IN_NW, IN_NE, IN_SE, IN_SW = a notch in the patch at that corner. Click or right-click a tile in the box to set its label by hand.";
+  var CROSS_TIP = "Labels: Fill = plain ground, no edge. N, NE, E, SE, S, SW, W, NW = ground on that side or corner of the tile. IN_NW, IN_NE, IN_SE, IN_SW = a notch in the patch at that corner. Click or right-click any tile on the sheet to set its label by hand. A ? chip means check that label by hand.";
   var CROSS_SIDES_AT = { NW: ["N", "W"], NE: ["N", "E"], SE: ["S", "E"], SW: ["S", "W"] };
   var CROSS_SIDE_BIT = { N: 1, E: 2, S: 4, W: 8 };
 
@@ -4822,17 +4937,17 @@ main {
     var ts = Math.floor(tileSize) || 32;
     var totalCols = Math.floor(sheetW / ts), totalRows = Math.floor(sheetH / ts);
     var res = { ok: false, byLabel: {}, tiles: {}, cells: {}, cols: totalCols, rows: totalRows, sheetW: sheetW, sheetH: sheetH,
-      tileSize: ts, patch: null, ground: null, missing: [], read: 0, text: "Edge cross: no box set.", error: "",
-      guide: { found: false }, box: null };
+      tileSize: ts, patch: null, ground: null, missing: [], read: 0, text: "Edge ring: no box set.", error: "",
+      uncertain: {}, manualTiles: {}, guide: { found: false }, box: null };
     if (!data || !box) return res;
     if (!totalCols || !totalRows) { res.error = "The sheet is smaller than one tile."; return res; }
     var manual = (opts && opts.manual && typeof opts.manual === "object") ? opts.manual : {};
     var bx0 = Math.max(0, Math.round(box.x)), by0 = Math.max(0, Math.round(box.y));
     var bx1 = Math.round(box.x + box.w), by1 = Math.round(box.y + box.h);
-    if (bx1 <= bx0 || by1 <= by0) { res.error = "The Edge cross box is empty."; return res; }
+    if (bx1 <= bx0 || by1 <= by0) { res.error = "The Edge ring box is empty."; return res; }
     var cx0 = Math.max(0, Math.ceil(bx0 / ts)), cy0 = Math.max(0, Math.ceil(by0 / ts));
     var cx1 = Math.min(totalCols, Math.floor(bx1 / ts)), cy1 = Math.min(totalRows, Math.floor(by1 / ts));
-    if (cx1 <= cx0 || cy1 <= cy0) { res.error = "The Edge cross box is too small for one tile."; return res; }
+    if (cx1 <= cx0 || cy1 <= cy0) { res.error = "The Edge ring box is too small for one tile."; return res; }
     res.box = { x: cx0, y: cy0, w: cx1 - cx0, h: cy1 - cy0 };
 
     var cut = Math.floor(ts * 0.2), span = ts - 2 * cut, gband = Math.max(1, Math.round(ts / 8));
@@ -4855,6 +4970,29 @@ main {
       var ccx = name === "NE" || name === "SE" ? px + ts - corner : px;
       var ccy = name === "SE" || name === "SW" ? py + ts - corner : py;
       return groundShare(data, sheetW, ccx, ccy, corner, corner, G, P);
+    }
+    /* Step 45: measured ground-side and corner mask for a tile. Used to check
+     * that a corner label did not get an edge tile and to flag unsure chips. */
+    function measuredShape(px, py) {
+      var mask = 0, corners = 0;
+      if (sideShare(px, py, 1) >= 0.6) mask |= 1;
+      if (sideShare(px, py, 2) >= 0.6) mask |= 2;
+      if (sideShare(px, py, 4) >= 0.6) mask |= 4;
+      if (sideShare(px, py, 8) >= 0.6) mask |= 8;
+      if (cornerShare(px, py, "NW") >= 0.55) corners |= 1;
+      if (cornerShare(px, py, "NE") >= 0.55) corners |= 2;
+      if (cornerShare(px, py, "SE") >= 0.55) corners |= 4;
+      if (cornerShare(px, py, "SW") >= 0.55) corners |= 8;
+      return { mask: mask, corners: corners };
+    }
+    var CROSS_INNER = { IN_NW: 1, IN_NE: 2, IN_SE: 4, IN_SW: 8 };
+    function shapeFitsLabel(label, shape) {
+      if (!shape) return true;
+      if (label === "Fill") return shape.mask === 0 && shape.corners === 0;
+      if (Object.prototype.hasOwnProperty.call(CROSS_INNER, label)) {
+        return shape.mask === 0 && (shape.corners & CROSS_INNER[label]) !== 0;
+      }
+      return shape.mask === CROSS_LABEL_MASK[label];
     }
     function sampleCentre(tx, ty) {
       var px = tx * ts, py = ty * ts;
@@ -4942,7 +5080,7 @@ main {
       for (var dbk in dBins) if (Object.prototype.hasOwnProperty.call(dBins, dbk)) {
         if (!bestD || dBins[dbk].n > bestD.n) bestD = dBins[dbk];
       }
-      if (!bestD) { res.error = "The Edge cross box has no pixels."; return res; }
+      if (!bestD) { res.error = "The Edge ring box has no pixels."; return res; }
       ref = { cx: midX, cy: midY, index: null, synthetic: true, avg: { r: Math.round(bestD.r / bestD.n), g: Math.round(bestD.g / bestD.n), b: Math.round(bestD.b / bestD.n) } };
       refSource = "dominant";
     }
@@ -5037,7 +5175,7 @@ main {
     }
 
     var cells = {};
-    var autoBest = {};     /* label -> best clean auto tile */
+    var autoCands = {};    /* label -> clean auto tiles, best first */
     var manualList = [];   /* tiles set by hand, in sheet order */
     for (cy = cy0; cy < cy1; cy++) {
       for (cx = cx0; cx < cx1; cx++) {
@@ -5063,7 +5201,7 @@ main {
             }
           }
         }
-        var lab = "", sc = 0;
+        var lab = "", sc = 0, secondScore = 0;
         /* Reject text tiles, white tiles, empty gaps and colours far from the ring and patch. */
         var st = crossTileStats(data, sheetW, px, py, ts, G, P);
         if (crossTileClean(st, ts)) {
@@ -5094,6 +5232,7 @@ main {
               if (bestT && !bestT.extra && bestT.score >= CROSS_GUIDE_MIN) {
                 lab = bestT.name;
                 sc = bestT.score;
+                secondScore = second ? second.score : 0;
               } else if (gShare >= CROSS_GROUND_PURE && st.fullCount === tileArea) {
                 /* Plain ground: no guide tile for it, so all-over ground counts. */
                 lab = "Ground";
@@ -5108,57 +5247,127 @@ main {
         }
         if (lab) {
           info.label = lab; info.autoLabel = lab; info.score = sc; info.clean = true;
-          var betterPick = !autoBest[lab] || sc > autoBest[lab].score + 1e-9;
-          if (!betterPick && autoBest[lab] && lab === "Fill") {
-            /* Same score: the plain patch fill tile nearer the middle of the box wins. */
-            var dNew = Math.abs(cx - midX) + Math.abs(cy - midY);
-            var dOld = Math.abs(autoBest[lab].cx - midX) + Math.abs(autoBest[lab].cy - midY);
-            if (dNew < dOld) betterPick = true;
+          var shp = measuredShape(px, py);
+          var cand = { index: idx, cx: cx, cy: cy, label: lab, auto: true, score: sc, shape: shp, uncertain: false };
+          if (guide) {
+            if (sc < 0.75) cand.uncertain = true;
+            if (secondScore > 0 && secondScore > sc - 0.08) cand.uncertain = true;
+          } else {
+            /* No sheet guide: the colour-side read is only a guess. Flag it for a check. */
+            cand.uncertain = true;
           }
-          if (betterPick) {
-            autoBest[lab] = { index: idx, cx: cx, cy: cy, label: lab, auto: true, score: sc };
-          }
+          if (!shapeFitsLabel(lab, shp)) cand.uncertain = true;
+          info.uncertain = cand.uncertain;
+          (autoCands[lab] || (autoCands[lab] = [])).push(cand);
         }
         cells[idx] = info;
       }
     }
     res.cells = cells;
 
-    var manualByLabel = {};
-    for (var mi = 0; mi < manualList.length; mi++) {
-      var mt = manualList[mi];
-      if (!manualByLabel[mt.label]) manualByLabel[mt.label] = { index: mt.index, cx: mt.cx, cy: mt.cy, label: mt.label, manual: true, score: 1 };
+    /* Step 45: hand labels work on any tile of the sheet, inside or outside a
+     * box. The first hand tile in sheet order wins for each label. */
+    var manualByLabel = {}, manualTiles = {}, dropped = {};
+    var mkeys = Object.keys(manual).map(function (k) { return Number(k); }).filter(function (k) {
+      return isFinite(k) && k === Math.floor(k) && k >= 0 && k < totalCols * totalRows;
+    }).sort(function (a, b) { return a - b; });
+    for (var mi = 0; mi < mkeys.length; mi++) {
+      var mk = mkeys[mi], mv = manual[String(mk)];
+      if (mv === "drop") { dropped[mk] = true; continue; }
+      if (CROSS_MANUAL_LABELS.indexOf(mv) === -1) continue;
+      var mtx = mk % totalCols, mty = Math.floor(mk / totalCols);
+      /* Plain Fill and Ground must still be fully opaque. */
+      if ((mv === "Fill" || mv === "Ground") && !tileFullyOpaque(data, sheetW, mtx * ts, mty * ts, ts)) continue;
+      manualTiles[String(mk)] = mv;
+      if (!manualByLabel[mv]) manualByLabel[mv] = { index: mk, cx: mtx, cy: mty, label: mv, manual: true, score: 1, uncertain: false };
     }
-    function pick(label) {
-      if (manualByLabel[label]) return manualByLabel[label];
-      return autoBest[label] || null;
-    }
-    var best = {};
-    res.read = 0;
-    for (var li = 0; li < CROSS_LABEL_ORDER.length; li++) {
-      var ln = CROSS_LABEL_ORDER[li];
-      if (ln === "Fill") {
-        var fillPick = pick("Fill"), groundPick = pick("Ground");
-        if (fillPick) { best.Fill = fillPick; res.tiles.Fill = fillPick; res.byLabel.Fill = fillPick.index; res.read++; }
-        if (groundPick) { best.Ground = groundPick; res.tiles.Ground = groundPick; res.byLabel.Ground = groundPick.index; res.read++; }
-        if (fillPick && !groundPick) {
-          /* No plain Ground tile: use the opaque Fill tile outside too, never an edge tile. */
-          best.Ground = fillPick; res.tiles.Ground = fillPick; res.byLabel.Ground = fillPick.index;
-          res.byLabel.Fill = fillPick.index;
-        } else if (!fillPick && groundPick) {
-          res.byLabel.Fill = groundPick.index;
+    res.manualTiles = manualTiles;
+
+    var usedTiles = {}, picksBy = {}, best = {};
+    res.uncertain = {};
+    function candidateListFor(label) {
+      var list = (autoCands[label] || []).filter(function (c) { return !dropped[c.index]; });
+      list.sort(function (a, b) {
+        if (Math.abs(b.score - a.score) > 1e-9) return b.score - a.score;
+        if (label === "Fill") {
+          var da = Math.abs(a.cx - midX) + Math.abs(a.cy - midY);
+          var db = Math.abs(b.cx - midX) + Math.abs(b.cy - midY);
+          if (da !== db) return da - db;
         }
-        if (!fillPick && !groundPick) res.missing.push("Fill");
-      } else {
-        var pp = pick(ln);
-        if (pp) {
-          best[ln] = pp; res.tiles[ln] = pp; res.byLabel[ln] = pp.index; res.read++;
-        } else {
-          res.missing.push(ln);
+        return a.index - b.index;
+      });
+      return list;
+    }
+    /*
+     * Pick one tile for a label. Hand labels always win and are never dropped.
+     * Auto picks then check the other picks: do not share a tile with another
+     * label, and do not give a corner label an edge-shaped tile. Re-pick a
+     * better candidate when the first guess fails the check. Mark the pick
+     * unsure when a re-pick was needed or the shape does not fit.
+     */
+    function chooseFor(label) {
+      var m = manualByLabel[label];
+      if (m) {
+        var mp = { index: m.index, cx: m.cx, cy: m.cy, label: label, manual: true, score: 1, uncertain: false };
+        picksBy[label] = mp; usedTiles[mp.index] = label; res.uncertain[label] = false;
+        return mp;
+      }
+      var list = candidateListFor(label);
+      if (!list.length) { res.uncertain[label] = false; return null; }
+      var chosen = null, conflict = false, i;
+      for (i = 0; i < list.length; i++) {
+        if (!usedTiles[list[i].index] && shapeFitsLabel(label, list[i].shape)) { chosen = list[i]; break; }
+      }
+      if (!chosen) {
+        for (i = 0; i < list.length; i++) {
+          if (!usedTiles[list[i].index]) { chosen = list[i]; conflict = true; break; }
         }
       }
+      if (!chosen) {
+        for (i = 0; i < list.length; i++) {
+          if (shapeFitsLabel(label, list[i].shape)) { chosen = list[i]; conflict = true; break; }
+        }
+      }
+      if (!chosen) { chosen = list[0]; conflict = true; }
+      var mis = !shapeFitsLabel(label, chosen.shape);
+      var unc = !!chosen.uncertain || conflict || mis;
+      var pick = { index: chosen.index, cx: chosen.cx, cy: chosen.cy, label: label, auto: true, score: chosen.score, uncertain: unc };
+      picksBy[label] = pick; usedTiles[chosen.index] = label; res.uncertain[label] = unc;
+      if (cells[chosen.index]) cells[chosen.index].uncertain = unc;
+      return pick;
     }
-    if (!res.read) { res.error = "No clean tiles were found inside the Edge cross box."; return res; }
+
+    res.read = 0;
+    var fillPick = chooseFor("Fill"), groundPick = chooseFor("Ground");
+    if (fillPick) { best.Fill = fillPick; res.tiles.Fill = fillPick; res.byLabel.Fill = fillPick.index; res.read++; }
+    if (groundPick) { best.Ground = groundPick; res.tiles.Ground = groundPick; res.byLabel.Ground = groundPick.index; res.read++; }
+    if (fillPick && !groundPick) {
+      /* No plain Ground tile: use the opaque Fill tile outside too, never an edge tile. */
+      best.Ground = fillPick; res.tiles.Ground = fillPick; res.byLabel.Ground = fillPick.index;
+      res.byLabel.Fill = fillPick.index; res.uncertain.Ground = res.uncertain.Fill;
+    } else if (!fillPick && groundPick) {
+      res.byLabel.Fill = groundPick.index;
+    }
+    if (!fillPick && !groundPick) res.missing.push("Fill");
+    for (var li = 1; li < CROSS_LABEL_ORDER.length; li++) {
+      var ln = CROSS_LABEL_ORDER[li];
+      var pp = chooseFor(ln);
+      if (pp) {
+        best[ln] = pp; res.tiles[ln] = pp; res.byLabel[ln] = pp.index; res.read++;
+      } else {
+        res.missing.push(ln);
+      }
+    }
+    /* A cell whose own guess was not used, or whose label is unsure, shows ?. */
+    for (var ck in cells) {
+      if (!Object.prototype.hasOwnProperty.call(cells, ck)) continue;
+      var ci = cells[ck];
+      if (!ci || !ci.autoLabel || ci.manual) continue;
+      var chosenForCell = picksBy[ci.autoLabel] || null;
+      if (!chosenForCell || chosenForCell.index !== ci.index) ci.uncertain = true;
+      else ci.uncertain = !!res.uncertain[ci.autoLabel];
+    }
+    if (!res.read) { res.error = "No clean tiles were found inside the Edge ring box."; return res; }
     res.ok = true;
     var parts = [];
     for (var pi = 0; pi < CROSS_LABEL_ORDER.length; pi++) {
@@ -5169,7 +5378,7 @@ main {
         else if (fillN === 2) parts.push("2 Fill");
       } else if (best[pn]) parts.push(pn);
     }
-    res.text = "Edge cross: " + res.read + " tiles read (" + parts.join(", ") + ")";
+    res.text = "Edge ring: " + res.read + " tiles read (" + parts.join(", ") + ")";
     if (res.missing.length) res.text += ". Missing: " + res.missing.join(", ") + ".";
     return res;
   }
@@ -5183,8 +5392,9 @@ main {
     function okIndex(idx) {
       if (typeof idx !== "number" || !isFinite(idx) || idx < 0 || idx !== Math.floor(idx)) return false;
       if (limit && idx >= limit) return false;
-      /* When the cross names its box, only tiles inside that box may be used. */
-      if (cross.box && cross.cols) {
+      /* When the cross names its box, only tiles inside that box may be used,
+       * plus any tile the user labelled by hand (step 45). */
+      if (cross.box && cross.cols && !(cross.manualTiles && Object.prototype.hasOwnProperty.call(cross.manualTiles, String(idx)))) {
         var bx = idx % cross.cols, by = Math.floor(idx / cross.cols);
         if (bx < cross.box.x || bx >= cross.box.x + cross.box.w || by < cross.box.y || by >= cross.box.y + cross.box.h) return false;
       }
@@ -5213,11 +5423,81 @@ main {
   }
 
   /*
-   * Check a stored Edge cross against the sheet. Every stored tile index must
+   * Check a stored Edge ring against the sheet. Every stored tile index must
    * be inside the box, clean (no white or text pixels, not mostly empty) and
    * still use the stored ring ground colour or patch colour. A Fill tile must
    * also stay plain and match the stored middle tile of the box.
    */
+  /*
+   * Step 45: build a label set from hand labels alone, with no box. The map
+   * uses these labels directly. Ground and patch colours come from the hand
+   * Ground and Fill tiles so the photo map can still split ground and patch.
+   */
+  function buildManualCross(data, sheetW, sheetH, tileSize, manual) {
+    var ts = Math.floor(tileSize) || 32;
+    var totalCols = Math.floor(sheetW / ts), totalRows = Math.floor(sheetH / ts);
+    var res = { ok: false, manualOnly: true, byLabel: {}, tiles: {}, cells: {}, cols: totalCols, rows: totalRows,
+      sheetW: sheetW, sheetH: sheetH, tileSize: ts, patch: null, ground: null, mid: null, missing: [], read: 0,
+      text: "Edge ring: no hand labels set.", error: "", uncertain: {}, manualTiles: {}, box: null, guide: { found: false },
+      groundSource: "hand", patchSource: "hand" };
+    if (!data || !manual || typeof manual !== "object") return res;
+    var keys = Object.keys(manual).map(function (k) { return Number(k); }).filter(function (k) {
+      return isFinite(k) && k === Math.floor(k) && k >= 0 && k < totalCols * totalRows;
+    }).sort(function (a, b) { return a - b; });
+    for (var mi = 0; mi < keys.length; mi++) {
+      var mk = keys[mi], mv = manual[String(mk)];
+      if (CROSS_MANUAL_LABELS.indexOf(mv) === -1) continue;
+      var mx = mk % totalCols, my = Math.floor(mk / totalCols);
+      if ((mv === "Fill" || mv === "Ground") && !tileFullyOpaque(data, sheetW, mx * ts, my * ts, ts)) continue;
+      res.manualTiles[String(mk)] = mv;
+      if (!res.byLabel[mv]) res.byLabel[mv] = mk;
+      var info = { index: mk, cx: mx, cy: my, label: mv, autoLabel: mv, manual: true, clean: true, score: 1, uncertain: false };
+      res.cells[mk] = info;
+    }
+    var lblKeys = Object.keys(res.byLabel);
+    if (!lblKeys.length) return res;
+    for (var li = 0; li < lblKeys.length; li++) {
+      var lb = lblKeys[li], lk = res.byLabel[lb];
+      res.tiles[String(lk)] = lb;
+    }
+    function tileAvg(label) {
+      var idx = res.byLabel[label];
+      if (idx === undefined) return null;
+      var avg = avgPixels(data, sheetW, (idx % totalCols) * ts, Math.floor(idx / totalCols) * ts, ts, ts);
+      return avg ? { r: avg.r, g: avg.g, b: avg.b } : null;
+    }
+    res.ground = tileAvg("Ground");
+    res.patch = tileAvg("Fill");
+    if (!res.patch) {
+      for (var pi = 0; pi < lblKeys.length; pi++) {
+        if (lblKeys[pi] !== "Ground" && lblKeys[pi] !== "Fill") { res.patch = tileAvg(lblKeys[pi]); if (res.patch) break; }
+      }
+    }
+    res.mid = res.patch;
+    var parts = [];
+    for (var oi = 0; oi < CROSS_LABEL_ORDER.length; oi++) {
+      var nm = CROSS_LABEL_ORDER[oi];
+      if (nm === "Fill") {
+        var fillN = (res.byLabel.Fill !== undefined ? 1 : 0) + (res.byLabel.Ground !== undefined ? 1 : 0);
+        if (fillN === 1) parts.push("Fill");
+        else if (fillN === 2) parts.push("2 Fill");
+      } else if (res.byLabel[nm] !== undefined) parts.push(nm);
+    }
+    for (var mi2 = 0; mi2 < CROSS_LABEL_ORDER.length; mi2++) {
+      var mn = CROSS_LABEL_ORDER[mi2];
+      if (mn === "Fill") {
+        if (res.byLabel.Fill === undefined && res.byLabel.Ground === undefined) res.missing.push("Fill");
+      } else if (res.byLabel[mn] === undefined) {
+        res.missing.push(mn);
+      }
+    }
+    res.read = lblKeys.length;
+    res.ok = true;
+    res.text = "Edge ring: " + res.read + " label" + (res.read === 1 ? "" : "s") + " set by hand (" + parts.join(", ") + ")";
+    if (res.missing.length) res.text += ". Missing: " + res.missing.join(", ") + ".";
+    return res;
+  }
+
   function validateStoredCross(data, sheetW, sheetH, tileSize, stored) {
     if (!stored || typeof stored !== "object") return { ok: false, reason: "no stored box" };
     if (stored.v !== CROSS_STORE_VERSION) return { ok: false, reason: "the stored box has no current version" };
@@ -5287,6 +5567,7 @@ main {
     generatePhotoMap: generatePhotoMap,
     crossTilesFromGrid: crossTilesFromGrid,
     crossTileAt: crossTileAt,
+    buildManualCross: buildManualCross,
     readEdgeCross: readEdgeCross,
     validateStoredCross: validateStoredCross,
     crossTileStats: crossTileStats,
@@ -5566,7 +5847,7 @@ main {
  *                "Paths"  - path tiles and their blend tiles
  *   tileset.tsx  external tileset, firstgid 1, full tileset image
  *   tileset.png  copy of the user's tileset image bytes
- *   cross-table.txt  edge cross label table (col,row for each label), when given
+ *   cross-table.txt  edge ring label table (col,row for each label), when given
  * and packs the files into one .zip (stored, no compression).
  */
 (function (root) {
@@ -11553,7 +11834,7 @@ main {
          * boxes and tile tiles. Clear all of them and show a visible line. */
         return {
           oldSort: true, roles: null, labels: [], cross: null, crossLabels: {},
-          crossNotice: "Old saved sort picks and label boxes cleared. Press Draw Edge cross box again."
+          crossNotice: "Old saved sort picks and label boxes cleared. Press Draw Edge ring box again."
         };
       }
       for (var i = 0; i < count; i++) {
@@ -11563,12 +11844,12 @@ main {
       var cross = null, crossNotice = "";
       if (obj.cross) {
         if (!obj.cross.v || obj.cross.v !== CROSS_VERSION) {
-          /* Cross boxes saved before step 39 have no version or per-tile labels. */
-          crossNotice = "Old edge cross box cleared, press Draw Edge cross box again";
-          crossLabels = {};
+          /* Cross boxes saved before step 39 have no version or per-tile labels.
+           * Step 45: keep any hand-set labels, because they work without a box. */
+          crossNotice = "Old Edge ring box cleared, press Draw Edge ring box again";
         } else {
           cross = sanitizeCross(obj.cross, cols, rows);
-          if (!cross) { crossNotice = "Saved Edge cross box cleared, press Draw Edge cross box again"; crossLabels = {}; }
+          if (!cross) { crossNotice = "Saved Edge ring box cleared, press Draw Edge ring box again"; }
         }
       }
       return { roles: obj.roles, labels: sanitizeLabels(obj.labels, cols, rows), cross: cross, crossLabels: crossLabels, crossNotice: crossNotice };
@@ -11691,12 +11972,12 @@ main {
     if (state.sort.cross && !crossNotice && PhotoMap && PhotoMap.validateStoredCross) {
       var crossCheck = PhotoMap.validateStoredCross(state.sheet.data, state.sheet.width, state.sheet.height, ts, state.sort.cross);
       if (!crossCheck.ok) {
-        crossNotice = "Saved Edge cross box cleared: " + crossCheck.reason + ". Press Draw Edge cross box again.";
+        crossNotice = "Saved Edge ring box cleared: " + crossCheck.reason + ". Press Draw Edge ring box again.";
       }
     }
     if (crossNotice) {
       state.sort.cross = null;
-      state.sort.crossLabels = {};
+      /* Step 45: hand labels are kept when a saved box is cleared. */
       state.sort.crossNotice = crossNotice;
       saveSort();
     }
@@ -11804,7 +12085,7 @@ main {
       boxStyle(cd, crossBox);
       var ct = document.createElement("span");
       ct.className = "label-tag";
-      ct.textContent = "Edge cross";
+      ct.textContent = "Edge ring";
       cd.appendChild(ct);
       var crossRes = currentCross();
       var grid = document.createElement("div");
@@ -11818,17 +12099,20 @@ main {
           var cellEl = document.createElement("div");
           cellEl.className = "cross-cell";
           cellEl.setAttribute("data-index", String(cIdx));
-          cellEl.title = "Sheet tile " + cIdx + ": " + (cInfo && cInfo.label ? cInfo.label : "no label") +
-            (cInfo && cInfo.manual ? " (set by hand)" : "") + ". Click or right-click to set the label.";
+          var cUnc = !!(cInfo && cInfo.uncertain && !cInfo.manual);
+          cellEl.title = "Sheet tile " + cIdx + ": " + (cInfo && cInfo.label ? cInfo.label + (cUnc ? "?" : "") : "no label") +
+            (cInfo && cInfo.manual ? " (set by hand)" : "") + (cUnc ? " (check this label by hand)" : "") +
+            ". Click or right-click to set the label.";
           if (cInfo && cInfo.label) {
+            if (cUnc) cellEl.classList.add("is-uncertain");
             if (labelBoxesEl.clientWidth / state.sort.cols < 12) {
               /* Too small for text on the sheet: show a dot; the zoom box below has the labels. */
               cellEl.classList.add("has-label");
               if (cInfo.manual) cellEl.classList.add("is-manual");
             } else {
               var chip = document.createElement("span");
-              chip.className = "cross-label";
-              chip.textContent = cInfo.label;
+              chip.className = "cross-label" + (cUnc ? " is-uncertain" : "");
+              chip.textContent = cInfo.label + (cUnc ? "?" : "");
               if (cInfo.manual) cellEl.classList.add("is-manual");
               cellEl.appendChild(chip);
             }
@@ -11840,11 +12124,92 @@ main {
       labelBoxesEl.appendChild(cd);
     }
 
+    /* Step 45: show hand-set labels on any sheet tile outside the ring box. */
+    var manualMap = state.sort.crossLabels || {};
+    var mcols = state.sort.cols, mrows = state.sort.rows, cbox = state.sort.cross;
+    Object.keys(manualMap).forEach(function (mk) {
+      var midx = Number(mk), mlab = manualMap[mk];
+      if (!isFinite(midx) || midx < 0 || midx >= mcols * mrows) return;
+      var mx = midx % mcols, my = Math.floor(midx / mcols);
+      if (cbox && mx >= cbox.x && mx < cbox.x + cbox.w && my >= cbox.y && my < cbox.y + cbox.h) return;
+      var cell = document.createElement("div");
+      cell.className = "sheet-label-cell" + (mlab === "drop" ? " is-ignore" : "");
+      boxStyle(cell, { x: mx, y: my, w: 1, h: 1 });
+      var chip = document.createElement("span");
+      chip.className = "cross-label is-manual";
+      chip.textContent = mlab === "drop" ? "Ignore" : mlab;
+      cell.appendChild(chip);
+      labelBoxesEl.appendChild(cell);
+    });
+
     if (labelDrag && labelDrag.moved && labelDrag.box) {
       var dd = document.createElement("div");
       dd.className = "label-box is-preview" + (labelDrag.crossMode ? " is-cross" : "");
       boxStyle(dd, labelDrag.box);
       labelBoxesEl.appendChild(dd);
+    }
+    renderTilePicker();
+  }
+
+  /* Step 45: small thumbnails of every sheet tile, so a tile off screen can
+   * still be labelled by hand with the same menu. */
+  function renderTilePicker() {
+    if (!tilePickerEl) return;
+    tilePickerEl.innerHTML = "";
+    if (!state.sort || !state.sheet || !state.sheet.data) return;
+    var cols = state.sort.cols, rows = state.sort.rows, ts = state.sort.ts;
+    var manualMap = state.sort.crossLabels || {};
+    var res = state.sort.cross ? currentCross() : manualLabelsCross();
+    var sheetW = state.sheet.width, sdata = state.sheet.data;
+    for (var pi = 0; pi < cols * rows; pi++) {
+      var px = pi % cols, py = Math.floor(pi / cols);
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "picker-cell";
+      btn.setAttribute("data-index", String(pi));
+      var thumb = document.createElement("canvas");
+      thumb.width = ts; thumb.height = ts;
+      var tctx = thumb.getContext("2d");
+      var timg = tctx.createImageData(ts, ts);
+      for (var yy = 0; yy < ts; yy++) {
+        for (var xx = 0; xx < ts; xx++) {
+          var si = ((py * ts + yy) * sheetW + px * ts + xx) * 4;
+          var di = (yy * ts + xx) * 4;
+          timg.data[di] = sdata[si]; timg.data[di + 1] = sdata[si + 1]; timg.data[di + 2] = sdata[si + 2]; timg.data[di + 3] = sdata[si + 3];
+        }
+      }
+      tctx.putImageData(timg, 0, 0);
+      btn.appendChild(thumb);
+      var cur = manualMap[String(pi)];
+      var info = res && res.cells ? res.cells[pi] : null;
+      var badgeTxt = "";
+      if (cur === "drop") badgeTxt = "Ignore";
+      else if (cur) badgeTxt = cur;
+      else if (info && info.label) badgeTxt = info.label + (info.uncertain && !info.manual ? "?" : "");
+      if (badgeTxt) {
+        var badge = document.createElement("span");
+        badge.className = "picker-label" + (cur ? " is-manual" : (info && info.uncertain && !info.manual ? " is-uncertain" : ""));
+        badge.textContent = badgeTxt;
+        btn.appendChild(badge);
+      } else {
+        var idxTag = document.createElement("span");
+        idxTag.className = "picker-idx";
+        idxTag.textContent = String(pi);
+        btn.appendChild(idxTag);
+      }
+      btn.title = "Tile " + pi + " (col " + px + ", row " + py + "): " + (badgeTxt || "no label") + ". Click or right-click to set its label by hand.";
+      btn.setAttribute("aria-label", btn.title);
+      (function (tileIndex) {
+        btn.addEventListener("click", function (ev) {
+          ev.preventDefault(); ev.stopPropagation();
+          openCrossMenu(tileIndex, ev.clientX, ev.clientY);
+        });
+        btn.addEventListener("contextmenu", function (ev) {
+          ev.preventDefault(); ev.stopPropagation();
+          openCrossMenu(tileIndex, ev.clientX, ev.clientY);
+        });
+      })(pi);
+      tilePickerEl.appendChild(btn);
     }
   }
 
@@ -11909,24 +12274,14 @@ main {
       state.sort.crossNotice = "";
       state.sort.sortNotice = "";
       closeCrossMenu();
-      /* Keep hand-set labels only for tiles that are still inside the box. */
-      if (state.sort.crossLabels) {
-        var keptLabels = {};
-        for (var lk in state.sort.crossLabels) {
-          if (!Object.prototype.hasOwnProperty.call(state.sort.crossLabels, lk)) continue;
-          var lcell = Number(lk);
-          var lx = lcell % state.sort.cols, ly = Math.floor(lcell / state.sort.cols);
-          if (lx >= cbox.x && lx < cbox.x + cbox.w && ly >= cbox.y && ly < cbox.y + cbox.h) keptLabels[lk] = state.sort.crossLabels[lk];
-        }
-        state.sort.crossLabels = keptLabels;
-      }
+      /* Step 45: hand-set labels are sheet-wide and are kept when a box is drawn. */
       refreshStoredCross();
       var csaved = saveSort();
       updateCrossUI();
       renderLabelBoxes();
       renderMaps();
-      if (!csaved) setMessage(sortNote, "Edge cross box set. This browser did not let PixelSmith save it.", "error");
-      else setMessage(sortNote, "Edge cross box set and saved.", "ok");
+      if (!csaved) setMessage(sortNote, "Edge ring box set. This browser did not let PixelSmith save it.", "error");
+      else setMessage(sortNote, "Edge ring box set and saved.", "ok");
       return;
     }
     if (d.moved && state.sort.toolOn && d.box) {
@@ -11938,12 +12293,17 @@ main {
     } else {
       state.sort.selectedBoxId = null;
       state.sort.pendingBox = null;
+      /* Step 45: a click on any sheet tile opens the hand label menu. */
+      if (e && d.startCell && !d.moved) {
+        var clickIdx = d.startCell.cy * state.sort.cols + d.startCell.cx;
+        openCrossMenu(clickIdx, e.clientX, e.clientY);
+      }
     }
     renderLabelBoxes();
     renderLabelBar();
   }
 
-  labelBoxesEl.addEventListener("pointerup", endLabelDrag);
+  labelBoxesEl.addEventListener("pointerup", function (e) { endLabelDrag(e); });
   labelBoxesEl.addEventListener("pointercancel", function () {
     labelDrag = null;
     renderLabelBoxes();
@@ -11956,11 +12316,18 @@ main {
     openCrossMenu(Number(cellEl.getAttribute("data-index")), e.clientX, e.clientY);
   });
   labelBoxesEl.addEventListener("contextmenu", function (e) {
+    if (!state.sort || !state.sheet) return;
     var cellEl = e.target && e.target.closest ? e.target.closest(".cross-cell") : null;
-    if (!cellEl || !state.sort || !state.sort.cross) return;
+    var idx;
+    if (cellEl) idx = Number(cellEl.getAttribute("data-index"));
+    else {
+      var sc = cellFromEvent(e);
+      idx = sc.cy * state.sort.cols + sc.cx;
+    }
+    if (!isFinite(idx) || idx < 0) return;
     e.preventDefault();
     e.stopPropagation();
-    openCrossMenu(Number(cellEl.getAttribute("data-index")), e.clientX, e.clientY);
+    openCrossMenu(idx, e.clientX, e.clientY);
   });
 
   function findLabel(id) {
@@ -12092,16 +12459,17 @@ main {
     }
   });
 
-  /* ---------- Edge cross box (step 33) ---------- */
+  /* ---------- Edge ring box (step 33) ---------- */
 
   var crossDrawBtn = document.getElementById("cross-draw");
   var crossClearBtn = document.getElementById("cross-clear");
   var crossResultEl = document.getElementById("cross-result");
   var crossTableEl = document.getElementById("cross-table");
   var mapCrossTableEl = document.getElementById("map-cross-table");
+  var tilePickerEl = document.getElementById("tile-picker");
   var CROSS_TABLE_ORDER = ["Fill", "Ground", "N", "NE", "E", "SE", "S", "SW", "W", "NW", "IN_NW", "IN_NE", "IN_SE", "IN_SW"];
 
-  /* STEP 41: label -> sheet cell (col,row) table from the Edge cross result. */
+  /* STEP 41: label -> sheet cell (col,row) table from the Edge ring result. */
   function crossTableText(res) {
     if (!res || !res.ok || !res.byLabel || !res.cols) return "";
     var cols = res.cols, parts = [], seen = {};
@@ -12126,10 +12494,23 @@ main {
     var hasCross = !!(state.sort && state.sort.cross);
     var text;
     if (table) text = "Tile table: " + table + ".";
-    else if (hasCross) text = "Tile table: the Edge cross box could not be read, so no tiles are used.";
-    else text = "Tile table: no Edge cross box set.";
+    else if (hasCross) text = "Tile table: the Edge ring box could not be read, so no tiles are used.";
+    else text = "Tile table: no Edge ring box set.";
     if (crossTableEl) crossTableEl.textContent = text;
-    if (mapCrossTableEl) mapCrossTableEl.textContent = table || hasCross ? text : "Tile table: no Edge cross box set.";
+    if (mapCrossTableEl) mapCrossTableEl.textContent = table || hasCross ? text : "Tile table: no Edge ring box set.";
+  }
+
+  var manualCache = { key: "", data: null, res: null };
+  /* Step 45: labels set by hand alone, with no box. */
+  function manualLabelsCross() {
+    if (!state.sort || !state.sheet || !state.sheet.data || !state.tileSize || !PhotoMap || !PhotoMap.buildManualCross) return null;
+    var manual = state.sort.crossLabels || {};
+    if (!Object.keys(manual).length) return null;
+    var key = state.tileSize + ":" + JSON.stringify(manual);
+    if (manualCache.res && manualCache.key === key && manualCache.data === state.sheet.data) return manualCache.res;
+    var res = PhotoMap.buildManualCross(state.sheet.data, state.sheet.width, state.sheet.height, state.tileSize, manual);
+    manualCache = { key: key, data: state.sheet.data, res: res && res.ok ? res : null };
+    return manualCache.res;
   }
 
   var crossCache = { key: "", data: null, res: null };
@@ -12153,7 +12534,9 @@ main {
       if (res.byLabel) {
         for (var lb in res.byLabel) {
           if (!Object.prototype.hasOwnProperty.call(res.byLabel, lb)) continue;
-          byLabel[lb] = res.byLabel[lb];
+          /* Store only box tiles in the saved cross. Hand labels live in
+           * crossLabels and are merged again when the box is read. */
+          if (tiles[String(res.byLabel[lb])] !== undefined) byLabel[lb] = res.byLabel[lb];
         }
       }
       cb.tiles = tiles;
@@ -12220,15 +12603,17 @@ main {
       for (var rx = 0; rx < cb.w; rx++) {
         var idx = (cb.y + ry) * sCols + (cb.x + rx);
         var info = res && res.cells ? res.cells[idx] : null;
+        var zUnc = !!(info && info.uncertain && !info.manual);
         var cellEl = document.createElement("div");
         cellEl.className = "cross-cell";
         cellEl.setAttribute("data-index", String(idx));
-        cellEl.title = "Sheet tile " + idx + ": " + (info && info.label ? info.label : "no label") +
-          (info && info.manual ? " (set by hand)" : "") + ". Click or right-click to set the label.";
+        cellEl.title = "Sheet tile " + idx + ": " + (info && info.label ? info.label + (zUnc ? "?" : "") : "no label") +
+          (info && info.manual ? " (set by hand)" : "") + (zUnc ? " (check this label by hand)" : "") +
+          ". Click or right-click to set the label.";
         if (info && info.label) {
           var chip = document.createElement("span");
-          chip.className = "cross-label";
-          chip.textContent = info.label;
+          chip.className = "cross-label" + (zUnc ? " is-uncertain" : "");
+          chip.textContent = info.label + (zUnc ? "?" : "");
           if (info.manual) cellEl.classList.add("is-manual");
           cellEl.appendChild(chip);
         }
@@ -12265,15 +12650,18 @@ main {
       "Labels: Fill = plain ground, no edge. N, NE, E, SE, S, SW, W, NW = ground on that side or corner of the tile. IN_NW, IN_NE, IN_SE, IN_SW = a notch in the patch at that corner.";
     crossResultEl.title = tip;
     if (!state.sheet || !state.sheet.data) {
-      crossResultEl.textContent = "Edge cross: no tileset sheet is loaded, so the tiles cannot be read.";
+      crossResultEl.textContent = "Edge ring: no tileset sheet is loaded, so the tiles cannot be read.";
       showCrossTable(null);
       return;
     }
-    var res = state.sort.cross ? currentCross() : null;
-    if (!state.sort.cross) crossResultEl.textContent = state.sort.crossNotice || "Edge cross: no box set.";
-    else if (res && res.ok) crossResultEl.textContent = res.text + (/\.$/.test(res.text) ? "" : ".");
-    else crossResultEl.textContent = res && res.error ? res.error : "Edge cross: no clean tiles read.";
+    var res = state.sort.cross ? currentCross() : manualLabelsCross();
+    if (!state.sort.cross) {
+      if (res && res.ok) crossResultEl.textContent = res.text;
+      else crossResultEl.textContent = state.sort.crossNotice || "Edge ring: no box set.";
+    } else if (res && res.ok) crossResultEl.textContent = res.text + (/\.$/.test(res.text) ? "" : ".");
+    else crossResultEl.textContent = res && res.error ? res.error : "Edge ring: no clean tiles read.";
     showCrossTable(res);
+    renderTilePicker();
   }
 
   if (crossDrawBtn) {
@@ -12296,7 +12684,7 @@ main {
       if (!state.sort) return;
       state.sort.cross = null;
       state.sort.crossMode = false;
-      state.sort.crossLabels = {};
+      /* Step 45: Clear box keeps the hand-set labels. */
       state.sort.crossNotice = "";
       state.sort.sortNotice = "";
       closeCrossMenu();
@@ -12304,6 +12692,7 @@ main {
       updateCrossUI();
       renderLabelBoxes();
       renderMaps();
+      setMessage(sortNote, "Edge ring box cleared. Hand-set labels are kept.", "ok");
     });
   }
 
@@ -12315,39 +12704,52 @@ main {
     crossMenuEl = null;
   }
   function setCrossLabel(idx, label) {
-    if (!state.sort || !state.sort.cross) return;
+    if (!state.sort || !state.sheet) return;
+    if (idx < 0 || idx >= state.sort.cols * state.sort.rows) return;
     if (!state.sort.crossLabels) state.sort.crossLabels = {};
     if (label === null) delete state.sort.crossLabels[String(idx)];
     else state.sort.crossLabels[String(idx)] = label;
-    refreshStoredCross();
+    if (state.sort.cross) refreshStoredCross();
     saveSort();
     updateCrossUI();
     renderLabelBoxes();
     renderMaps();
+    if (label === null) setMessage(sortNote, "Tile " + idx + ": hand label cleared.", "ok");
+    else if (label === "drop") setMessage(sortNote, "Tile " + idx + " is ignored.", "ok");
+    else setMessage(sortNote, "Tile " + idx + " is set to " + label + " by hand.", "ok");
   }
   function openCrossMenu(idx, clientX, clientY) {
     closeCrossMenu();
-    if (!state.sort || !state.sort.cross) return;
-    var res = currentCross();
+    if (!state.sort || !state.sheet) return;
+    if (idx < 0 || idx >= state.sort.cols * state.sort.rows) return;
+    var res = state.sort.cross ? currentCross() : manualLabelsCross();
     var info = res && res.cells ? res.cells[idx] : null;
     var cur = state.sort.crossLabels ? state.sort.crossLabels[String(idx)] : undefined;
+    var cols = state.sort.cols;
     var menu = document.createElement("div");
     menu.className = "cross-menu";
     menu.setAttribute("role", "menu");
     var head = document.createElement("div");
     head.className = "cross-menu-head";
-    head.textContent = "Tile " + idx + " - " + (info && info.label ? info.label + (info.manual ? " (by hand)" : " (from sheet)") : "no label");
+    var curTxt;
+    if (cur === "drop") curTxt = "Ignore (by hand)";
+    else if (cur) curTxt = cur + " (by hand)";
+    else if (info && info.label) curTxt = info.label + (info.uncertain ? "?" : "") + (state.sort.cross && !info.manual ? " (from sheet)" : " (from sheet)");
+    else curTxt = "no label";
+    head.textContent = "Tile " + idx + " (col " + (idx % cols) + ", row " + Math.floor(idx / cols) + ") - " + curTxt;
     menu.appendChild(head);
     var list = document.createElement("div");
     list.className = "cross-menu-list";
-    var opts = [["", "Auto (sheet read)"], ["Fill", "Fill"], ["Ground", "Ground"], ["N", "N"], ["NE", "NE"], ["E", "E"], ["SE", "SE"], ["S", "S"], ["SW", "SW"], ["W", "W"], ["NW", "NW"], ["IN_NW", "IN_NW"], ["IN_NE", "IN_NE"], ["IN_SE", "IN_SE"], ["IN_SW", "IN_SW"], ["drop", "Ignore tile"]];
+    var opts = [["", "Auto (sheet read)"], ["Fill", "Fill"], ["Ground", "Ground"], ["N", "N"], ["NE", "NE"], ["E", "E"], ["SE", "SE"], ["S", "S"], ["SW", "SW"], ["W", "W"], ["NW", "NW"], ["IN_NW", "IN_NW"], ["IN_NE", "IN_NE"], ["IN_SE", "IN_SE"], ["IN_SW", "IN_SW"], ["drop", "Ignore"]];
     opts.forEach(function (o) {
       var btn = document.createElement("button");
       btn.type = "button";
       btn.className = "cross-menu-btn";
       btn.textContent = o[1];
       if ((o[0] === "" && !cur) || (o[0] && cur === o[0])) btn.classList.add("is-current");
-      btn.addEventListener("click", function () {
+      btn.addEventListener("click", function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
         setCrossLabel(idx, o[0] === "" ? null : o[0]);
         closeCrossMenu();
       });
@@ -12356,6 +12758,8 @@ main {
     menu.appendChild(list);
     document.body.appendChild(menu);
     crossMenuEl = menu;
+    menu.addEventListener("pointerdown", function (ev) { ev.stopPropagation(); });
+    menu.addEventListener("contextmenu", function (ev) { ev.preventDefault(); });
     var w = menu.offsetWidth, h = menu.offsetHeight;
     var x = Math.max(6, Math.min(window.innerWidth - w - 6, clientX + 6));
     var y = Math.max(6, Math.min(window.innerHeight - h - 6, clientY + 6));
@@ -12968,7 +13372,8 @@ main {
     var roleIndex = MapTiles.buildRoleIndex(state.sort.roles, state.sort.autoDetails);
     var ground = groundSelect.value === "dirt" ? "dirt" : "grass";
     var pathGround = pathSelect.value === "grass" ? "grass" : "dirt";
-    var crossRes = state.sort.cross ? currentCross() : null;
+    /* Step 45: with no box, hand-set labels alone can build the map. */
+    var crossRes = state.sort.cross ? currentCross() : manualLabelsCross();
     if (photoMode) updateCrossUI();
     showCrossTable(crossRes);
     var photoProfiles = null;
@@ -13092,12 +13497,12 @@ main {
     syncMarkupForMap(mapSig, runCount);
 
     /*
-     * STEP 44: with no Edge cross box set, never use old sort picks, label
-     * boxes or old photo settings. Show the warning and keep the map empty.
-     * The Export button still makes an empty map zip with cross-table.txt.
+     * STEP 44: with no Edge ring box set and no hand-set labels, never use old
+     * sort picks, label boxes or old photo settings. Show the warning and keep
+     * the map empty. The Export button still makes an empty map zip.
      */
-    if (!state.sort.cross) {
-      var noBoxWarning = "No Edge cross box set. Draw one on the tileset to build a map.";
+    if (!state.sort.cross && !(crossRes && crossRes.ok)) {
+      var noBoxWarning = "No Edge ring box set. Draw one on the tileset to build a map.";
       setMessage(mapMessage, noBoxWarning, "error");
       mapNote.textContent = "";
       for (var nc = 0; nc < state.runs.length; nc++) {
@@ -13172,11 +13577,14 @@ main {
         tiles = pRes.tiles;
         isPath = pRes.grid;
         notes = pRes.notes;
+        if (!state.sort.cross && crossRes && (!crossRes.ground || !crossRes.patch)) {
+          notes = notes.concat(["Photo map needs a hand-set Ground and Fill label to split ground and patch."]);
+        }
         crossLayersBoth = layers !== "ground";
       } else {
         map = MapGen.generateMap(runSeed, w, h);
         if (crossRes && PhotoMap && PhotoMap.crossTilesFromGrid) {
-          /* STEP 41: the Edge cross box supplies all tiles; old sort picks are not used. */
+          /* STEP 41: the Edge ring box supplies all tiles; old sort picks are not used. */
           var crossChoice = PhotoMap.crossTilesFromGrid(map.grid, w, h, crossRes, true, state.cols * state.rows);
           tiles = crossChoice.tiles;
           isPath = map.grid;
@@ -13260,13 +13668,18 @@ main {
       setMessage(mapMessage, "Export is not ready. Reload the page.", "error");
       return;
     }
-    var crossTable = "";
+    /* Step 45: cross-table.txt has an Edge ring header; hand labels work alone. */
+    var activeExport = state.sort.cross ? currentCross() : manualLabelsCross();
+    var tableBody;
     if (state.sort.cross) {
-      crossTable = crossTableText(currentCross()) || "Edge cross box could not be read.";
+      tableBody = crossTableText(activeExport) || "Edge ring box could not be read.";
+    } else if (activeExport && activeExport.ok) {
+      tableBody = crossTableText(activeExport) || "Edge ring labels set by hand.";
     } else {
-      crossTable = "No Edge cross box set.";
+      tableBody = "No Edge ring box set.";
     }
-    /* STEP 41: with an Edge cross, the Tiled layer split comes from the cross
+    var crossTable = "Edge ring\n" + tableBody;
+    /* STEP 41: with an Edge ring, the Tiled layer split comes from the cross
      * labels too (Ground label = path layer, all other labels = ground layer).
      * Saved sort roles and tile picks are not used for the export. */
     var exportRoles = state.sort.roles;
@@ -13302,8 +13715,10 @@ main {
     var safeSeed = String(run.seed || "map").replace(/[^a-z0-9_-]+/gi, "_").replace(/^_+|_+$/g, "").slice(0, 24) || "map";
     var zipName = "pixelsmith-run" + runNo + "-" + safeSeed + ".zip";
     downloadZip(res.zip, zipName);
+    var exportEmpty = !state.sort.cross && !(activeExport && activeExport.ok);
     setMessage(mapMessage, "Exported Run " + runNo + " as " + zipName + ": map.tmx, tileset.tsx, tileset.png, cross-table.txt." +
-      (state.sort.cross ? "" : " The map is empty: no Edge cross box set."), state.sort.cross ? "ok" : "error");
+      (exportEmpty ? " The map is empty: no Edge ring box set." : (!state.sort.cross ? " Map built from hand-set labels." : "")),
+      exportEmpty ? "error" : "ok");
   }
 
   /* ---------- Brush, undo and redo on the map ---------- */

@@ -3,7 +3,7 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <meta name="pixelsmith-build" content="44">
+  <meta name="pixelsmith-build" content="45">
   <title>PixelSmith</title>
   <link rel="stylesheet" href="styles.css">
 </head>
@@ -16,13 +16,13 @@
       <button class="tab" role="tab" aria-selected="false" data-tab="cut" id="tab-cut">Cut &amp; Pack</button>
       <button class="tab" role="tab" aria-selected="false" data-tab="tilemaker" id="tab-tilemaker">Tile Maker</button>
     </nav>
-    <span class="build-stamp" id="build-stamp" title="PixelSmith build loaded in this page">Build 44</span>
+    <span class="build-stamp" id="build-stamp" title="PixelSmith build loaded in this page">Build 45</span>
   </header>
 
   <main>
     <section class="panel is-active" id="panel-map" role="tabpanel" aria-labelledby="tab-map">
       <p class="intro">Drop a raw tileset <code>.png</code> here. PixelSmith finds the tile size and cuts the grid.</p>
-      <p class="build-line" id="build-line">PixelSmith build 44 is loaded.</p>
+      <p class="build-line" id="build-line">PixelSmith build 45 is loaded.</p>
 
       <div class="dropzone" id="dropzone" tabindex="0" role="button" aria-label="Drop a tileset PNG or click to choose a file">
         <input type="file" id="file-input" accept="image/png,image/*" hidden>
@@ -60,6 +60,20 @@
 
       <section class="map-section" id="map-section" hidden>
         <h2 class="section-title">Map</h2>
+
+        <div class="map-stage">
+          <aside class="photo-side" id="photo-side" hidden>
+            <span class="photo-side-label">Photo</span>
+            <canvas id="photo-preview" aria-label="Photo preview"></canvas>
+            <span class="photo-side-meta" id="photo-meta"></span>
+          </aside>
+          <div class="runs" id="runs-grid"></div>
+        </div>
+        <p class="edit-note" id="edit-note"></p>
+
+        <p class="map-note" id="map-note" role="status" aria-live="polite"></p>
+        <p class="cross-table" id="map-cross-table">Tile table: no Edge ring box set.</p>
+        <p class="message" id="map-message" role="status" aria-live="polite"></p>
 
         <div class="controls">
           <div class="field field-seed">
@@ -203,9 +217,6 @@
         </div>
         <p class="message" id="box-note" role="status" aria-live="polite"></p>
 
-        <p class="map-note" id="map-note" role="status" aria-live="polite"></p>
-        <p class="cross-table" id="map-cross-table">Tile table: no Edge cross box set.</p>
-        <p class="message" id="map-message" role="status" aria-live="polite"></p>
 
         <section class="markup-bar" id="markup-bar" aria-label="Map markup">
           <div class="markup-row">
@@ -241,15 +252,7 @@
           <p class="message" id="markup-message" role="status" aria-live="polite"></p>
         </section>
 
-        <div class="map-stage">
-          <aside class="photo-side" id="photo-side" hidden>
-            <span class="photo-side-label">Photo</span>
-            <canvas id="photo-preview" aria-label="Photo preview"></canvas>
-            <span class="photo-side-meta" id="photo-meta"></span>
-          </aside>
-          <div class="runs" id="runs-grid"></div>
-        </div>
-        <p class="edit-note" id="edit-note"></p>
+
       </section>
 
       <section class="label-section" id="label-section" hidden>
@@ -258,15 +261,22 @@
           <button id="label-tool" class="btn btn-small" type="button" aria-pressed="true">Label tiles: on</button>
         </div>
         <p class="sort-help">Drag over the sheet to draw a box, then pick a name for it. Click a box to rename or delete it. Labeled tiles keep their name and skip the auto sorter.</p>
-        <section class="edge-cross" id="edge-cross" aria-label="Edge cross">
+        <section class="edge-cross" id="edge-cross" aria-label="Edge ring">
           <div class="edge-cross-head">
-            <h3 class="photo-title">Edge cross</h3>
-            <button id="cross-draw" class="btn btn-small" type="button" aria-pressed="false">Draw Edge cross box</button>
+            <h3 class="photo-title">Edge ring</h3>
+            <button id="cross-draw" class="btn btn-small" type="button" aria-pressed="false">Draw Edge ring box</button>
             <button id="cross-clear" class="btn btn-small" type="button" hidden>Clear box</button>
           </div>
-          <p class="photo-help">Drag one box over the dirt ring around the grass patch at the top left of your tileset. Photo to map reads the tiles inside the box against the tile guide printed on the sheet and places them by compass label: the label names the side where the ground is. Click or right-click a tile in the box to set or fix its label by hand (green = read from the sheet, yellow = set by hand). Saved with the label boxes.</p>
-          <p class="tile-note" id="cross-result" title="Labels: Fill = plain ground, no edge. N, NE, E, SE, S, SW, W, NW = ground on that side or corner of the tile. IN_NW, IN_NE, IN_SE, IN_SW = a notch in the patch at that corner. Click or right-click a tile in the box to set its label by hand.">Edge cross: no box set.</p>
-          <p class="cross-table" id="cross-table">Tile table: no Edge cross box set.</p>
+          <p class="photo-help">Drag one box over the dirt ring around the grass patch at the top left of your tileset. Photo to map reads the tiles inside the box against the tile guide printed on the sheet and places them by compass label: the label names the side where the ground is. Click or right-click any tile on the sheet or in the tile picker to set or fix its label by hand, with or without a box (green = read from the sheet, yellow = set by hand, ? = check by hand). Hand labels alone can build a map. Saved with the label boxes.</p>
+          <p class="tile-note" id="cross-result" title="Labels: Fill = plain ground, no edge. N, NE, E, SE, S, SW, W, NW = ground on that side or corner of the tile. IN_NW, IN_NE, IN_SE, IN_SW = a notch in the patch at that corner. Click or right-click a tile in the box to set its label by hand.">Edge ring: no box set.</p>
+          <p class="cross-table" id="cross-table">Tile table: no Edge ring box set.</p>
+          <div class="tile-picker-wrap">
+            <div class="tile-picker-head">
+              <span class="photo-title">Tile picker</span>
+              <span class="tile-picker-help">Click or right-click a tile here to set its label. No box is needed.</span>
+            </div>
+            <div class="tile-picker" id="tile-picker" role="group" aria-label="Tile picker"></div>
+          </div>
           <div class="cross-zoom" id="cross-zoom" hidden>
             <canvas id="cross-zoom-canvas"></canvas>
             <div class="cross-zoom-grid" id="cross-zoom-grid"></div>
@@ -779,20 +789,20 @@
 
   <footer class="footer">PixelSmith · works offline · no install</footer>
 
-  <script src="mapgen.js?v=44"></script>
-  <script src="tilesort.js?v=44"></script>
-  <script src="maptiles.js?v=44"></script>
-  <script src="photomap.js?v=44"></script>
-  <script src="mapedit.js?v=44"></script>
-  <script src="tileexport.js?v=44"></script>
-  <script src="spritecore.js?v=44"></script>
-  <script src="spriteconvert.js?v=44"></script>
-  <script src="spriteanim.js?v=44"></script>
-  <script src="spriteui.js?v=44"></script>
-  <script src="sheetcut.js?v=44"></script>
-  <script src="sheetcutui.js?v=44"></script>
-  <script src="tilemaker.js?v=44"></script>
-  <script src="tilemakerui.js?v=44"></script>
-  <script src="app.js?v=44"></script>
+  <script src="mapgen.js?v=45"></script>
+  <script src="tilesort.js?v=45"></script>
+  <script src="maptiles.js?v=45"></script>
+  <script src="photomap.js?v=45"></script>
+  <script src="mapedit.js?v=45"></script>
+  <script src="tileexport.js?v=45"></script>
+  <script src="spritecore.js?v=45"></script>
+  <script src="spriteconvert.js?v=45"></script>
+  <script src="spriteanim.js?v=45"></script>
+  <script src="spriteui.js?v=45"></script>
+  <script src="sheetcut.js?v=45"></script>
+  <script src="sheetcutui.js?v=45"></script>
+  <script src="tilemaker.js?v=45"></script>
+  <script src="tilemakerui.js?v=45"></script>
+  <script src="app.js?v=45"></script>
 </body>
 </html>

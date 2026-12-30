@@ -7,7 +7,7 @@
  *                "Paths"  - path tiles and their blend tiles
  *   tileset.tsx  external tileset, firstgid 1, full tileset image
  *   tileset.png  copy of the user's tileset image bytes
- *   cross-table.txt  edge cross label table (col,row for each label), when given
+ *   cross-table.txt  edge ring label table (col,row for each label), when given
  * and packs the files into one .zip (stored, no compression).
  */
 (function (root) {

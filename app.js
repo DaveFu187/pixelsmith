@@ -388,7 +388,7 @@
          * boxes and tile tiles. Clear all of them and show a visible line. */
         return {
           oldSort: true, roles: null, labels: [], cross: null, crossLabels: {},
-          crossNotice: "Old saved sort picks and label boxes cleared. Press Draw Edge cross box again."
+          crossNotice: "Old saved sort picks and label boxes cleared. Press Draw Edge ring box again."
         };
       }
       for (var i = 0; i < count; i++) {
@@ -398,12 +398,12 @@
       var cross = null, crossNotice = "";
       if (obj.cross) {
         if (!obj.cross.v || obj.cross.v !== CROSS_VERSION) {
-          /* Cross boxes saved before step 39 have no version or per-tile labels. */
-          crossNotice = "Old edge cross box cleared, press Draw Edge cross box again";
-          crossLabels = {};
+          /* Cross boxes saved before step 39 have no version or per-tile labels.
+           * Step 45: keep any hand-set labels, because they work without a box. */
+          crossNotice = "Old Edge ring box cleared, press Draw Edge ring box again";
         } else {
           cross = sanitizeCross(obj.cross, cols, rows);
-          if (!cross) { crossNotice = "Saved Edge cross box cleared, press Draw Edge cross box again"; crossLabels = {}; }
+          if (!cross) { crossNotice = "Saved Edge ring box cleared, press Draw Edge ring box again"; }
         }
       }
       return { roles: obj.roles, labels: sanitizeLabels(obj.labels, cols, rows), cross: cross, crossLabels: crossLabels, crossNotice: crossNotice };
@@ -526,12 +526,12 @@
     if (state.sort.cross && !crossNotice && PhotoMap && PhotoMap.validateStoredCross) {
       var crossCheck = PhotoMap.validateStoredCross(state.sheet.data, state.sheet.width, state.sheet.height, ts, state.sort.cross);
       if (!crossCheck.ok) {
-        crossNotice = "Saved Edge cross box cleared: " + crossCheck.reason + ". Press Draw Edge cross box again.";
+        crossNotice = "Saved Edge ring box cleared: " + crossCheck.reason + ". Press Draw Edge ring box again.";
       }
     }
     if (crossNotice) {
       state.sort.cross = null;
-      state.sort.crossLabels = {};
+      /* Step 45: hand labels are kept when a saved box is cleared. */
       state.sort.crossNotice = crossNotice;
       saveSort();
     }
@@ -639,7 +639,7 @@
       boxStyle(cd, crossBox);
       var ct = document.createElement("span");
       ct.className = "label-tag";
-      ct.textContent = "Edge cross";
+      ct.textContent = "Edge ring";
       cd.appendChild(ct);
       var crossRes = currentCross();
       var grid = document.createElement("div");
@@ -653,17 +653,20 @@
           var cellEl = document.createElement("div");
           cellEl.className = "cross-cell";
           cellEl.setAttribute("data-index", String(cIdx));
-          cellEl.title = "Sheet tile " + cIdx + ": " + (cInfo && cInfo.label ? cInfo.label : "no label") +
-            (cInfo && cInfo.manual ? " (set by hand)" : "") + ". Click or right-click to set the label.";
+          var cUnc = !!(cInfo && cInfo.uncertain && !cInfo.manual);
+          cellEl.title = "Sheet tile " + cIdx + ": " + (cInfo && cInfo.label ? cInfo.label + (cUnc ? "?" : "") : "no label") +
+            (cInfo && cInfo.manual ? " (set by hand)" : "") + (cUnc ? " (check this label by hand)" : "") +
+            ". Click or right-click to set the label.";
           if (cInfo && cInfo.label) {
+            if (cUnc) cellEl.classList.add("is-uncertain");
             if (labelBoxesEl.clientWidth / state.sort.cols < 12) {
               /* Too small for text on the sheet: show a dot; the zoom box below has the labels. */
               cellEl.classList.add("has-label");
               if (cInfo.manual) cellEl.classList.add("is-manual");
             } else {
               var chip = document.createElement("span");
-              chip.className = "cross-label";
-              chip.textContent = cInfo.label;
+              chip.className = "cross-label" + (cUnc ? " is-uncertain" : "");
+              chip.textContent = cInfo.label + (cUnc ? "?" : "");
               if (cInfo.manual) cellEl.classList.add("is-manual");
               cellEl.appendChild(chip);
             }
@@ -675,11 +678,92 @@
       labelBoxesEl.appendChild(cd);
     }
 
+    /* Step 45: show hand-set labels on any sheet tile outside the ring box. */
+    var manualMap = state.sort.crossLabels || {};
+    var mcols = state.sort.cols, mrows = state.sort.rows, cbox = state.sort.cross;
+    Object.keys(manualMap).forEach(function (mk) {
+      var midx = Number(mk), mlab = manualMap[mk];
+      if (!isFinite(midx) || midx < 0 || midx >= mcols * mrows) return;
+      var mx = midx % mcols, my = Math.floor(midx / mcols);
+      if (cbox && mx >= cbox.x && mx < cbox.x + cbox.w && my >= cbox.y && my < cbox.y + cbox.h) return;
+      var cell = document.createElement("div");
+      cell.className = "sheet-label-cell" + (mlab === "drop" ? " is-ignore" : "");
+      boxStyle(cell, { x: mx, y: my, w: 1, h: 1 });
+      var chip = document.createElement("span");
+      chip.className = "cross-label is-manual";
+      chip.textContent = mlab === "drop" ? "Ignore" : mlab;
+      cell.appendChild(chip);
+      labelBoxesEl.appendChild(cell);
+    });
+
     if (labelDrag && labelDrag.moved && labelDrag.box) {
       var dd = document.createElement("div");
       dd.className = "label-box is-preview" + (labelDrag.crossMode ? " is-cross" : "");
       boxStyle(dd, labelDrag.box);
       labelBoxesEl.appendChild(dd);
+    }
+    renderTilePicker();
+  }
+
+  /* Step 45: small thumbnails of every sheet tile, so a tile off screen can
+   * still be labelled by hand with the same menu. */
+  function renderTilePicker() {
+    if (!tilePickerEl) return;
+    tilePickerEl.innerHTML = "";
+    if (!state.sort || !state.sheet || !state.sheet.data) return;
+    var cols = state.sort.cols, rows = state.sort.rows, ts = state.sort.ts;
+    var manualMap = state.sort.crossLabels || {};
+    var res = state.sort.cross ? currentCross() : manualLabelsCross();
+    var sheetW = state.sheet.width, sdata = state.sheet.data;
+    for (var pi = 0; pi < cols * rows; pi++) {
+      var px = pi % cols, py = Math.floor(pi / cols);
+      var btn = document.createElement("button");
+      btn.type = "button";
+      btn.className = "picker-cell";
+      btn.setAttribute("data-index", String(pi));
+      var thumb = document.createElement("canvas");
+      thumb.width = ts; thumb.height = ts;
+      var tctx = thumb.getContext("2d");
+      var timg = tctx.createImageData(ts, ts);
+      for (var yy = 0; yy < ts; yy++) {
+        for (var xx = 0; xx < ts; xx++) {
+          var si = ((py * ts + yy) * sheetW + px * ts + xx) * 4;
+          var di = (yy * ts + xx) * 4;
+          timg.data[di] = sdata[si]; timg.data[di + 1] = sdata[si + 1]; timg.data[di + 2] = sdata[si + 2]; timg.data[di + 3] = sdata[si + 3];
+        }
+      }
+      tctx.putImageData(timg, 0, 0);
+      btn.appendChild(thumb);
+      var cur = manualMap[String(pi)];
+      var info = res && res.cells ? res.cells[pi] : null;
+      var badgeTxt = "";
+      if (cur === "drop") badgeTxt = "Ignore";
+      else if (cur) badgeTxt = cur;
+      else if (info && info.label) badgeTxt = info.label + (info.uncertain && !info.manual ? "?" : "");
+      if (badgeTxt) {
+        var badge = document.createElement("span");
+        badge.className = "picker-label" + (cur ? " is-manual" : (info && info.uncertain && !info.manual ? " is-uncertain" : ""));
+        badge.textContent = badgeTxt;
+        btn.appendChild(badge);
+      } else {
+        var idxTag = document.createElement("span");
+        idxTag.className = "picker-idx";
+        idxTag.textContent = String(pi);
+        btn.appendChild(idxTag);
+      }
+      btn.title = "Tile " + pi + " (col " + px + ", row " + py + "): " + (badgeTxt || "no label") + ". Click or right-click to set its label by hand.";
+      btn.setAttribute("aria-label", btn.title);
+      (function (tileIndex) {
+        btn.addEventListener("click", function (ev) {
+          ev.preventDefault(); ev.stopPropagation();
+          openCrossMenu(tileIndex, ev.clientX, ev.clientY);
+        });
+        btn.addEventListener("contextmenu", function (ev) {
+          ev.preventDefault(); ev.stopPropagation();
+          openCrossMenu(tileIndex, ev.clientX, ev.clientY);
+        });
+      })(pi);
+      tilePickerEl.appendChild(btn);
     }
   }
 
@@ -744,24 +828,14 @@
       state.sort.crossNotice = "";
       state.sort.sortNotice = "";
       closeCrossMenu();
-      /* Keep hand-set labels only for tiles that are still inside the box. */
-      if (state.sort.crossLabels) {
-        var keptLabels = {};
-        for (var lk in state.sort.crossLabels) {
-          if (!Object.prototype.hasOwnProperty.call(state.sort.crossLabels, lk)) continue;
-          var lcell = Number(lk);
-          var lx = lcell % state.sort.cols, ly = Math.floor(lcell / state.sort.cols);
-          if (lx >= cbox.x && lx < cbox.x + cbox.w && ly >= cbox.y && ly < cbox.y + cbox.h) keptLabels[lk] = state.sort.crossLabels[lk];
-        }
-        state.sort.crossLabels = keptLabels;
-      }
+      /* Step 45: hand-set labels are sheet-wide and are kept when a box is drawn. */
       refreshStoredCross();
       var csaved = saveSort();
       updateCrossUI();
       renderLabelBoxes();
       renderMaps();
-      if (!csaved) setMessage(sortNote, "Edge cross box set. This browser did not let PixelSmith save it.", "error");
-      else setMessage(sortNote, "Edge cross box set and saved.", "ok");
+      if (!csaved) setMessage(sortNote, "Edge ring box set. This browser did not let PixelSmith save it.", "error");
+      else setMessage(sortNote, "Edge ring box set and saved.", "ok");
       return;
     }
     if (d.moved && state.sort.toolOn && d.box) {
@@ -773,12 +847,17 @@
     } else {
       state.sort.selectedBoxId = null;
       state.sort.pendingBox = null;
+      /* Step 45: a click on any sheet tile opens the hand label menu. */
+      if (e && d.startCell && !d.moved) {
+        var clickIdx = d.startCell.cy * state.sort.cols + d.startCell.cx;
+        openCrossMenu(clickIdx, e.clientX, e.clientY);
+      }
     }
     renderLabelBoxes();
     renderLabelBar();
   }
 
-  labelBoxesEl.addEventListener("pointerup", endLabelDrag);
+  labelBoxesEl.addEventListener("pointerup", function (e) { endLabelDrag(e); });
   labelBoxesEl.addEventListener("pointercancel", function () {
     labelDrag = null;
     renderLabelBoxes();
@@ -791,11 +870,18 @@
     openCrossMenu(Number(cellEl.getAttribute("data-index")), e.clientX, e.clientY);
   });
   labelBoxesEl.addEventListener("contextmenu", function (e) {
+    if (!state.sort || !state.sheet) return;
     var cellEl = e.target && e.target.closest ? e.target.closest(".cross-cell") : null;
-    if (!cellEl || !state.sort || !state.sort.cross) return;
+    var idx;
+    if (cellEl) idx = Number(cellEl.getAttribute("data-index"));
+    else {
+      var sc = cellFromEvent(e);
+      idx = sc.cy * state.sort.cols + sc.cx;
+    }
+    if (!isFinite(idx) || idx < 0) return;
     e.preventDefault();
     e.stopPropagation();
-    openCrossMenu(Number(cellEl.getAttribute("data-index")), e.clientX, e.clientY);
+    openCrossMenu(idx, e.clientX, e.clientY);
   });
 
   function findLabel(id) {
@@ -927,16 +1013,17 @@
     }
   });
 
-  /* ---------- Edge cross box (step 33) ---------- */
+  /* ---------- Edge ring box (step 33) ---------- */
 
   var crossDrawBtn = document.getElementById("cross-draw");
   var crossClearBtn = document.getElementById("cross-clear");
   var crossResultEl = document.getElementById("cross-result");
   var crossTableEl = document.getElementById("cross-table");
   var mapCrossTableEl = document.getElementById("map-cross-table");
+  var tilePickerEl = document.getElementById("tile-picker");
   var CROSS_TABLE_ORDER = ["Fill", "Ground", "N", "NE", "E", "SE", "S", "SW", "W", "NW", "IN_NW", "IN_NE", "IN_SE", "IN_SW"];
 
-  /* STEP 41: label -> sheet cell (col,row) table from the Edge cross result. */
+  /* STEP 41: label -> sheet cell (col,row) table from the Edge ring result. */
   function crossTableText(res) {
     if (!res || !res.ok || !res.byLabel || !res.cols) return "";
     var cols = res.cols, parts = [], seen = {};
@@ -961,10 +1048,23 @@
     var hasCross = !!(state.sort && state.sort.cross);
     var text;
     if (table) text = "Tile table: " + table + ".";
-    else if (hasCross) text = "Tile table: the Edge cross box could not be read, so no tiles are used.";
-    else text = "Tile table: no Edge cross box set.";
+    else if (hasCross) text = "Tile table: the Edge ring box could not be read, so no tiles are used.";
+    else text = "Tile table: no Edge ring box set.";
     if (crossTableEl) crossTableEl.textContent = text;
-    if (mapCrossTableEl) mapCrossTableEl.textContent = table || hasCross ? text : "Tile table: no Edge cross box set.";
+    if (mapCrossTableEl) mapCrossTableEl.textContent = table || hasCross ? text : "Tile table: no Edge ring box set.";
+  }
+
+  var manualCache = { key: "", data: null, res: null };
+  /* Step 45: labels set by hand alone, with no box. */
+  function manualLabelsCross() {
+    if (!state.sort || !state.sheet || !state.sheet.data || !state.tileSize || !PhotoMap || !PhotoMap.buildManualCross) return null;
+    var manual = state.sort.crossLabels || {};
+    if (!Object.keys(manual).length) return null;
+    var key = state.tileSize + ":" + JSON.stringify(manual);
+    if (manualCache.res && manualCache.key === key && manualCache.data === state.sheet.data) return manualCache.res;
+    var res = PhotoMap.buildManualCross(state.sheet.data, state.sheet.width, state.sheet.height, state.tileSize, manual);
+    manualCache = { key: key, data: state.sheet.data, res: res && res.ok ? res : null };
+    return manualCache.res;
   }
 
   var crossCache = { key: "", data: null, res: null };
@@ -988,7 +1088,9 @@
       if (res.byLabel) {
         for (var lb in res.byLabel) {
           if (!Object.prototype.hasOwnProperty.call(res.byLabel, lb)) continue;
-          byLabel[lb] = res.byLabel[lb];
+          /* Store only box tiles in the saved cross. Hand labels live in
+           * crossLabels and are merged again when the box is read. */
+          if (tiles[String(res.byLabel[lb])] !== undefined) byLabel[lb] = res.byLabel[lb];
         }
       }
       cb.tiles = tiles;
@@ -1055,15 +1157,17 @@
       for (var rx = 0; rx < cb.w; rx++) {
         var idx = (cb.y + ry) * sCols + (cb.x + rx);
         var info = res && res.cells ? res.cells[idx] : null;
+        var zUnc = !!(info && info.uncertain && !info.manual);
         var cellEl = document.createElement("div");
         cellEl.className = "cross-cell";
         cellEl.setAttribute("data-index", String(idx));
-        cellEl.title = "Sheet tile " + idx + ": " + (info && info.label ? info.label : "no label") +
-          (info && info.manual ? " (set by hand)" : "") + ". Click or right-click to set the label.";
+        cellEl.title = "Sheet tile " + idx + ": " + (info && info.label ? info.label + (zUnc ? "?" : "") : "no label") +
+          (info && info.manual ? " (set by hand)" : "") + (zUnc ? " (check this label by hand)" : "") +
+          ". Click or right-click to set the label.";
         if (info && info.label) {
           var chip = document.createElement("span");
-          chip.className = "cross-label";
-          chip.textContent = info.label;
+          chip.className = "cross-label" + (zUnc ? " is-uncertain" : "");
+          chip.textContent = info.label + (zUnc ? "?" : "");
           if (info.manual) cellEl.classList.add("is-manual");
           cellEl.appendChild(chip);
         }
@@ -1100,15 +1204,18 @@
       "Labels: Fill = plain ground, no edge. N, NE, E, SE, S, SW, W, NW = ground on that side or corner of the tile. IN_NW, IN_NE, IN_SE, IN_SW = a notch in the patch at that corner.";
     crossResultEl.title = tip;
     if (!state.sheet || !state.sheet.data) {
-      crossResultEl.textContent = "Edge cross: no tileset sheet is loaded, so the tiles cannot be read.";
+      crossResultEl.textContent = "Edge ring: no tileset sheet is loaded, so the tiles cannot be read.";
       showCrossTable(null);
       return;
     }
-    var res = state.sort.cross ? currentCross() : null;
-    if (!state.sort.cross) crossResultEl.textContent = state.sort.crossNotice || "Edge cross: no box set.";
-    else if (res && res.ok) crossResultEl.textContent = res.text + (/\.$/.test(res.text) ? "" : ".");
-    else crossResultEl.textContent = res && res.error ? res.error : "Edge cross: no clean tiles read.";
+    var res = state.sort.cross ? currentCross() : manualLabelsCross();
+    if (!state.sort.cross) {
+      if (res && res.ok) crossResultEl.textContent = res.text;
+      else crossResultEl.textContent = state.sort.crossNotice || "Edge ring: no box set.";
+    } else if (res && res.ok) crossResultEl.textContent = res.text + (/\.$/.test(res.text) ? "" : ".");
+    else crossResultEl.textContent = res && res.error ? res.error : "Edge ring: no clean tiles read.";
     showCrossTable(res);
+    renderTilePicker();
   }
 
   if (crossDrawBtn) {
@@ -1131,7 +1238,7 @@
       if (!state.sort) return;
       state.sort.cross = null;
       state.sort.crossMode = false;
-      state.sort.crossLabels = {};
+      /* Step 45: Clear box keeps the hand-set labels. */
       state.sort.crossNotice = "";
       state.sort.sortNotice = "";
       closeCrossMenu();
@@ -1139,6 +1246,7 @@
       updateCrossUI();
       renderLabelBoxes();
       renderMaps();
+      setMessage(sortNote, "Edge ring box cleared. Hand-set labels are kept.", "ok");
     });
   }
 
@@ -1150,39 +1258,52 @@
     crossMenuEl = null;
   }
   function setCrossLabel(idx, label) {
-    if (!state.sort || !state.sort.cross) return;
+    if (!state.sort || !state.sheet) return;
+    if (idx < 0 || idx >= state.sort.cols * state.sort.rows) return;
     if (!state.sort.crossLabels) state.sort.crossLabels = {};
     if (label === null) delete state.sort.crossLabels[String(idx)];
     else state.sort.crossLabels[String(idx)] = label;
-    refreshStoredCross();
+    if (state.sort.cross) refreshStoredCross();
     saveSort();
     updateCrossUI();
     renderLabelBoxes();
     renderMaps();
+    if (label === null) setMessage(sortNote, "Tile " + idx + ": hand label cleared.", "ok");
+    else if (label === "drop") setMessage(sortNote, "Tile " + idx + " is ignored.", "ok");
+    else setMessage(sortNote, "Tile " + idx + " is set to " + label + " by hand.", "ok");
   }
   function openCrossMenu(idx, clientX, clientY) {
     closeCrossMenu();
-    if (!state.sort || !state.sort.cross) return;
-    var res = currentCross();
+    if (!state.sort || !state.sheet) return;
+    if (idx < 0 || idx >= state.sort.cols * state.sort.rows) return;
+    var res = state.sort.cross ? currentCross() : manualLabelsCross();
     var info = res && res.cells ? res.cells[idx] : null;
     var cur = state.sort.crossLabels ? state.sort.crossLabels[String(idx)] : undefined;
+    var cols = state.sort.cols;
     var menu = document.createElement("div");
     menu.className = "cross-menu";
     menu.setAttribute("role", "menu");
     var head = document.createElement("div");
     head.className = "cross-menu-head";
-    head.textContent = "Tile " + idx + " - " + (info && info.label ? info.label + (info.manual ? " (by hand)" : " (from sheet)") : "no label");
+    var curTxt;
+    if (cur === "drop") curTxt = "Ignore (by hand)";
+    else if (cur) curTxt = cur + " (by hand)";
+    else if (info && info.label) curTxt = info.label + (info.uncertain ? "?" : "") + (state.sort.cross && !info.manual ? " (from sheet)" : " (from sheet)");
+    else curTxt = "no label";
+    head.textContent = "Tile " + idx + " (col " + (idx % cols) + ", row " + Math.floor(idx / cols) + ") - " + curTxt;
     menu.appendChild(head);
     var list = document.createElement("div");
     list.className = "cross-menu-list";
-    var opts = [["", "Auto (sheet read)"], ["Fill", "Fill"], ["Ground", "Ground"], ["N", "N"], ["NE", "NE"], ["E", "E"], ["SE", "SE"], ["S", "S"], ["SW", "SW"], ["W", "W"], ["NW", "NW"], ["IN_NW", "IN_NW"], ["IN_NE", "IN_NE"], ["IN_SE", "IN_SE"], ["IN_SW", "IN_SW"], ["drop", "Ignore tile"]];
+    var opts = [["", "Auto (sheet read)"], ["Fill", "Fill"], ["Ground", "Ground"], ["N", "N"], ["NE", "NE"], ["E", "E"], ["SE", "SE"], ["S", "S"], ["SW", "SW"], ["W", "W"], ["NW", "NW"], ["IN_NW", "IN_NW"], ["IN_NE", "IN_NE"], ["IN_SE", "IN_SE"], ["IN_SW", "IN_SW"], ["drop", "Ignore"]];
     opts.forEach(function (o) {
       var btn = document.createElement("button");
       btn.type = "button";
       btn.className = "cross-menu-btn";
       btn.textContent = o[1];
       if ((o[0] === "" && !cur) || (o[0] && cur === o[0])) btn.classList.add("is-current");
-      btn.addEventListener("click", function () {
+      btn.addEventListener("click", function (ev) {
+        ev.preventDefault();
+        ev.stopPropagation();
         setCrossLabel(idx, o[0] === "" ? null : o[0]);
         closeCrossMenu();
       });
@@ -1191,6 +1312,8 @@
     menu.appendChild(list);
     document.body.appendChild(menu);
     crossMenuEl = menu;
+    menu.addEventListener("pointerdown", function (ev) { ev.stopPropagation(); });
+    menu.addEventListener("contextmenu", function (ev) { ev.preventDefault(); });
     var w = menu.offsetWidth, h = menu.offsetHeight;
     var x = Math.max(6, Math.min(window.innerWidth - w - 6, clientX + 6));
     var y = Math.max(6, Math.min(window.innerHeight - h - 6, clientY + 6));
@@ -1803,7 +1926,8 @@
     var roleIndex = MapTiles.buildRoleIndex(state.sort.roles, state.sort.autoDetails);
     var ground = groundSelect.value === "dirt" ? "dirt" : "grass";
     var pathGround = pathSelect.value === "grass" ? "grass" : "dirt";
-    var crossRes = state.sort.cross ? currentCross() : null;
+    /* Step 45: with no box, hand-set labels alone can build the map. */
+    var crossRes = state.sort.cross ? currentCross() : manualLabelsCross();
     if (photoMode) updateCrossUI();
     showCrossTable(crossRes);
     var photoProfiles = null;
@@ -1927,12 +2051,12 @@
     syncMarkupForMap(mapSig, runCount);
 
     /*
-     * STEP 44: with no Edge cross box set, never use old sort picks, label
-     * boxes or old photo settings. Show the warning and keep the map empty.
-     * The Export button still makes an empty map zip with cross-table.txt.
+     * STEP 44: with no Edge ring box set and no hand-set labels, never use old
+     * sort picks, label boxes or old photo settings. Show the warning and keep
+     * the map empty. The Export button still makes an empty map zip.
      */
-    if (!state.sort.cross) {
-      var noBoxWarning = "No Edge cross box set. Draw one on the tileset to build a map.";
+    if (!state.sort.cross && !(crossRes && crossRes.ok)) {
+      var noBoxWarning = "No Edge ring box set. Draw one on the tileset to build a map.";
       setMessage(mapMessage, noBoxWarning, "error");
       mapNote.textContent = "";
       for (var nc = 0; nc < state.runs.length; nc++) {
@@ -2007,11 +2131,14 @@
         tiles = pRes.tiles;
         isPath = pRes.grid;
         notes = pRes.notes;
+        if (!state.sort.cross && crossRes && (!crossRes.ground || !crossRes.patch)) {
+          notes = notes.concat(["Photo map needs a hand-set Ground and Fill label to split ground and patch."]);
+        }
         crossLayersBoth = layers !== "ground";
       } else {
         map = MapGen.generateMap(runSeed, w, h);
         if (crossRes && PhotoMap && PhotoMap.crossTilesFromGrid) {
-          /* STEP 41: the Edge cross box supplies all tiles; old sort picks are not used. */
+          /* STEP 41: the Edge ring box supplies all tiles; old sort picks are not used. */
           var crossChoice = PhotoMap.crossTilesFromGrid(map.grid, w, h, crossRes, true, state.cols * state.rows);
           tiles = crossChoice.tiles;
           isPath = map.grid;
@@ -2095,13 +2222,18 @@
       setMessage(mapMessage, "Export is not ready. Reload the page.", "error");
       return;
     }
-    var crossTable = "";
+    /* Step 45: cross-table.txt has an Edge ring header; hand labels work alone. */
+    var activeExport = state.sort.cross ? currentCross() : manualLabelsCross();
+    var tableBody;
     if (state.sort.cross) {
-      crossTable = crossTableText(currentCross()) || "Edge cross box could not be read.";
+      tableBody = crossTableText(activeExport) || "Edge ring box could not be read.";
+    } else if (activeExport && activeExport.ok) {
+      tableBody = crossTableText(activeExport) || "Edge ring labels set by hand.";
     } else {
-      crossTable = "No Edge cross box set.";
+      tableBody = "No Edge ring box set.";
     }
-    /* STEP 41: with an Edge cross, the Tiled layer split comes from the cross
+    var crossTable = "Edge ring\n" + tableBody;
+    /* STEP 41: with an Edge ring, the Tiled layer split comes from the cross
      * labels too (Ground label = path layer, all other labels = ground layer).
      * Saved sort roles and tile picks are not used for the export. */
     var exportRoles = state.sort.roles;
@@ -2137,8 +2269,10 @@
     var safeSeed = String(run.seed || "map").replace(/[^a-z0-9_-]+/gi, "_").replace(/^_+|_+$/g, "").slice(0, 24) || "map";
     var zipName = "pixelsmith-run" + runNo + "-" + safeSeed + ".zip";
     downloadZip(res.zip, zipName);
+    var exportEmpty = !state.sort.cross && !(activeExport && activeExport.ok);
     setMessage(mapMessage, "Exported Run " + runNo + " as " + zipName + ": map.tmx, tileset.tsx, tileset.png, cross-table.txt." +
-      (state.sort.cross ? "" : " The map is empty: no Edge cross box set."), state.sort.cross ? "ok" : "error");
+      (exportEmpty ? " The map is empty: no Edge ring box set." : (!state.sort.cross ? " Map built from hand-set labels." : "")),
+      exportEmpty ? "error" : "ok");
   }
 
   /* ---------- Brush, undo and redo on the map ---------- */

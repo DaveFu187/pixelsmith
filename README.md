@@ -22,7 +22,7 @@ You can also drag `index.html` into a browser window.
 3. PixelSmith finds the tile size and cuts the grid.
 4. Look at the tile count and the tiles in the grid.
    If the tile size is wrong, pick another size in the **Tile size** list.
-5. In the **Map** section:
+5. In the **Map** section, the map is at the top and the map controls sit below it:
    - **Seed**: type any text or number. The same seed makes the same map.
    - **Width** and **Height**: map size in tiles (8 to 200).
    - **Runs**: pick 1 to 5. Each run gets its own panel (Run 1, Run 2, ...).
@@ -77,9 +77,9 @@ How the colours are scored, in plain words:
 
 The photo map is a normal run map: brush, box select, rotate/flip, undo/redo and Tiled export all work on it. Press **From photo** again to close the panel and go back to the seed maps.
 
-### Edge cross
+### Edge ring
 
-In the **Label tiles** section, press **Draw Edge cross box**, then drag one box over the dirt ring around the grass patch at the top left of the tileset. The box is saved with the label boxes. PixelSmith splits the box into tiles using the tile size and drops tiles that are not clean (empty, mixed, or cut by the box edge). The centre of the box gives the patch colour, and the ring gives the ground colour.
+In the **Label tiles** section, press **Draw Edge ring box**, then drag one box over the dirt ring around the grass patch at the top left of the tileset. The box is saved with the label boxes. PixelSmith splits the box into tiles using the tile size and drops tiles that are not clean (empty, mixed, or cut by the box edge). The centre of the box gives the patch colour, and the ring gives the ground colour.
 
 The reader uses the numbered tile guide printed on the sheet. The guide is a 5 x 5 tile block in the middle of the sheet: light patch in the middle, dark blue ground around it, one number per tile. PixelSmith finds that block on the sheet and takes its shapes as the reference for each direction:
 
@@ -94,13 +94,17 @@ The reader uses the numbered tile guide printed on the sheet. The guide is a 5 x
 - **10 = IN_NW, 6 = IN_NE, 2 = IN_SE, 14 = IN_SW**: inner corners, a notch in the patch at that corner.
 - **11, 5, 13, 3**: extra diagonal pieces. They are kept as reject shapes, so a tile that matches one of them is dropped, not named as a direction.
 
-Every box tile is compared with the guide shapes, using the ring colour as ground and the centre colour as patch. The label names the side where the ground is. Clean tiles only, and the best tile for each direction is kept. A plain patch tile gets **Fill**; a plain ground tile gets **Ground** (shown as a second **Fill** in the result line). If a sheet has no guide block, the reader falls back to the colour-side method: side and corner shares of the ring colour, with inner notches by corner.
+Every box tile is compared with the guide shapes, using the ring colour as ground and the centre colour as patch. The label names the side where the ground is. Clean tiles only. A plain patch tile gets **Fill**; a plain ground tile gets **Ground** (shown as a second **Fill** in the result line). If a sheet has no guide block, the reader falls back to the colour-side method: side and corner shares of the ring colour, with inner notches by corner.
 
-You can also set a label by hand. Click or right-click a tile in the box to open a small menu with **Auto (sheet read)**, **Fill**, **Ground**, all compass labels, and **Ignore tile**. Labels are shown on the box: green chips come from the sheet read, yellow chips are set by hand. A hand label beats the sheet read and can sit on several tiles (for example two tiles marked **N**); the first hand tile for a label is the one the map uses. Hand labels are saved with the cross box and the label boxes. A new box keeps only the hand labels on tiles still inside it; **Clear** removes the box and the hand labels.
+After the first guess for each label, the reader checks the guesses against each other. If two labels got the same tile, or a corner label got an edge tile, it re-picks another tile when one fits. A label it is not sure about gets a **?** on its chip, so you know which ones to check by hand. The colour-side fallback has no guide block, so its chips get **?** too.
 
-A short line shows the result, for example `Edge cross: 14 tiles read (2 Fill, N, NE, E, SE, S, SW, W, NW, IN_NW, IN_NE, IN_SE, IN_SW)`. When a label has no tile, the line names it, for example `Missing: IN_NE`. The same label words are in the tooltip of the result line.
+You can set a label by hand on any tile of the sheet at any time, with or without a box. Click or right-click a tile on the sheet or in the small **Tile picker** grid to open a menu with **Auto (sheet read)**, **Fill**, **Ground**, all compass labels, and **Ignore**. Labels show on the sheet: green chips come from the sheet read, yellow chips are set by hand, and orange **?** chips need a check. A hand label beats the sheet read, can sit on several tiles (for example two tiles marked **N**), and always wins. Hand labels are sheet-wide and are saved with the sort. A new box and **Clear box** keep every hand label.
 
-When a cross box is set, the photo map works out each cell's label from its neighbours: ground cells get the plain ground tile, and a patch cell gets the label for the sides (or one corner) that touch the ground. A label with no tile uses the closest label tile, and the note names the missing label, for example `4 cells used a fallback: missing IN_SE (4); used Fill (4).` Every tile index is checked against the loaded sheet before it is drawn, and a cell with no tile on the sheet is left blank with a clear note. If no tileset sheet is loaded, the map shows a clear line instead of tile pictures. With no cross box, the old photo map behaviour stays the same.
+A set of hand labels alone, with no box, is enough to build a map. The map uses those labels with the same fallback rule. When no box and no hand label is set, the map area shows: `No Edge ring box set. Draw one on the tileset to build a map.` The map stays empty and does not use old sort picks, label boxes or old photo settings.
+
+A short line shows the result, for example `Edge ring: 14 tiles read (2 Fill, N, NE, E, SE, S, SW, W, NW, IN_NW, IN_NE, IN_SE, IN_SW)`. When a label has no tile, the line names it, for example `Missing: IN_NE`. The same label words are in the tooltip of the result line. The Tiled export file `cross-table.txt` starts with the header `Edge ring` and then the tile table, or `No Edge ring box set.` when no box and no hand label is set.
+
+When a ring box or hand label set is present, the photo map works out each cell's label from its neighbours: ground cells get the plain ground tile, and a patch cell gets the label for the sides (or one corner) that touch the ground. A label with no tile uses the closest label tile, and the note names the missing label, for example `4 cells used a fallback: missing IN_SE (4); used Fill (4).` Every tile index is checked against the loaded sheet before it is drawn, and a cell with no tile on the sheet is left blank with a clear note. If no tileset sheet is loaded, the map shows a clear line instead of tile pictures.
 
 ### Brush fix
 
@@ -455,7 +459,7 @@ It builds a small tileset, runs `cli.js sort` and `cli.js map`, opens the zips, 
 - `styles.css` - the look.
 - `tilesort.js` - the tile sorter, label boxes and tile size detection (no page code, so it can be tested alone).
 - `mapgen.js` - the seeded map generator (no page code, so it can be tested alone).
-- `photomap.js` - photo to map core: cell grid from the photo shape, main colour scoring, prop/edge limits, seeded jitter, the blended edge pass and the Edge cross reader and pattern pass (no page code, so it can be tested alone).
+- `photomap.js` - photo to map core: cell grid from the photo shape, main colour scoring, prop/edge limits, seeded jitter, the blended edge pass and the Edge ring reader and pattern pass (no page code, so it can be tested alone).
 - `tests/photomap.test.js` - Node test for the photo to map core.
 - `maptiles.js` - picks the tile for every map cell, with edge and corner blending (no page code, so it can be tested alone).
 - `mapedit.js` - box rotate and flip on a map, with tile turn codes and Tiled flip bits (no page code, so it can be tested alone).
