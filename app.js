@@ -33,6 +33,14 @@
     tileProfilesKey: ""
   };
 
+  /* STEP 41: build stamp. The page shows the build that is actually loaded. */
+  var buildMetaEl = document.querySelector('meta[name="pixelsmith-build"]');
+  var BUILD_NO = buildMetaEl && buildMetaEl.getAttribute("content") ? buildMetaEl.getAttribute("content") : "?";
+  var buildStampEl = document.getElementById("build-stamp");
+  var buildLineEl = document.getElementById("build-line");
+  if (buildStampEl) buildStampEl.textContent = "Build " + BUILD_NO;
+  if (buildLineEl) buildLineEl.textContent = "PixelSmith build " + BUILD_NO + " is loaded.";
+
   /* ---------- Tabs ---------- */
 
   var tabs = document.querySelectorAll(".tab");
@@ -335,6 +343,7 @@
   var labelDrag = null;
   var SORT_STORE_PREFIX = "pixelsmith.sort.v1:";
   var CROSS_VERSION = (typeof PhotoMap !== "undefined" && PhotoMap.CROSS_STORE_VERSION) ? PhotoMap.CROSS_STORE_VERSION : 2;
+  var SORT_STORE_VERSION = 6; // step 41: old v5 sorts and label boxes are cleared on load
   var CROSS_LABEL_NAMES = ["Fill", "Ground", "N", "NE", "E", "SE", "S", "SW", "W", "NW", "IN_NW", "IN_NE", "IN_SE", "IN_SW"];
 
   function hashPixels(data) {
@@ -374,6 +383,14 @@
       if (!raw) return null;
       var obj = JSON.parse(raw);
       if (!obj || !Array.isArray(obj.roles) || obj.roles.length !== count) return null;
+      if (obj.v !== SORT_STORE_VERSION) {
+        /* Step 41: old saved sorts (v5 and older) hold old tile picks, label
+         * boxes and tile tiles. Clear all of them and show a visible line. */
+        return {
+          oldSort: true, roles: null, labels: [], cross: null, crossLabels: {},
+          crossNotice: "Old saved sort picks and label boxes cleared. Press Draw Edge cross box again."
+        };
+      }
       for (var i = 0; i < count; i++) {
         if (Sort.GROUP_IDS.indexOf(obj.roles[i]) === -1) return null;
       }
@@ -454,7 +471,7 @@
       var labels = state.sort.labels.map(function (b) {
         return { x: b.x, y: b.y, w: b.w, h: b.h, group: b.group };
       });
-      window.localStorage.setItem(state.sort.key, JSON.stringify({ v: 5, roles: state.sort.roles, labels: labels, cross: state.sort.cross || null, crossLabels: state.sort.crossLabels || {} }));
+      window.localStorage.setItem(state.sort.key, JSON.stringify({ v: SORT_STORE_VERSION, roles: state.sort.roles, labels: labels, cross: state.sort.cross || null, crossLabels: state.sort.crossLabels || {} }));
       return true;
     } catch (err) {
       return false;
@@ -470,9 +487,10 @@
     var auto = Sort.autoSortTiles(state.sheet.data, state.sheet.width, state.sheet.height, ts);
     var saved = loadSavedSort(key, count, cols, rows);
 
+    var oldSortCleared = !!(saved && saved.oldSort);
     var labels = [];
     var roles;
-    if (saved) {
+    if (saved && !oldSortCleared) {
       saved.labels.forEach(function (b, i) {
         labels.push({ id: i + 1, x: b.x, y: b.y, w: b.w, h: b.h, group: b.group });
       });
@@ -498,10 +516,11 @@
       selected: -1,
       els: [],
       toolOn: true,
-      cross: saved && saved.cross ? saved.cross : null,
-      crossLabels: saved && saved.crossLabels ? saved.crossLabels : {},
+      cross: saved && !oldSortCleared && saved.cross ? saved.cross : null,
+      crossLabels: saved && !oldSortCleared && saved.crossLabels ? saved.crossLabels : {},
       crossMode: false,
-      crossNotice: crossNotice
+      crossNotice: crossNotice,
+      sortNotice: oldSortCleared ? saved.crossNotice : ""
     };
     /* Check the stored cross against this sheet before it is used. */
     if (state.sort.cross && !crossNotice && PhotoMap && PhotoMap.validateStoredCross) {
@@ -723,6 +742,7 @@
       state.sort.cross = { v: CROSS_VERSION, x: cbox.x, y: cbox.y, w: cbox.w, h: cbox.h, ground: null, patch: null, mid: null, tiles: {}, byLabel: {} };
       state.sort.crossMode = false;
       state.sort.crossNotice = "";
+      state.sort.sortNotice = "";
       closeCrossMenu();
       /* Keep hand-set labels only for tiles that are still inside the box. */
       if (state.sort.crossLabels) {
@@ -912,6 +932,40 @@
   var crossDrawBtn = document.getElementById("cross-draw");
   var crossClearBtn = document.getElementById("cross-clear");
   var crossResultEl = document.getElementById("cross-result");
+  var crossTableEl = document.getElementById("cross-table");
+  var mapCrossTableEl = document.getElementById("map-cross-table");
+  var CROSS_TABLE_ORDER = ["Fill", "Ground", "N", "NE", "E", "SE", "S", "SW", "W", "NW", "IN_NW", "IN_NE", "IN_SE", "IN_SW"];
+
+  /* STEP 41: label -> sheet cell (col,row) table from the Edge cross result. */
+  function crossTableText(res) {
+    if (!res || !res.ok || !res.byLabel || !res.cols) return "";
+    var cols = res.cols, parts = [], seen = {};
+    CROSS_TABLE_ORDER.forEach(function (label) {
+      if (!Object.prototype.hasOwnProperty.call(res.byLabel, label)) return;
+      var idx = res.byLabel[label];
+      if (typeof idx !== "number" || !isFinite(idx) || idx < 0) return;
+      seen[label] = true;
+      parts.push(label + " col " + (idx % cols) + " row " + Math.floor(idx / cols));
+    });
+    Object.keys(res.byLabel).sort().forEach(function (label) {
+      if (seen[label]) return;
+      var idx2 = res.byLabel[label];
+      if (typeof idx2 !== "number" || !isFinite(idx2) || idx2 < 0) return;
+      parts.push(label + " col " + (idx2 % cols) + " row " + Math.floor(idx2 / cols));
+    });
+    return parts.join(", ");
+  }
+
+  function showCrossTable(res) {
+    var table = crossTableText(res);
+    var hasCross = !!(state.sort && state.sort.cross);
+    var text;
+    if (table) text = "Tile table: " + table + ".";
+    else if (hasCross) text = "Tile table: the Edge cross box could not be read, so no tiles are used.";
+    else text = "Tile table: no Edge cross box set.";
+    if (crossTableEl) crossTableEl.textContent = text;
+    if (mapCrossTableEl) mapCrossTableEl.textContent = table || hasCross ? text : "Tile table: no Edge cross box set.";
+  }
 
   var crossCache = { key: "", data: null, res: null };
   /* Read the box and store its colours plus the label of every tile found. */
@@ -1047,12 +1101,14 @@
     crossResultEl.title = tip;
     if (!state.sheet || !state.sheet.data) {
       crossResultEl.textContent = "Edge cross: no tileset sheet is loaded, so the tiles cannot be read.";
+      showCrossTable(null);
       return;
     }
     var res = state.sort.cross ? currentCross() : null;
     if (!state.sort.cross) crossResultEl.textContent = state.sort.crossNotice || "Edge cross: no box set.";
     else if (res && res.ok) crossResultEl.textContent = res.text + (/\.$/.test(res.text) ? "" : ".");
     else crossResultEl.textContent = res && res.error ? res.error : "Edge cross: no clean tiles read.";
+    showCrossTable(res);
   }
 
   if (crossDrawBtn) {
@@ -1077,6 +1133,7 @@
       state.sort.crossMode = false;
       state.sort.crossLabels = {};
       state.sort.crossNotice = "";
+      state.sort.sortNotice = "";
       closeCrossMenu();
       saveSort();
       updateCrossUI();
@@ -1746,8 +1803,9 @@
     var roleIndex = MapTiles.buildRoleIndex(state.sort.roles, state.sort.autoDetails);
     var ground = groundSelect.value === "dirt" ? "dirt" : "grass";
     var pathGround = pathSelect.value === "grass" ? "grass" : "dirt";
-    var crossRes = photoMode && state.sort.cross ? currentCross() : null;
+    var crossRes = state.sort.cross ? currentCross() : null;
     if (photoMode) updateCrossUI();
+    showCrossTable(crossRes);
     var photoProfiles = null;
     if (photoMode) {
       var pkey = state.sheet.width + "x" + state.sheet.height + ":" + ts + ":" + state.sheetHash;
@@ -1872,6 +1930,7 @@
       var run = state.runs[r];
       var runSeed = runCount === 1 ? seed : seed + "-" + (r + 1);
       var map, tiles, isPath, notes;
+      var crossLayersBoth = true;
       if (photoMode) {
         var layers = photoLayersSelect.value === "ground" ? "ground" : "both";
         var blend = photoBlendSelect.value === "off" ? "off" : photoBlendSelect.value === "light" ? "light" : "strong";
@@ -1901,12 +1960,21 @@
         tiles = pRes.tiles;
         isPath = pRes.grid;
         notes = pRes.notes;
+        crossLayersBoth = layers !== "ground";
       } else {
         map = MapGen.generateMap(runSeed, w, h);
-        var choice = MapTiles.chooseCells(map, roleIndex, { ground: ground, path: pathGround });
-        tiles = choice.tiles;
-        isPath = choice.isPath;
-        notes = choice.notes;
+        if (crossRes && PhotoMap && PhotoMap.crossTilesFromGrid) {
+          /* STEP 41: the Edge cross box supplies all tiles; old sort picks are not used. */
+          var crossChoice = PhotoMap.crossTilesFromGrid(map.grid, w, h, crossRes, true, state.cols * state.rows);
+          tiles = crossChoice.tiles;
+          isPath = map.grid;
+          notes = crossChoice.notes;
+        } else {
+          var choice = MapTiles.chooseCells(map, roleIndex, { ground: ground, path: pathGround });
+          tiles = choice.tiles;
+          isPath = choice.isPath;
+          notes = choice.notes;
+        }
       }
       notes.forEach(function (note) {
         if (!noteSeen[note]) {
@@ -1920,6 +1988,8 @@
       run.grid = isPath;
       run.flips = new Uint8Array(w * h);
       run.roleIndex = roleIndex;
+      run.cross = crossRes;
+      run.crossLayersBoth = crossLayersBoth;
       run.opts = { ground: ground, path: pathGround };
       run.undoStack = [];
       run.redoStack = [];
@@ -1938,7 +2008,8 @@
       updateRunHead(run);
     }
 
-    mapNote.textContent = noteList.join(" ");
+    var sortNotice = state.sort && state.sort.sortNotice ? state.sort.sortNotice : "";
+    mapNote.textContent = (sortNotice ? sortNotice + " " : "") + noteList.join(" ");
     updateEditNote();
     layoutMaps();
     renderAllMarkup();
@@ -1977,6 +2048,12 @@
       setMessage(mapMessage, "Export is not ready. Reload the page.", "error");
       return;
     }
+    var crossTable = "";
+    if (state.sort.cross) {
+      crossTable = crossTableText(currentCross()) || "Edge cross box could not be read.";
+    } else {
+      crossTable = "No Edge cross box set.";
+    }
     var res;
     try {
       res = TileExport.buildExport({
@@ -1992,7 +2069,8 @@
         roles: state.sort.roles,
         flips: run.flips,
         ground: run.opts.ground,
-        pngBytes: state.fileBytes
+        pngBytes: state.fileBytes,
+        crossTable: crossTable
       });
     } catch (err) {
       setMessage(mapMessage, "Export failed: " + (err && err.message ? err.message : "unknown error") + ".", "error");
@@ -2001,7 +2079,7 @@
     var safeSeed = String(run.seed || "map").replace(/[^a-z0-9_-]+/gi, "_").replace(/^_+|_+$/g, "").slice(0, 24) || "map";
     var zipName = "pixelsmith-run" + runNo + "-" + safeSeed + ".zip";
     downloadZip(res.zip, zipName);
-    setMessage(mapMessage, "Exported Run " + runNo + " as " + zipName + ": map.tmx, tileset.tsx, tileset.png.", "ok");
+    setMessage(mapMessage, "Exported Run " + runNo + " as " + zipName + ": map.tmx, tileset.tsx, tileset.png, cross-table.txt.", "ok");
   }
 
   /* ---------- Brush, undo and redo on the map ---------- */
@@ -2084,7 +2162,14 @@
 
     affected.forEach(function (k) {
       var x = k % w, y = Math.floor(k / w);
-      var t = MapTiles.chooseCellAt(run.grid, w, h, x, y, run.roleIndex, run.opts);
+      var t;
+      if (run.cross && PhotoMap && PhotoMap.crossTileAt) {
+        t = PhotoMap.crossTileAt(run.grid, w, h, x, y, run.cross, run.crossLayersBoth !== false, tileCount);
+      } else if (run.cross) {
+        t = -1;
+      } else {
+        t = MapTiles.chooseCellAt(run.grid, w, h, x, y, run.roleIndex, run.opts);
+      }
       var hadFlip = run.flips && run.flips[k];
       if (hadFlip) run.flips[k] = 0; // a re-blended cell is drawn as the sheet tile
       if (t !== run.tiles[k] || hadFlip) {

@@ -7,7 +7,8 @@
  *                "Paths"  - path tiles and their blend tiles
  *   tileset.tsx  external tileset, firstgid 1, full tileset image
  *   tileset.png  copy of the user's tileset image bytes
- * and packs the three files into one .zip (stored, no compression).
+ *   cross-table.txt  edge cross label table (col,row for each label), when given
+ * and packs the files into one .zip (stored, no compression).
  */
 (function (root) {
   "use strict";
@@ -220,12 +221,13 @@
 
   /*
    * opts: { seed, width, height, tileSize, tileCount, columns, imageWidth,
-   *         imageHeight, tiles, roles, flips, ground, pngBytes }
+   *         imageHeight, tiles, roles, flips, ground, pngBytes, crossTable }
    */
   function buildExport(opts) {
     var tmxName = "map.tmx";
     var tsxName = "tileset.tsx";
     var pngName = "tileset.png";
+    var tableName = "cross-table.txt";
 
     var tmx = makeTmx({
       seed: opts.seed,
@@ -247,16 +249,26 @@
       imageName: pngName,
       name: opts.tilesetName || "tileset"
     });
-    var zip = makeZip([
+    var files = [tmxName, tsxName, pngName];
+    var zipFiles = [
       { name: tmxName, data: utf8(tmx) },
       { name: tsxName, data: utf8(tsx) },
       { name: pngName, data: opts.pngBytes }
-    ]);
+    ];
+    var tableText = "";
+    if (opts.crossTable !== undefined && opts.crossTable !== null) {
+      tableText = String(opts.crossTable).replace(/\r\n/g, "\n");
+      if (tableText && tableText.charAt(tableText.length - 1) !== "\n") tableText += "\n";
+      files.push(tableName);
+      zipFiles.push({ name: tableName, data: utf8(tableText) });
+    }
+    var zip = makeZip(zipFiles);
     return {
       zip: zip,
       tmx: tmx,
       tsx: tsx,
-      files: [tmxName, tsxName, pngName]
+      files: files,
+      crossTable: tableText
     };
   }
 

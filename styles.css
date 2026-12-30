@@ -41,6 +41,37 @@ code {
   border-bottom: 1px solid var(--line);
 }
 
+/* STEP 41: visible build stamp in the top corner, and the label table. */
+.build-stamp {
+  margin-left: auto;
+  padding: 4px 10px;
+  border: 1px solid var(--line);
+  border-radius: 999px;
+  background: var(--bg, #f4f1e8);
+  color: var(--ink, #222);
+  font-size: 12px;
+  font-weight: 700;
+  letter-spacing: 0.3px;
+  white-space: nowrap;
+}
+
+.build-line {
+  margin: -6px 0 12px;
+  color: var(--muted);
+  font-size: 12px;
+}
+
+.cross-table {
+  margin: 6px 0;
+  padding: 6px 10px;
+  border-left: 3px solid var(--accent);
+  background: var(--panel, #fff);
+  color: var(--ink, #222);
+  font-size: 12px;
+  line-height: 1.45;
+  overflow-wrap: anywhere;
+}
+
 .logo {
   margin: 0;
   font-size: 20px;

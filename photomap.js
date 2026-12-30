@@ -396,6 +396,93 @@
   }
 
   /*
+   * Step 41: edge cross only tiles.
+   * grid value 1 is the ring ground (the Ground label) and 0 is the patch
+   * (Fill and edge labels). These helpers never read roles, saved labels or
+   * old sort picks. The cross box is the only source of tile indices.
+   */
+  function crossCellWant(grid, w, h, x, y, layersBoth) {
+    var isGround = layersBoth && x >= 0 && x < w && y >= 0 && y < h && grid[y * w + x] === 1;
+    if (isGround) return { ground: true, label: "Ground" };
+    var gMask = 0;
+    if (layersBoth) {
+      if (x >= 0 && x < w && y - 1 >= 0 && y - 1 < h && grid[(y - 1) * w + x] === 1) gMask |= N;
+      if (x + 1 >= 0 && x + 1 < w && y >= 0 && y < h && grid[y * w + x + 1] === 1) gMask |= E;
+      if (x >= 0 && x < w && y + 1 >= 0 && y + 1 < h && grid[(y + 1) * w + x] === 1) gMask |= S;
+      if (x - 1 >= 0 && x - 1 < w && y >= 0 && y < h && grid[y * w + x - 1] === 1) gMask |= W;
+    }
+    if (CROSS_GROUND_MASK[gMask]) return { ground: false, label: CROSS_GROUND_MASK[gMask] };
+    if (gMask === 0) {
+      var diag = [["NW", -1, -1], ["NE", 1, -1], ["SE", 1, 1], ["SW", -1, 1]];
+      var hits = [];
+      for (var di = 0; di < diag.length; di++) {
+        var dx = x + diag[di][1], dy = y + diag[di][2];
+        if (layersBoth && dx >= 0 && dx < w && dy >= 0 && dy < h && grid[dy * w + dx] === 1) hits.push(diag[di][0]);
+      }
+      return { ground: false, label: hits.length === 1 ? "IN_" + hits[0] : "Fill" };
+    }
+    return { ground: false, label: crossMaskName(gMask) };
+  }
+
+  /* Tile index for one cell from the cross labels only. -1 when no label fits. */
+  function crossTileAt(grid, w, h, x, y, cross, layersBoth, tileCount) {
+    if (!cross || !cross.ok || !cross.byLabel) return -1;
+    var cc = cross.cols || 0, cr = cross.rows || 0;
+    if (!cc || !cr) return -1;
+    if (tileCount && cc * cr !== tileCount) return -1;
+    var want = crossCellWant(grid, w, h, x, y, layersBoth !== false);
+    var pick = crossFindLabel(cross, want.label, cc * cr);
+    if (pick && pick.index >= 0) return pick.index;
+    return -1;
+  }
+
+  /* Build a whole tile array from a ground/patch grid and the cross labels. */
+  function crossTilesFromGrid(grid, w, h, cross, layersBoth, tileCount) {
+    var n = w * h;
+    var tiles = new Int32Array(n);
+    for (var z = 0; z < n; z++) tiles[z] = -1;
+    var notes = [];
+    if (!cross || !cross.ok || !cross.byLabel) {
+      notes.push("The Edge cross box is set but could not be read, so no old sort or label tiles are used. Fix the box or press Clear box.");
+      return { ok: false, tiles: tiles, grid: new Uint8Array(n), notes: notes };
+    }
+    var cc = cross.cols || 0, cr = cross.rows || 0;
+    if (!cc || !cr || (tileCount && cc * cr !== tileCount)) {
+      notes.push("The Edge cross box does not match the loaded sheet grid, so no tiles are used. Draw the box again.");
+      return { ok: false, tiles: tiles, grid: new Uint8Array(n), notes: notes };
+    }
+    var useBoth = layersBoth !== false;
+    var outGrid = new Uint8Array(n);
+    if (useBoth) for (var g = 0; g < n; g++) outGrid[g] = grid[g] === 1 ? 1 : 0;
+    var fbCount = 0, fbWant = {}, fbWantList = [], fbUse = {}, fbUseList = [];
+    function addFallback(want, used) {
+      fbCount++;
+      if (!fbWant[want]) { fbWant[want] = 0; fbWantList.push(want); }
+      fbWant[want]++;
+      if (!fbUse[used]) { fbUse[used] = 0; fbUseList.push(used); }
+      fbUse[used]++;
+    }
+    for (var y = 0; y < h; y++) {
+      for (var x = 0; x < w; x++) {
+        var want = crossCellWant(outGrid, w, h, x, y, useBoth);
+        var pick = crossFindLabel(cross, want.label, cc * cr);
+        if (pick && pick.index >= 0) {
+          tiles[y * w + x] = pick.index;
+          if (pick.name !== want.label) addFallback(want.label, pick.name);
+        } else {
+          addFallback(want.label, "none");
+        }
+      }
+    }
+    if (fbCount > 0) {
+      notes.push(fbCount + (fbCount === 1 ? " cell used" : " cells used") + " a fallback: missing " +
+        fbWantList.map(function (nm) { return nm + (fbWant[nm] > 1 ? " (" + fbWant[nm] + ")" : ""); }).join(", ") +
+        "; used " + fbUseList.map(function (nm) { return nm + (fbUse[nm] > 1 ? " (" + fbUse[nm] + ")" : ""); }).join(", ") + ".");
+    }
+    return { ok: true, tiles: tiles, grid: outGrid, notes: notes };
+  }
+
+  /*
    * Build the photo map.
    * opts:
    *   photo: { data, width, height } (ImageData or a plain object like it)
@@ -500,6 +587,45 @@
           dark: meanLum < DARK_LUM || meanDark >= DARK_FRAC
         };
       }
+    }
+
+    /*
+     * Step 41: when an edge cross box exists, it is the only source of map
+     * tiles. The ground/patch grid comes straight from the photo colours
+     * against the cross ring and patch colours. Roles, saved sort picks,
+     * label boxes and old photo settings are not read here.
+     */
+    if (opts.cross) {
+      var cOnlyGrid = new Uint8Array(n);
+      if (opts.cross.ok && opts.cross.ground && opts.cross.patch) {
+        for (var ci = 0; ci < n; ci++) {
+          var cCol0 = cells[ci].colours[0];
+          if (!cCol0) continue;
+          if (rgbDist(cCol0, opts.cross.ground) < rgbDist(cCol0, opts.cross.patch)) cOnlyGrid[ci] = 1;
+        }
+      }
+      var crossCt = crossTilesFromGrid(cOnlyGrid, w, h, opts.cross, layersBoth, opts.profiles ? opts.profiles.length : 0);
+      crossCt.notes.forEach(addNote);
+      var crossMapObj = {
+        seed: seedText,
+        width: w,
+        height: h,
+        grid: crossCt.grid,
+        photo: true,
+        photoWidth: pw,
+        photoHeight: ph
+      };
+      return {
+        width: w,
+        height: h,
+        cols: w,
+        rows: h,
+        map: crossMapObj,
+        grid: crossCt.grid,
+        tiles: crossCt.tiles,
+        notes: notes,
+        crossOnly: true
+      };
     }
 
     /* 3. Tiles that this layer choice may use. */
@@ -1789,6 +1915,8 @@
     cellGrid: cellGrid,
     buildTileProfiles: buildTileProfiles,
     generatePhotoMap: generatePhotoMap,
+    crossTilesFromGrid: crossTilesFromGrid,
+    crossTileAt: crossTileAt,
     readEdgeCross: readEdgeCross,
     validateStoredCross: validateStoredCross,
     crossTileStats: crossTileStats,
