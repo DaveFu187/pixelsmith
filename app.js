@@ -23,6 +23,7 @@
     sheetHash: 0,
     brush: { tool: "dirt", size: 1 },
     mapTool: "brush", // "brush" paints tiles, "box" drags a selection box
+    markup: { on: false, color: "red", shape: "circle", sig: "", activeRun: 0, nextId: 1 }, // marks over the map
     sort: null,       // { key, ts, roles, selected, els }
     runs: [],         // { seed, map, canvas, panel }
     runCount: 0,
@@ -144,6 +145,12 @@
       state.runs = [];
       state.runCount = 0;
       runsGrid.innerHTML = "";
+      state.markup.on = false;
+      state.markup.color = "red";
+      state.markup.shape = "circle";
+      state.markup.sig = "";
+      state.markup.activeRun = 0;
+      state.markup.nextId = 1;
       analyzeAndShow();
     };
     img.onerror = function () {
@@ -1552,7 +1559,8 @@
         data: imageData,
         width: img.naturalWidth,
         height: img.naturalHeight,
-        name: file.name || "photo"
+        name: file.name || "photo",
+        hash: hashPixels(imageData.data)
       };
       state.photoActive = true;
       photoPanel.hidden = false;
@@ -1753,6 +1761,17 @@
     var noteList = [];
     setMessage(mapMessage, "");
 
+    // Identify this map (controls and sheet data). Marks belong to one map only.
+    var sigPhoto = "";
+    if (photoMode) {
+      var sigJit = parseFloat(photoJitterInput.value);
+      if (!isFinite(sigJit)) sigJit = 0;
+      sigJit = Math.max(0, Math.min(100, sigJit));
+      sigPhoto = [state.photo.name, state.photo.width, state.photo.height, state.photo.hash || 0, photoWInput.value,
+        photoLayersSelect.value, photoBlendSelect.value, photoCleanSelect ? photoCleanSelect.value : "", sigJit].join(",");
+    }
+    var mapSig = [photoMode ? "photo" : "seed", seed, w, h, runCount, ground, pathGround, sigPhoto].join("|");
+
     // Rebuild the run panels only when the count changes.
     if (state.runCount !== runCount || state.runs.length !== runCount) {
       runsGrid.innerHTML = "";
@@ -1817,6 +1836,10 @@
         selBox.className = "map-selection";
         selBox.hidden = true;
         canvasBox.appendChild(selBox);
+        var overlay = document.createElement("canvas");
+        overlay.className = "markup-canvas";
+        overlay.setAttribute("aria-label", "Markup layer for run " + (i + 1));
+        canvasBox.appendChild(overlay);
         wrap.appendChild(canvasBox);
 
         panel.appendChild(head);
@@ -1827,6 +1850,7 @@
           seed: "", map: null, canvas: canvas, panel: panel, seedLabel: seedLabel,
           editedTag: editedTag, undoBtn: undoBtn, redoBtn: redoBtn, exportBtn: exportBtn,
           selBox: selBox, sel: null, drag: null,
+          overlay: overlay, canvasBox: canvasBox, marks: [], markupDraft: null, markupStart: null,
           roleIndex: null, opts: null, tiles: null, grid: null, flips: null,
           imageData: null, pixels: null, stroke: null, undoStack: [], redoStack: []
         };
@@ -1835,11 +1859,14 @@
         bindRunClick(exportBtn, run, exportRun);
         attachRunBrush(run);
         attachRunBox(run);
+        attachMarkupEvents(run);
         canvas.classList.toggle("is-box-tool", state.mapTool === "box");
         state.runs.push(run);
       }
       state.runCount = runCount;
     }
+
+    syncMarkupForMap(mapSig, runCount);
 
     for (var r = 0; r < runCount; r++) {
       var run = state.runs[r];
@@ -1914,6 +1941,9 @@
     mapNote.textContent = noteList.join(" ");
     updateEditNote();
     layoutMaps();
+    renderAllMarkup();
+    renderMarkupList();
+    updateMarkupUI();
   }
 
   /* Keep each run button on its own run (a plain closure would share the last run). */
@@ -2451,6 +2481,510 @@
   boxFlipVBtn.addEventListener("click", function () {
     runBoxAction("flip-v", "Flipped the box up-down.");
   });
+
+  /* ---------- Map markup layer (step 40) ---------- */
+
+  var MARKUP_COLORS = {
+    red: { hex: "#ff3b30", name: "Red", meaning: "FIX" },
+    blue: { hex: "#2f7bff", name: "Blue", meaning: "REMOVE" },
+    yellow: { hex: "#ffd400", name: "Yellow", meaning: "CHECK" },
+    green: { hex: "#2ecc71", name: "Green", meaning: "KEEP" },
+    orange: { hex: "#ff8a00", name: "Orange", meaning: "ADD" }
+  };
+  var MARKUP_COLOR_IDS = ["red", "blue", "yellow", "green", "orange"];
+  var MARKUP_SHAPES = ["circle", "box", "arrow"];
+  var MAX_MARKS = 200;
+  var MAX_NOTE = 140;
+
+  var markupToggleBtn = document.getElementById("markup-toggle");
+  var markupUndoBtn = document.getElementById("markup-undo");
+  var markupClearBtn = document.getElementById("markup-clear");
+  var markupExportBtn = document.getElementById("markup-export");
+  var markupListEl = document.getElementById("markup-list");
+  var markupMarksTitle = document.getElementById("markup-marks-title");
+  var markupMessage = document.getElementById("markup-message");
+  var markupShapeBtns = document.querySelectorAll("[data-markup-shape]");
+  var markupColorBtns = document.querySelectorAll("[data-markup-color]");
+
+  function clamp01(v) {
+    v = Number(v);
+    if (!isFinite(v)) return 0;
+    return Math.max(0, Math.min(1, v));
+  }
+
+  function markupStoreKey() {
+    return "pixelsmith.markup.v1:" + (state.sort && state.sort.key ? state.sort.key : "nosheet");
+  }
+
+  function sanitizeMark(raw) {
+    if (!raw || typeof raw !== "object") return null;
+    if (MARKUP_COLOR_IDS.indexOf(raw.color) < 0) return null;
+    if (MARKUP_SHAPES.indexOf(raw.shape) < 0) return null;
+    return {
+      color: raw.color,
+      shape: raw.shape,
+      x0: clamp01(raw.x0), y0: clamp01(raw.y0),
+      x1: clamp01(raw.x1), y1: clamp01(raw.y1),
+      note: typeof raw.note === "string" ? raw.note.slice(0, MAX_NOTE) : ""
+    };
+  }
+
+  function loadStoredMarkup() {
+    try {
+      var raw = window.localStorage.getItem(markupStoreKey());
+      if (!raw) return null;
+      var obj = JSON.parse(raw);
+      if (!obj || obj.v !== 1 || typeof obj.sig !== "string" || !Array.isArray(obj.runs)) return null;
+      var runs = obj.runs.map(function (r) {
+        var list = [];
+        if (r && Array.isArray(r.marks)) {
+          r.marks.forEach(function (m) {
+            var sm = sanitizeMark(m);
+            if (sm && list.length < MAX_MARKS) list.push(sm);
+          });
+        }
+        return { marks: list };
+      });
+      return {
+        v: 1, sig: obj.sig, on: !!obj.on,
+        color: MARKUP_COLOR_IDS.indexOf(obj.color) >= 0 ? obj.color : "red",
+        shape: MARKUP_SHAPES.indexOf(obj.shape) >= 0 ? obj.shape : "circle",
+        runs: runs
+      };
+    } catch (err) { return null; }
+  }
+
+  function saveMarkup() {
+    if (!state.markup || !state.sort) return false;
+    try {
+      var payload = {
+        v: 1, sig: state.markup.sig, on: !!state.markup.on,
+        color: state.markup.color, shape: state.markup.shape,
+        runs: state.runs.map(function (run) {
+          return {
+            marks: (run.marks || []).map(function (m) {
+              return { color: m.color, shape: m.shape, x0: m.x0, y0: m.y0, x1: m.x1, y1: m.y1, note: m.note || "" };
+            })
+          };
+        })
+      };
+      window.localStorage.setItem(markupStoreKey(), JSON.stringify(payload));
+      return true;
+    } catch (err) { return false; }
+  }
+
+  function restoreMarkupIntoRuns(stored) {
+    state.markup.on = !!stored.on;
+    state.markup.color = stored.color;
+    state.markup.shape = stored.shape;
+    state.runs.forEach(function (run, i) {
+      run.marks = [];
+      var src = stored.runs[i];
+      if (src && src.marks) {
+        src.marks.forEach(function (raw) {
+          var m = sanitizeMark(raw);
+          if (!m) return;
+          m.id = state.markup.nextId++;
+          run.marks.push(m);
+        });
+      }
+    });
+    if (state.markup.activeRun >= state.runs.length) state.markup.activeRun = 0;
+  }
+
+  /*
+   * Called when a map is built. A stored markup session is restored only when
+   * its map signature matches. Any other map starts with no marks.
+   */
+  function syncMarkupForMap(sig, runCount) {
+    if (!state.markup) return;
+    var m = state.markup;
+    if (m.sig === sig) {
+      if (m.activeRun >= state.runs.length) m.activeRun = 0;
+      return;
+    }
+    var stored = state.sort ? loadStoredMarkup() : null;
+    if (!m.sig && stored && stored.sig === sig) {
+      m.sig = sig;
+      restoreMarkupIntoRuns(stored);
+      return;
+    }
+    /* New map: clear marks on every run. */
+    state.runs.forEach(function (run) { run.marks = []; run.markupDraft = null; run.markupStart = null; });
+    m.sig = sig;
+    m.activeRun = 0;
+    if (stored) saveMarkup();
+    setMessage(markupMessage, "");
+  }
+
+  function markupLineWidth(W, H) {
+    return Math.max(3, Math.round(Math.min(W, H) / 90));
+  }
+
+  function markupShapePath(ctx, W, H, m, lw) {
+    var x0 = m.x0 * W, y0 = m.y0 * H, x1 = m.x1 * W, y1 = m.y1 * H;
+    if (m.shape === "box") {
+      ctx.rect(Math.min(x0, x1), Math.min(y0, y1), Math.abs(x1 - x0), Math.abs(y1 - y0));
+    } else if (m.shape === "arrow") {
+      ctx.moveTo(x0, y0);
+      ctx.lineTo(x1, y1);
+      var ang = Math.atan2(y1 - y0, x1 - x0);
+      var head = Math.max(lw * 3.2, Math.min(W, H) * 0.035);
+      var a1 = ang + Math.PI * 0.82, a2 = ang - Math.PI * 0.82;
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x1 + Math.cos(a1) * head, y1 + Math.sin(a1) * head);
+      ctx.moveTo(x1, y1);
+      ctx.lineTo(x1 + Math.cos(a2) * head, y1 + Math.sin(a2) * head);
+    } else {
+      var cx = (x0 + x1) / 2, cy = (y0 + y1) / 2;
+      var rx = Math.max(Math.abs(x1 - x0) / 2, lw * 0.7);
+      var ry = Math.max(Math.abs(y1 - y0) / 2, lw * 0.7);
+      ctx.ellipse(cx, cy, rx, ry, 0, 0, Math.PI * 2);
+    }
+  }
+
+  function drawMarkShape(ctx, W, H, m, lw) {
+    var col = MARKUP_COLORS[m.color] ? MARKUP_COLORS[m.color].hex : "#ff3b30";
+    var halo = Math.max(2, Math.round(lw * 0.45));
+    ctx.save();
+    ctx.lineCap = "round";
+    ctx.lineJoin = "round";
+    ctx.beginPath();
+    markupShapePath(ctx, W, H, m, lw);
+    ctx.strokeStyle = "rgba(0,0,0,0.65)";
+    ctx.lineWidth = lw + halo * 2;
+    ctx.stroke();
+    ctx.beginPath();
+    markupShapePath(ctx, W, H, m, lw);
+    ctx.strokeStyle = col;
+    ctx.lineWidth = lw;
+    ctx.stroke();
+    ctx.restore();
+  }
+
+  /* Draw the note in a small dark box with the mark colour, used in the PNG export. */
+  function drawMarkNote(ctx, W, H, m, lw) {
+    var text = (m.note || "").trim();
+    if (!text) return;
+    var col = MARKUP_COLORS[m.color] ? MARKUP_COLORS[m.color].hex : "#ff3b30";
+    var fs = Math.max(12, Math.round(Math.min(W, H) / 38));
+    var pad = Math.max(6, Math.round(fs * 0.5));
+    var lineH = Math.round(fs * 1.28);
+    var maxTextW = Math.max(W * 0.2, Math.min(W * 0.42, fs * 16));
+    ctx.save();
+    ctx.font = "700 " + fs + "px system-ui, -apple-system, Segoe UI, Arial, sans-serif";
+    ctx.textBaseline = "top";
+    var words = text.split(/\s+/), lines = [], cur = "";
+    words.forEach(function (w) {
+      var test = cur ? cur + " " + w : w;
+      if (ctx.measureText(test).width > maxTextW && cur) { lines.push(cur); cur = w; }
+      else cur = test;
+    });
+    if (cur) lines.push(cur);
+    if (lines.length > 4) {
+      lines = lines.slice(0, 4);
+      lines[3] = lines[3].replace(/\s*\S*$/, "") + "...";
+    }
+    var boxW = 0;
+    lines.forEach(function (l) { boxW = Math.max(boxW, ctx.measureText(l).width); });
+    boxW += pad * 2;
+    var boxH = lines.length * lineH + pad * 2;
+    var bx = Math.max(4, Math.min(W - boxW - 4, Math.min(m.x0, m.x1) * W));
+    var by = Math.min(m.y0, m.y1) * H - boxH - lw * 1.5;
+    if (by < 4) by = Math.min(H - boxH - 4, Math.max(m.y0, m.y1) * H + lw * 1.5);
+    by = Math.max(4, Math.min(H - boxH - 4, by));
+    ctx.fillStyle = "rgba(12,14,18,0.88)";
+    ctx.fillRect(bx, by, boxW, boxH);
+    ctx.strokeStyle = col;
+    ctx.lineWidth = Math.max(2, Math.round(lw * 0.35));
+    ctx.strokeRect(bx + 1, by + 1, boxW - 2, boxH - 2);
+    ctx.fillStyle = "#ffffff";
+    lines.forEach(function (l, i) { ctx.fillText(l, bx + pad, by + pad + i * lineH); });
+    ctx.restore();
+  }
+
+  function drawMarksOn(ctx, W, H, marks, draft, withNotes) {
+    var lw = markupLineWidth(W, H);
+    var list = marks || [];
+    for (var i = 0; i < list.length; i++) drawMarkShape(ctx, W, H, list[i], lw);
+    if (draft) drawMarkShape(ctx, W, H, draft, lw);
+    if (withNotes) {
+      for (var n = 0; n < list.length; n++) drawMarkNote(ctx, W, H, list[n], lw);
+    }
+  }
+
+  function renderMarkup(run) {
+    if (!run || !run.overlay || !run.map || !state.tileSize) return;
+    var W = run.map.width * state.tileSize, H = run.map.height * state.tileSize;
+    var ov = run.overlay;
+    if (ov.width !== W || ov.height !== H) { ov.width = W; ov.height = H; }
+    var ctx = ov.getContext("2d");
+    ctx.clearRect(0, 0, W, H);
+    if (run.canvasBox) run.canvasBox.classList.toggle("is-markup-on", !!state.markup.on);
+    if (!state.markup.on) return;
+    if ((run.marks && run.marks.length) || run.markupDraft) {
+      drawMarksOn(ctx, W, H, run.marks || [], run.markupDraft, false);
+    }
+  }
+
+  function renderAllMarkup() {
+    if (!state.markup) return;
+    state.runs.forEach(function (run) { renderMarkup(run); });
+  }
+
+  function activeMarkupRun() {
+    var i = state.markup && state.markup.activeRun ? state.markup.activeRun : 0;
+    if (i < 0 || i >= state.runs.length) i = 0;
+    return state.runs[i] || null;
+  }
+
+  function markupShapeLabel(shape) {
+    if (shape === "box") return "Box";
+    if (shape === "arrow") return "Arrow";
+    return "Circle";
+  }
+
+  function renderMarkupList() {
+    if (!markupListEl || !state.markup) return;
+    markupListEl.innerHTML = "";
+    var run = activeMarkupRun();
+    var marks = run && run.marks ? run.marks : [];
+    if (!marks.length) {
+      var empty = document.createElement("p");
+      empty.className = "markup-empty";
+      empty.textContent = "No marks yet. Turn Markup on and drag on the map.";
+      markupListEl.appendChild(empty);
+      return;
+    }
+    marks.forEach(function (m, idx) {
+      var row = document.createElement("div");
+      row.className = "markup-item";
+      var sw = document.createElement("span");
+      sw.className = "markup-swatch " + m.color;
+      row.appendChild(sw);
+      var lab = document.createElement("span");
+      lab.className = "markup-item-label";
+      lab.textContent = (idx + 1) + ". " + markupShapeLabel(m.shape) + " " + MARKUP_COLORS[m.color].meaning;
+      row.appendChild(lab);
+      var inp = document.createElement("input");
+      inp.type = "text";
+      inp.className = "markup-note-input";
+      inp.setAttribute("data-mark-id", String(m.id));
+      inp.maxLength = MAX_NOTE;
+      inp.placeholder = "Note (optional), e.g. trees block path";
+      inp.value = m.note || "";
+      inp.setAttribute("aria-label", "Note for mark " + (idx + 1) + " (" + MARKUP_COLORS[m.color].meaning + ")");
+      inp.addEventListener("input", function () {
+        m.note = inp.value.slice(0, MAX_NOTE);
+        saveMarkup();
+      });
+      row.appendChild(inp);
+      markupListEl.appendChild(row);
+    });
+  }
+
+  function updateMarkupUI() {
+    if (!state.markup) return;
+    var m = state.markup;
+    if (markupToggleBtn) {
+      markupToggleBtn.textContent = m.on ? "Markup: on" : "Markup: off";
+      markupToggleBtn.setAttribute("aria-pressed", m.on ? "true" : "false");
+      markupToggleBtn.classList.toggle("is-active", !!m.on);
+    }
+    markupShapeBtns.forEach(function (b) {
+      var on = b.getAttribute("data-markup-shape") === m.shape;
+      b.classList.toggle("is-active", on);
+      b.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+    markupColorBtns.forEach(function (b) {
+      var on = b.getAttribute("data-markup-color") === m.color;
+      b.classList.toggle("is-active", on);
+      b.setAttribute("aria-pressed", on ? "true" : "false");
+    });
+    var run = activeMarkupRun();
+    var count = run && run.marks ? run.marks.length : 0;
+    var total = state.runs.reduce(function (n, r) { return n + ((r.marks && r.marks.length) || 0); }, 0);
+    if (markupUndoBtn) markupUndoBtn.disabled = count === 0;
+    if (markupClearBtn) markupClearBtn.disabled = total === 0;
+    if (markupExportBtn) markupExportBtn.disabled = !run || !run.map;
+    if (markupMarksTitle) {
+      markupMarksTitle.textContent = state.runs.length > 1 ? "Marks (Run " + ((m.activeRun || 0) + 1) + ")" : "Marks";
+    }
+    state.runs.forEach(function (r) {
+      if (r.canvasBox) r.canvasBox.classList.toggle("is-markup-on", !!m.on);
+    });
+  }
+
+  function markupPoint(run, e) {
+    var r = run.overlay.getBoundingClientRect();
+    if (!r.width || !r.height) return null;
+    return { x: clamp01((e.clientX - r.left) / r.width), y: clamp01((e.clientY - r.top) / r.height) };
+  }
+
+  function focusNoteInput(id) {
+    if (!markupListEl) return;
+    var inp = markupListEl.querySelector('input[data-mark-id="' + id + '"]');
+    if (inp) inp.focus();
+  }
+
+  function attachMarkupEvents(run) {
+    var ov = run.overlay;
+    if (!ov) return;
+    ov.addEventListener("pointerdown", function (e) {
+      if (!state.markup.on) return;
+      if (e.pointerType === "mouse" && e.button !== 0) return;
+      if (!run.map) return;
+      var p = markupPoint(run, e);
+      if (!p) return;
+      e.preventDefault();
+      var idx = state.runs.indexOf(run);
+      if (idx >= 0) state.markup.activeRun = idx;
+      run.markupDraft = { color: state.markup.color, shape: state.markup.shape, x0: p.x, y0: p.y, x1: p.x, y1: p.y, note: "" };
+      run.markupStart = { x: e.clientX, y: e.clientY, moved: false };
+      try { ov.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+      renderMarkup(run);
+    });
+    ov.addEventListener("pointermove", function (e) {
+      if (!run.markupDraft) return;
+      var p = markupPoint(run, e);
+      if (!p) return;
+      run.markupDraft.x1 = p.x; run.markupDraft.y1 = p.y;
+      if (run.markupStart) {
+        var dx = e.clientX - run.markupStart.x, dy = e.clientY - run.markupStart.y;
+        if (dx * dx + dy * dy > 9) run.markupStart.moved = true;
+      }
+      renderMarkup(run);
+    });
+    function finishDraft(e, cancelled) {
+      if (!run.markupDraft) return;
+      var draft = run.markupDraft, st = run.markupStart;
+      run.markupDraft = null; run.markupStart = null;
+      if (!cancelled && st && st.moved && run.marks.length < MAX_MARKS) {
+        var m = { id: state.markup.nextId++, color: draft.color, shape: draft.shape,
+          x0: draft.x0, y0: draft.y0, x1: draft.x1, y1: draft.y1, note: "" };
+        run.marks.push(m);
+        var idx = state.runs.indexOf(run);
+        if (idx >= 0) state.markup.activeRun = idx;
+        saveMarkup();
+        renderMarkup(run);
+        renderMarkupList();
+        updateMarkupUI();
+        focusNoteInput(m.id);
+        setMessage(markupMessage, MARKUP_COLORS[m.color].name + " mark (" + MARKUP_COLORS[m.color].meaning + ") added. Type a note if you want one.", "ok");
+      } else {
+        renderMarkup(run);
+      }
+    }
+    ov.addEventListener("pointerup", function (e) { finishDraft(e, false); });
+    ov.addEventListener("pointercancel", function (e) { finishDraft(e, true); });
+  }
+
+  if (markupToggleBtn) {
+    markupToggleBtn.addEventListener("click", function () {
+      if (!state.markup) return;
+      if (!state.runs.length) {
+        setMessage(markupMessage, "Load a tileset first, then build a map to mark up.", "error");
+        return;
+      }
+      state.markup.on = !state.markup.on;
+      state.runs.forEach(function (run) { run.markupDraft = null; run.markupStart = null; });
+      saveMarkup();
+      renderAllMarkup();
+      updateMarkupUI();
+      setMessage(markupMessage, state.markup.on
+        ? "Markup on. Pick a colour and shape, then drag on the map. Notes are in the list above."
+        : "Markup off. Marks are hidden and the map brush works again.", "ok");
+    });
+  }
+  markupShapeBtns.forEach(function (b) {
+    b.addEventListener("click", function () {
+      var shape = b.getAttribute("data-markup-shape");
+      if (MARKUP_SHAPES.indexOf(shape) < 0) return;
+      state.markup.shape = shape;
+      saveMarkup();
+      updateMarkupUI();
+    });
+  });
+  markupColorBtns.forEach(function (b) {
+    b.addEventListener("click", function () {
+      var color = b.getAttribute("data-markup-color");
+      if (MARKUP_COLOR_IDS.indexOf(color) < 0) return;
+      state.markup.color = color;
+      saveMarkup();
+      updateMarkupUI();
+      var c = MARKUP_COLORS[color];
+      setMessage(markupMessage, c.name + " = " + c.meaning + " selected.", "ok");
+    });
+  });
+  if (markupUndoBtn) {
+    markupUndoBtn.addEventListener("click", function () {
+      var run = activeMarkupRun();
+      if (!run || !run.marks.length) return;
+      run.marks.pop();
+      saveMarkup();
+      renderMarkup(run);
+      renderMarkupList();
+      updateMarkupUI();
+      setMessage(markupMessage, "Undid the last mark.", "ok");
+    });
+  }
+  if (markupClearBtn) {
+    markupClearBtn.addEventListener("click", function () {
+      state.runs.forEach(function (run) { run.marks = []; run.markupDraft = null; run.markupStart = null; });
+      saveMarkup();
+      renderAllMarkup();
+      renderMarkupList();
+      updateMarkupUI();
+      setMessage(markupMessage, "Cleared all marks.", "ok");
+    });
+  }
+  if (markupExportBtn) {
+    markupExportBtn.addEventListener("click", function () {
+      var run = activeMarkupRun();
+      if (!run || !run.map || !run.canvas) {
+        setMessage(markupMessage, "Build a map first, then export the marked PNG.", "error");
+        return;
+      }
+      var W = run.canvas.width, H = run.canvas.height;
+      if (!W || !H) {
+        setMessage(markupMessage, "The map is not drawn yet. Try again.", "error");
+        return;
+      }
+      var out = document.createElement("canvas");
+      out.width = W; out.height = H;
+      var ctx = out.getContext("2d");
+      ctx.imageSmoothingEnabled = false;
+      ctx.drawImage(run.canvas, 0, 0);
+      drawMarksOn(ctx, W, H, run.marks || [], null, true);
+      var runNo = state.runs.indexOf(run) + 1;
+      var safeSeed = String(run.seed || "map").replace(/[^a-z0-9_-]+/gi, "_").replace(/^_+|_+$/g, "").slice(0, 24) || "map";
+      var name = "pixelsmith-run" + runNo + "-" + safeSeed + "-marked.png";
+      var done = function (blob) {
+        if (!blob) {
+          setMessage(markupMessage, "The browser could not make the marked PNG.", "error");
+          return;
+        }
+        var url = URL.createObjectURL(blob);
+        var a = document.createElement("a");
+        a.href = url; a.download = name; a.style.display = "none";
+        document.body.appendChild(a);
+        a.click();
+        document.body.removeChild(a);
+        setTimeout(function () { URL.revokeObjectURL(url); }, 1500);
+        var count = (run.marks || []).length;
+        setMessage(markupMessage, "Exported Run " + runNo + " as " + name + " with " + count + (count === 1 ? " mark" : " marks") + " and notes.", "ok");
+      };
+      if (typeof out.toBlob === "function") out.toBlob(done, "image/png");
+      else {
+        try {
+          var bin = atob(out.toDataURL("image/png").split(",")[1]);
+          var arr = new Uint8Array(bin.length);
+          for (var i = 0; i < bin.length; i++) arr[i] = bin.charCodeAt(i);
+          done(new Blob([arr], { type: "image/png" }));
+        } catch (err) { done(null); }
+      }
+    });
+  }
 
   /* ---------- Sprite tab (spriteui.js) ---------- */
 
