@@ -16,8 +16,9 @@ jobs:
           fetch-depth: 0
       - name: Apply patch
         run: |
-          curl -sL "https://tmpfiles.org/dl/1798644467.264cdc3bda9c601f/wVejwkygsp1v/step47.patch" -o /tmp/step47.patch
+          curl -sL "https://tmpfiles.org/dl/1798644955.7b078f022dbe4b8e/wAe5wBtlH0RS/step47.patch" -o /tmp/step47.patch
           wc -c /tmp/step47.patch
+          head -c 30 /tmp/step47.patch
           patch -p1 < /tmp/step47.patch
       - name: Build
         run: node build.js
