@@ -1,0 +1,30 @@
+name: sync-step44
+on:
+  push:
+    paths:
+      - '.github/workflows/sync-files.yml'
+  workflow_dispatch:
+permissions:
+  contents: write
+jobs:
+  sync:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+          fetch-depth: 0
+      - name: Apply patch
+        run: |
+          curl -sL "https://tmpfiles.org/dl/1798599674.2b6af3b75ac9b7b7/wJAPpviyiCiC/step44.patch" -o /tmp/step44.patch
+          wc -c /tmp/step44.patch
+          patch -p1 < /tmp/step44.patch
+      - name: Build
+        run: node build.js
+      - name: Commit and push
+        run: |
+          git config user.name "PixelSmith Bot"
+          git config user.email "bot@example.com"
+          git add -A
+          git commit -m "Build 44: small Edge cross boxes and no-box map guard"
+          git push origin HEAD:main
