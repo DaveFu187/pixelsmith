@@ -817,7 +817,7 @@
     }
   });
 
-  function endLabelDrag() {
+  function endLabelDrag(e) {
     if (!labelDrag || !state.sort) return;
     var d = labelDrag;
     labelDrag = null;
