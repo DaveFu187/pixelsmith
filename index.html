@@ -219,6 +219,15 @@
           <button id="label-tool" class="btn btn-small" type="button" aria-pressed="true">Label tiles: on</button>
         </div>
         <p class="sort-help">Drag over the sheet to draw a box, then pick a name for it. Click a box to rename or delete it. Labeled tiles keep their name and skip the auto sorter.</p>
+        <section class="edge-cross" id="edge-cross" aria-label="Edge cross">
+          <div class="edge-cross-head">
+            <h3 class="photo-title">Edge cross</h3>
+            <button id="cross-draw" class="btn btn-small" type="button" aria-pressed="false">Draw Edge cross box</button>
+            <button id="cross-clear" class="btn btn-small" type="button" hidden>Clear box</button>
+          </div>
+          <p class="photo-help">Drag one box over the dirt ring around the grass patch at the top left of your tileset. Photo to map then reads the tiles inside the box and places edges the right way round. Saved with the label boxes.</p>
+          <p class="tile-note" id="cross-result">Edge cross: no box set.</p>
+        </section>
         <div class="move-bar label-bar" id="label-bar" hidden></div>
         <div class="label-wrap" id="label-wrap">
           <div class="label-stage">

@@ -777,6 +777,126 @@ function runShadowField(cleanUp) {
     noShadow && s15.tiles[0] === 1);
 });
 
+
+/* ---- 16. Edge cross from a dirt ring around a grass patch (step 33). ---- */
+(function () {
+  var cts = 8;
+  var CGRASS = [90, 180, 70];
+  var CDIRT = [150, 105, 60];
+  function ringGround(r, c) {
+    if (r < 0 || r > 4 || c < 0 || c > 4) return 0; // outside ring = dirt
+    return (r >= 1 && r <= 3 && c >= 1 && c <= 3) ? 1 : 0; // 1 grass, 0 dirt
+  }
+  function ringPixel(r, c) {
+    var centreG = ringGround(r, c) === 1;
+    var topG = ringGround(r - 1, c) === 1;
+    var botG = ringGround(r + 1, c) === 1;
+    var leftG = ringGround(r, c - 1) === 1;
+    var rightG = ringGround(r, c + 1) === 1;
+    var B = function (g) { return g ? CGRASS : CDIRT; };
+    return function (x, y) {
+      if (y === 0) return B(topG);
+      if (y === cts - 1) return B(botG);
+      if (x === 0) return B(leftG);
+      if (x === cts - 1) return B(rightG);
+      return B(centreG);
+    };
+  }
+  var rw = 5 * cts, rh = 5 * cts;
+  var rdata = new Uint8ClampedArray(rw * rh * 4);
+  var ringRoles = [];
+  for (var rr = 0; rr < 5; rr++) {
+    for (var rc = 0; rc < 5; rc++) {
+      var fn = ringPixel(rr, rc);
+      for (var py = 0; py < cts; py++) {
+        for (var px = 0; px < cts; px++) {
+          var col = fn(px, py);
+          var idx = ((rr * cts + py) * rw + rc * cts + px) * 4;
+          rdata[idx] = col[0]; rdata[idx + 1] = col[1]; rdata[idx + 2] = col[2]; rdata[idx + 3] = 255;
+        }
+      }
+      ringRoles.push(ringGround(rr, rc) === 1 ? "grass-fill" : "dirt-fill");
+    }
+  }
+  var cross = PhotoMap.readEdgeCross(rdata, rw, rh, cts, { x: 0, y: 0, w: rw, h: rh });
+  check("edge cross box reads clean tiles from the dirt ring", cross.ok === true && cross.read === 14);
+  check("edge cross result line counts fill, edges, corners, inner and plain dirt",
+    cross.text === "Edge cross: 14 tiles read (1 fill, 4 edges, 4 corners, 4 inner, 1 plain dirt)");
+  var wantMasks = [0, 1, 2, 3, 4, 6, 7, 8, 9, 11, 12, 13, 14, 15];
+  var maskOk = true;
+  wantMasks.forEach(function (m) { if (cross.patterns[m] === undefined) maskOk = false; });
+  check("edge cross stores the 14 side patterns from the ring, without the two strip patterns", maskOk && cross.patterns[5] === undefined && cross.patterns[10] === undefined);
+  check("fill pattern is a grass-centre tile, plain dirt is a dirt-centre tile",
+    cross.tiles[15].index === 12 && cross.kinds[15] === "fill" &&
+    cross.kinds[0] === "plain" && cross.tiles[0].index === 0);
+  check("one tile per kind: 4 edges, 4 corners, 4 inner",
+    cross.kinds[14] === "edge" && cross.kinds[11] === "edge" && cross.kinds[7] === "edge" && cross.kinds[13] === "edge" &&
+    cross.kinds[6] === "corner" && cross.kinds[12] === "corner" && cross.kinds[3] === "corner" && cross.kinds[9] === "corner" &&
+    cross.kinds[4] === "inner" && cross.kinds[2] === "inner" && cross.kinds[1] === "inner" && cross.kinds[8] === "inner");
+
+  var rProfiles = PhotoMap.buildTileProfiles(rdata, rw, rh, cts);
+  var rDetails = ringRoles.map(function (g, i) { return { index: i, edgeSide: null, corner: null, group: g }; });
+  var rIndex = MapTiles.buildRoleIndex(ringRoles, rDetails);
+
+  /* 7 x 7 picture: grass field with a 3 x 3 dirt patch in the middle. */
+  var field = makePhoto(7, 7, function (x, y) {
+    return (x >= 2 && x <= 4 && y >= 2 && y <= 4) ? CDIRT : CGRASS;
+  });
+  function runCross(photoPic, extra) {
+    var opts = {
+      photo: photoPic,
+      profiles: rProfiles,
+      tileSize: cts,
+      roles: ringRoles,
+      roleIndex: rIndex,
+      cellsW: 7,
+      minSide: 7,
+      seed: "1",
+      ground: "grass",
+      path: "dirt",
+      layers: "both",
+      blend: "off",
+      cleanUp: "off",
+      jitter: 0,
+      cross: cross
+    };
+    if (extra) Object.keys(extra).forEach(function (k) { opts[k] = extra[k]; });
+    return PhotoMap.generatePhotoMap(opts);
+  }
+  var cres = runCross(field);
+  check("edge cross map is 7 x 7 and has no fallback notes", cres.width === 7 && cres.height === 7 && !cres.notes.some(function (n) { return /fallback/.test(n); }));
+  var ct = cres.tiles;
+  var at = function (x, y) { return ct[y * 7 + x]; };
+  check("dirt patch centre gets the plain dirt fill tile (fill inside)", at(3, 3) === cross.patterns[0]);
+  check("dirt patch corners get corner pattern tiles in all four corners",
+    at(2, 2) === cross.patterns[9] && at(4, 2) === cross.patterns[3] &&
+    at(2, 4) === cross.patterns[12] && at(4, 4) === cross.patterns[6] &&
+    cross.kinds[9] === "corner" && cross.kinds[3] === "corner" && cross.kinds[12] === "corner" && cross.kinds[6] === "corner");
+  check("dirt patch sides get the one-grass-side tiles for each side",
+    at(3, 2) === cross.patterns[1] && at(2, 3) === cross.patterns[8] &&
+    at(4, 3) === cross.patterns[2] && at(3, 4) === cross.patterns[4]);
+  check("grass beside the patch gets edge tiles facing the dirt",
+    at(3, 1) === cross.patterns[11] && at(3, 5) === cross.patterns[14] &&
+    at(1, 3) === cross.patterns[13] && at(5, 3) === cross.patterns[7] &&
+    cross.kinds[11] === "edge" && cross.kinds[14] === "edge" && cross.kinds[13] === "edge" && cross.kinds[7] === "edge");
+  check("grass away from the patch stays Fill", at(0, 0) === cross.patterns[15] && at(6, 6) === cross.patterns[15] && at(1, 1) === cross.patterns[15]);
+
+  /* A 1-tile-wide grass strip has no cross tile: nearest pattern fallback is counted. */
+  var stripPhoto = makePhoto(7, 7, function (x) { return x === 3 ? CGRASS : CDIRT; });
+  var sres = runCross(stripPhoto);
+  check("a 1-tile-wide grass strip uses a counted fallback",
+    sres.tiles.length === 49 && sres.notes.some(function (n) { return /7 cells used a fallback/.test(n); }));
+
+  /* Old behaviour with no cross box: same picture gives the plain colour picks. */
+  var noCrossNote = runCross(field, { cross: null });
+  check("no cross box keeps the old photo map behaviour without cross notes",
+    noCrossNote.tiles.length === 49 && !noCrossNote.notes.some(function (n) { return /fallback|Edge cross/.test(n); }) &&
+    noCrossNote.tiles[3 * 7 + 3] === cross.patterns[0] && noCrossNote.tiles[1 * 7 + 3] !== cross.patterns[11]);
+  check("no cross box: plain ground boxes only still build the map", noCrossNote.width === 7 && noCrossNote.height === 7 && noCrossNote.grid[0] === 0 && noCrossNote.grid[3 * 7 + 3] === 1);
+  check("no cross box: grass cells pick grass tiles and dirt cells pick dirt tiles",
+    ringRoles[noCrossNote.tiles[0]].indexOf("grass-") === 0 && ringRoles[noCrossNote.tiles[3 * 7 + 3]].indexOf("dirt-") === 0);
+})();
+
 if (fail) {
   console.log(fail + " check(s) failed.");
   process.exit(1);

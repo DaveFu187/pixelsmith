@@ -77,6 +77,12 @@ How the colours are scored, in plain words:
 
 The photo map is a normal run map: brush, box select, rotate/flip, undo/redo and Tiled export all work on it. Press **From photo** again to close the panel and go back to the seed maps.
 
+### Edge cross
+
+In the **Label tiles** section, press **Draw Edge cross box**, then drag one box over the dirt ring around the grass patch at the top left of the tileset. The box is saved with the label boxes. PhotoSmith splits the box into tiles using the tile size, drops tiles that are not clean (empty, mixed, or cut by the box edge), and reads each tile: it compares each side border with the centre colour and stores which sides are grass (for example, grass on bottom only). The best tile for each pattern is kept (fill, 4 edges, 4 corners, 4 inner, plus plain dirt if present). A short line shows the result, for example `Edge cross: 13 tiles read (1 fill, 4 edges, 4 corners, 4 inner)`.
+
+When a cross box is set, the photo map works out each cell's pattern from its neighbours: a side is grass when that neighbour is grass or is the outside of the picture. It picks the tile with the same pattern. A missing pattern (for example a 1 tile wide grass strip) uses the closest pattern and adds a line like `4 cells used a fallback: Edge left`. With no cross box, the old photo map behaviour stays the same.
+
 ### Brush fix
 
 Under the map controls there is a brush row:
@@ -430,7 +436,7 @@ It builds a small tileset, runs `cli.js sort` and `cli.js map`, opens the zips, 
 - `styles.css` - the look.
 - `tilesort.js` - the tile sorter, label boxes and tile size detection (no page code, so it can be tested alone).
 - `mapgen.js` - the seeded map generator (no page code, so it can be tested alone).
-- `photomap.js` - photo to map core: cell grid from the photo shape, main colour scoring, prop/edge limits, seeded jitter and the blended edge pass (no page code, so it can be tested alone).
+- `photomap.js` - photo to map core: cell grid from the photo shape, main colour scoring, prop/edge limits, seeded jitter, the blended edge pass and the Edge cross reader and pattern pass (no page code, so it can be tested alone).
 - `tests/photomap.test.js` - Node test for the photo to map core.
 - `maptiles.js` - picks the tile for every map cell, with edge and corner blending (no page code, so it can be tested alone).
 - `mapedit.js` - box rotate and flip on a map, with tile turn codes and Tiled flip bits (no page code, so it can be tested alone).

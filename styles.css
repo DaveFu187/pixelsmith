@@ -559,6 +559,24 @@ main {
   border-color: var(--line);
 }
 
+.edge-cross {
+  margin: 10px 0 4px;
+  padding: 10px;
+  background: var(--bg);
+  border: 1px solid var(--line);
+  border-radius: 8px;
+}
+.edge-cross-head { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.edge-cross-head .photo-title { margin: 0; flex: 1 1 100px; }
+.edge-cross .photo-help { margin: 6px 0 0; }
+.edge-cross .tile-note { margin: 6px 0 0; }
+.label-box.is-cross {
+  border-color: #ffd166;
+  background: rgba(255, 209, 102, 0.14);
+}
+.label-box.is-cross .label-tag { background: #ffd166; color: #101217; }
+.label-boxes.is-cross-tool { cursor: cell; }
+
 .label-bar { margin-top: 8px; }
 
 .label-wrap {

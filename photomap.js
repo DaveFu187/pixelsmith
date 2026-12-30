@@ -100,10 +100,11 @@
    * bad cells wide value falls back to one cell per tileset tile across the
    * photo, also kept in that range.
    */
-  function cellGrid(photoW, photoH, tileSize, cellsW) {
+  function cellGrid(photoW, photoH, tileSize, cellsW, minSide) {
     photoW = Math.max(1, Math.floor(photoW) || 1);
     photoH = Math.max(1, Math.floor(photoH) || 1);
     tileSize = tileSize > 0 ? tileSize : 32;
+    var lo = minSide > 0 ? minSide : MIN_SIDE;
     var n = Number(cellsW);
     var cols;
     if (!isFinite(n) || n < 1) {
@@ -111,7 +112,7 @@
     } else {
       cols = Math.round(n);
     }
-    cols = clamp(cols, MIN_SIDE, MAX_SIDE);
+    cols = clamp(cols, lo, MAX_SIDE);
     var rows = Math.round(cols * photoH / photoW);
     rows = clamp(rows, 1, MAX_SIDE);
     return { cols: cols, rows: rows };
@@ -419,7 +420,7 @@
     var pw = opts.photoWidth || photo.width;
     var ph = opts.photoHeight || photo.height;
     var tileSize = opts.tileSize > 0 ? opts.tileSize : 32;
-    var size = cellGrid(pw, ph, tileSize, opts.cellsW);
+    var size = cellGrid(pw, ph, tileSize, opts.cellsW, opts.minSide);
     var w = size.cols, h = size.rows;
     var n = w * h;
     var x, y, cell;
@@ -1008,6 +1009,40 @@
       }
     }
 
+    /*
+     * 9. Edge cross pass: when a cross was read from the sheet, pick the
+     * tile for each cell from its grass sides (neighbours that are grass or
+     * the outside of the picture). A missing pattern falls back to the
+     * closest pattern and is counted.
+     */
+    if (opts.cross && opts.cross.ok && opts.cross.patterns) {
+      var cross = opts.cross;
+      var fallbackCount = 0, fallbackNames = {}, fallbackList = [];
+      for (y = 0; y < h; y++) {
+        for (x = 0; x < w; x++) {
+          cell = y * w + x;
+          var grassMask = 0;
+          if (y === 0 || grid[cell - w] === 0) grassMask |= N;
+          if (x === w - 1 || grid[cell + 1] === 0) grassMask |= E;
+          if (y === h - 1 || grid[cell + w] === 0) grassMask |= S;
+          if (x === 0 || grid[cell - 1] === 0) grassMask |= W;
+          var pickMask = grassMask;
+          if (cross.patterns[pickMask] === undefined) {
+            pickMask = nearestCrossMask(cross, grassMask);
+            fallbackCount++;
+            var fName = crossKind(pickMask);
+            if (!fallbackNames[fName]) { fallbackNames[fName] = 0; fallbackList.push(fName); }
+            fallbackNames[fName]++;
+          }
+          tiles[cell] = cross.patterns[pickMask];
+        }
+      }
+      if (fallbackCount > 0) {
+        addNote(fallbackCount + (fallbackCount === 1 ? " cell used" : " cells used") + " a fallback: " +
+          fallbackList.map(function (nm) { return nm + (fallbackNames[nm] > 1 ? " (" + fallbackNames[nm] + ")" : ""); }).join(", ") + ".");
+      }
+    }
+
     var map = {
       seed: seedText,
       width: w,
@@ -1029,12 +1064,176 @@
     };
   }
 
+  /* ---------- Edge cross (step 33) ---------- */
+
+  /*
+   * Read a dirt ring around a grass patch from a box on the tile sheet.
+   * The box is in tile cells. Tiles that are not clean (empty, mixed, or
+   * not fitting the tile grid) are dropped. Each clean tile is stored as a
+   * 4 side pattern: which sides have a grass border. Returns the best tile
+   * per pattern plus a short result line.
+   */
+  var SIDE_N = 1, SIDE_E = 2, SIDE_S = 4, SIDE_W = 8;
+  var CROSS_KINDS = [
+    { mask: 15, name: "Fill" },
+    { mask: 14, name: "Edge top" },
+    { mask: 11, name: "Edge bottom" },
+    { mask: 7, name: "Edge left" },
+    { mask: 13, name: "Edge right" },
+    { mask: 6, name: "Corner top left" },
+    { mask: 12, name: "Corner top right" },
+    { mask: 9, name: "Corner bottom right" },
+    { mask: 3, name: "Corner bottom left" },
+    { mask: 4, name: "Inner top left" },
+    { mask: 2, name: "Inner top right" },
+    { mask: 1, name: "Inner bottom left" },
+    { mask: 8, name: "Inner bottom right" },
+    { mask: 0, name: "Plain dirt" }
+  ];
+  function crossKind(mask) {
+    for (var i = 0; i < CROSS_KINDS.length; i++) if (CROSS_KINDS[i].mask === mask) return CROSS_KINDS[i].name;
+    return "Fill";
+  }
+  function kindGroup(mask) {
+    var bits = (mask & 1 ? 1 : 0) + (mask & 2 ? 1 : 0) + (mask & 4 ? 1 : 0) + (mask & 8 ? 1 : 0);
+    if (mask === 0) return "plain";
+    if (bits === 4) return "fill";
+    if (bits === 3) return "edge";
+    if (bits === 2) return (mask === 5 || mask === 10) ? "strip" : "corner";
+    if (bits === 1) return "inner";
+    return "other";
+  }
+  function avgPixels(data, sw, x0, y0, rw, rh) {
+    var sr = 0, sg = 0, sb = 0, n = 0;
+    for (var y = y0; y < y0 + rh; y++) {
+      for (var x = x0; x < x0 + rw; x++) {
+        var i = (y * sw + x) * 4;
+        if (data[i + 3] < ALPHA_CUT) continue;
+        sr += data[i]; sg += data[i + 1]; sb += data[i + 2]; n++;
+      }
+    }
+    return n ? { r: Math.round(sr / n), g: Math.round(sg / n), b: Math.round(sb / n), n: n } : null;
+  }
+  function readEdgeCross(data, sheetW, sheetH, tileSize, box) {
+    var ts = Math.floor(tileSize) || 32;
+    var res = { ok: false, patterns: {}, tiles: {}, kinds: {}, text: "Edges: no cross box set.", fallbackText: "", grass: null, dirt: null, read: 0, error: "" };
+    if (!data || !box) return res;
+    var bx0 = Math.max(0, Math.round(box.x)), by0 = Math.max(0, Math.round(box.y));
+    var bx1 = Math.round(box.x + box.w), by1 = Math.round(box.y + box.h);
+    if (bx1 <= bx0 || by1 <= by0) { res.error = "The Edge cross box is empty."; return res; }
+    var totalCols = Math.floor(sheetW / ts), totalRows = Math.floor(sheetH / ts);
+    var cx0 = Math.max(0, Math.ceil(bx0 / ts)), cy0 = Math.max(0, Math.ceil(by0 / ts));
+    var cx1 = Math.min(totalCols, Math.floor(bx1 / ts)), cy1 = Math.min(totalRows, Math.floor(by1 / ts));
+    if (cx1 <= cx0 || cy1 <= cy0) { res.error = "The Edge cross box is too small for one tile."; return res; }
+    var band = Math.max(1, Math.round(ts / 8));
+    var cut = Math.floor(ts * 0.2);
+    var span = ts - 2 * cut;
+    var samples = [];
+    var cy, cx;
+    function tileSample(tx, ty) {
+      var px = tx * ts, py = ty * ts;
+      var c0 = Math.floor(ts * 0.3), cw = Math.max(1, ts - 2 * c0);
+      var centre = avgPixels(data, sheetW, px + c0, py + c0, cw, cw);
+      var sides = {
+        1: avgPixels(data, sheetW, px + cut, py, span, band),
+        4: avgPixels(data, sheetW, px + cut, py + ts - band, span, band),
+        8: avgPixels(data, sheetW, px, py + cut, band, span),
+        2: avgPixels(data, sheetW, px + ts - band, py + cut, band, span)
+      };
+      return { cx: tx, cy: ty, index: ty * totalCols + tx, centre: centre, sides: sides };
+    }
+    /* Grass colour = centre of the cross box (the grass patch). */
+    var midX = Math.floor((cx0 + cx1) / 2), midY = Math.floor((cy0 + cy1) / 2);
+    var mid = tileSample(Math.min(totalCols - 1, midX), Math.min(totalRows - 1, midY));
+    if (!mid.centre) { res.error = "The middle of the Edge cross box is empty."; return res; }
+    var grass = { r: mid.centre.r, g: mid.centre.g, b: mid.centre.b };
+    res.grass = grass;
+    for (cy = cy0; cy < cy1; cy++) for (cx = cx0; cx < cx1; cx++) samples.push(tileSample(cx, cy));
+    /* Dirt colour = the most common border colour far from the grass colour. */
+    var bins = {};
+    samples.forEach(function (s) {
+      [1, 2, 4, 8].forEach(function (k) {
+        var c = s.sides[k];
+        if (!c || rgbDist(c, grass) < 45) return;
+        var key = ((c.r >> 4) << 8) | ((c.g >> 4) << 4) | (c.b >> 4);
+        var b = bins[key] || (bins[key] = { n: 0, r: 0, g: 0, b: 0 });
+        b.n++; b.r += c.r; b.g += c.g; b.b += c.b;
+      });
+    });
+    var bestBin = null;
+    for (var bk in bins) if (Object.prototype.hasOwnProperty.call(bins, bk)) {
+      if (!bestBin || bins[bk].n > bestBin.n) bestBin = bins[bk];
+    }
+    var dirt = bestBin ? { r: Math.round(bestBin.r / bestBin.n), g: Math.round(bestBin.g / bestBin.n), b: Math.round(bestBin.b / bestBin.n) } : null;
+    if (!dirt) { res.error = "Could not find a second colour in the Edge cross box."; return res; }
+    res.dirt = dirt;
+    var TOL = 80;
+    var pairs = {};
+    samples.forEach(function (s) {
+      if (!s.centre) return;
+      var dC = rgbDist(s.centre, grass), dD = rgbDist(s.centre, dirt);
+      if (Math.min(dC, dD) > TOL) return; /* mixed tile: drop */
+      var mask = 0, clean = true;
+      var keys = [1, 2, 4, 8];
+      for (var ki = 0; ki < keys.length; ki++) {
+        var k = keys[ki], c = s.sides[k];
+        if (!c) { clean = false; break; }
+        var cg = rgbDist(c, grass), cd = rgbDist(c, dirt);
+        if (cd < cg && cd <= TOL) continue;
+        if (cg < cd && cg <= TOL) { mask |= k; continue; }
+        clean = false; break;
+      }
+      if (!clean) return; /* partly cut or unclear tile: drop */
+      var centreIsGrass = dC <= dD;
+      var wantGrassCentre = (mask === 15 || kindGroup(mask) === "edge" || kindGroup(mask) === "corner");
+      var score = (centreIsGrass === wantGrassCentre ? 2 : 0) + (Math.abs(dC - dD) / 255);
+      var rec = pairs[mask];
+      if (!rec || score > rec.score) pairs[mask] = { index: s.index, score: score, cx: s.cx, cy: s.cy };
+    });
+    var counts = { fill: 0, edge: 0, corner: 0, inner: 0, plain: 0 };
+    for (var mk in pairs) if (Object.prototype.hasOwnProperty.call(pairs, mk)) {
+      var m = Number(mk);
+      res.patterns[m] = pairs[mk].index;
+      res.tiles[m] = pairs[mk];
+      var grp = kindGroup(m);
+      if (grp === "plain") counts.plain++;
+      else if (grp === "fill" || grp === "edge" || grp === "corner" || grp === "inner") counts[grp]++;
+      res.kinds[m] = grp;
+    }
+    res.read = Object.keys(res.patterns).length;
+    if (!res.read) { res.error = "No clean tiles were found inside the Edge cross box."; return res; }
+    res.ok = true;
+    var parts = [];
+    if (counts.fill) parts.push(counts.fill + " fill");
+    if (counts.edge) parts.push(counts.edge + " edges");
+    if (counts.corner) parts.push(counts.corner + " corners");
+    if (counts.inner) parts.push(counts.inner + " inner");
+    if (counts.plain) parts.push(counts.plain + " plain dirt");
+    res.text = "Edge cross: " + res.read + " tiles read (" + parts.join(", ") + ")";
+    return res;
+  }
+  /* Closest pattern present in the cross: fewest side bits that differ. */
+  function nearestCrossMask(cross, mask) {
+    var best = -1, bestBits = 99, bestExtra = 99;
+    for (var k in cross.patterns) if (Object.prototype.hasOwnProperty.call(cross.patterns, k)) {
+      var km = Number(k);
+      var diff = km ^ mask;
+      var bits = (diff & 1 ? 1 : 0) + (diff & 2 ? 1 : 0) + (diff & 4 ? 1 : 0) + (diff & 8 ? 1 : 0);
+      var extra = Math.abs((km & 1 ? 1 : 0) + (km & 2 ? 1 : 0) + (km & 4 ? 1 : 0) + (km & 8 ? 1 : 0) - ((mask & 1 ? 1 : 0) + (mask & 2 ? 1 : 0) + (mask & 4 ? 1 : 0) + (mask & 8 ? 1 : 0)));
+      if (bits < bestBits || (bits === bestBits && extra < bestExtra)) { best = km; bestBits = bits; bestExtra = extra; }
+    }
+    return best;
+  }
+
   var api = {
     MIN_SIDE: MIN_SIDE,
     MAX_SIDE: MAX_SIDE,
     cellGrid: cellGrid,
     buildTileProfiles: buildTileProfiles,
     generatePhotoMap: generatePhotoMap,
+    readEdgeCross: readEdgeCross,
+    nearestCrossMask: nearestCrossMask,
+    crossKind: crossKind,
     scoreColours: scoreColours,
     rgbDist: rgbDist
   };
